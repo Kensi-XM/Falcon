@@ -1,0 +1,39 @@
+# systemd unit for Falcon on Armbian.
+# Install:  sudo cp falcon.service /etc/systemd/system/
+#           sudo systemctl daemon-reload && sudo systemctl enable --now falcon
+# Logs:     journalctl -u falcon -f
+
+[Unit]
+Description=Falcon home dashboard
+After=network-online.target bluetooth.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+User=falcon
+Group=falcon
+WorkingDirectory=/opt/falcon
+ExecStart=/opt/falcon/Falcon
+Restart=always
+RestartSec=5
+
+Environment=ASPNETCORE_ENVIRONMENT=Production
+Environment=DOTNET_PRINT_TELEMETRY_MESSAGE=false
+# Keep the database and keys outside the app folder so updates never touch them.
+Environment=Falcon__DataDirectory=/var/lib/falcon
+# Secrets (first admin password etc.) live in a root-only file:  KEY=value per line.
+EnvironmentFile=-/etc/falcon/falcon.env
+
+# The board has 2 GB RAM: keep .NET's heap modest.
+Environment=DOTNET_GCHeapHardLimit=0x10000000
+
+# Hardening
+StateDirectory=falcon
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/falcon
+
+[Install]
+WantedBy=multi-user.target

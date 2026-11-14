@@ -1,0 +1,21 @@
+using Microsoft.AspNetCore.Identity;
+
+namespace Falcon.Data;
+
+/// <summary>
+/// Falcon user. IdentityUser already contains the login, password hash, lockout data, etc.
+/// Only our own extra fields go here.
+/// </summary>
+public class FalconUser : IdentityUser
+{
+    /// <summary>Name shown in the UI and in the chat.</summary>
+    public string? DisplayName { get; set; }
+
+    public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+
+    /// <summary>UI theme id (e.g. "falcon", "amber"). Null = default theme.</summary>
+    public string? Theme { get; set; }
+
+    /// <summary>UI language ("en" or "ru"). Null = detect from the browser.</summary>
+    public string? Language { get; set; }
+}

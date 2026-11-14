@@ -1,0 +1,137 @@
+using System.Threading.RateLimiting;
+using Falcon.Data;
+using Falcon.Infrastructure.Auth;
+using Falcon.Infrastructure.Modules;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+
+// =====================================================================
+// 1. BUILDER: register services (what the app CAN do).
+// =====================================================================
+var builder = WebApplication.CreateBuilder(args);
+
+// Folder for the database and encryption keys (Falcon:DataDirectory in appsettings.json).
+var dataDir = Path.GetFullPath(Path.Combine(
+    builder.Environment.ContentRootPath,
+    builder.Configuration["Falcon:DataDirectory"] ?? "App_Data"));
+Directory.CreateDirectory(dataDir);
+
+// Integrates with systemd on Linux (Type=notify, journal-friendly logs). No-op on Windows.
+builder.Services.AddSystemd();
+
+// SQLite database: a single file, no separate DB server - ideal for a 2 GB board.
+builder.Services.AddDbContext<FalconDbContext>(options =>
+    options.UseSqlite($"Data Source={Path.Combine(dataDir, "falcon.db")}"));
+
+// Keys that encrypt the auth cookie. Stored on disk so that users
+// stay logged in after a service restart.
+builder.Services.AddDataProtection()
+    .SetApplicationName("Falcon")
+    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDir, "keys")));
+
+// ASP.NET Identity: users, password hashing, roles, lockout after failed attempts.
+builder.Services
+    .AddIdentity<FalconUser, IdentityRole>(options =>
+    {
+        // Length matters more than character classes (NIST guidance); lockout stops brute force.
+        options.Password.RequiredLength = 12;
+        options.Password.RequireNonAlphanumeric = false;
+        options.Password.RequireUppercase = false;
+        options.Password.RequireLowercase = false;
+        options.Password.RequireDigit = false;
+        options.Lockout.MaxFailedAccessAttempts = 5;
+        options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
+        options.User.RequireUniqueEmail = false;
+    })
+    .AddEntityFrameworkStores<FalconDbContext>();
+
+// Re-read the user's claims from the database every minute, so permission
+// changes made in the admin panel apply without logging out.
+builder.Services.Configure<SecurityStampValidatorOptions>(o => o.ValidationInterval = TimeSpan.FromMinutes(1));
+
+builder.Services.ConfigureApplicationCookie(options =>
+{
+    options.Cookie.Name = "falcon.auth";
+    options.Cookie.HttpOnly = true;                          // not readable from JavaScript
+    options.Cookie.SameSite = SameSiteMode.Strict;           // CSRF protection
+    options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest; // Tor = http, Cloudflare = https
+    options.ExpireTimeSpan = TimeSpan.FromDays(14);
+    options.SlidingExpiration = true;
+    options.LoginPath = "/login.html";
+
+    // For API and SignalR return plain status codes instead of redirecting to the login page.
+    static bool IsApi(HttpRequest r) => r.Path.StartsWithSegments("/api") || r.Path.StartsWithSegments("/hubs");
+    options.Events.OnRedirectToLogin = ctx =>
+    {
+        if (IsApi(ctx.Request)) ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        else ctx.Response.Redirect(ctx.RedirectUri);
+        return Task.CompletedTask;
+    };
+    options.Events.OnRedirectToAccessDenied = ctx =>
+    {
+        ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return Task.CompletedTask;
+    };
+});
+
+// Login brute-force protection: at most 10 attempts per minute per IP.
+// (Behind Tor every request comes from 127.0.0.1, so this becomes a global limit - which is fine.)
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy(AuthEndpoints.LoginRateLimit, ctx =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
+});
+
+// Behind Cloudflare Tunnel: trust X-Forwarded-For/Proto headers from the local cloudflared.
+builder.Services.Configure<ForwardedHeadersOptions>(o =>
+    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto);
+
+builder.Services.AddProblemDetails(); // errors are returned as standard JSON
+builder.Services.AddSignalR();
+
+// Every module (WLED, air sensor, chat, ...) registers its own services here.
+builder.Services.AddFalconModules(builder.Configuration);
+
+// =====================================================================
+// 2. APP: the request pipeline (the order of the middleware matters!).
+// =====================================================================
+var app = builder.Build();
+
+await DbInitializer.InitializeAsync(app.Services, app.Configuration, app.Logger);
+
+app.UseForwardedHeaders();
+
+if (!app.Environment.IsDevelopment())
+    app.UseExceptionHandler();
+
+// Basic security headers for every response.
+app.Use(async (context, next) =>
+{
+    var h = context.Response.Headers;
+    h.XContentTypeOptions = "nosniff";
+    h.XFrameOptions = "DENY";
+    h["Referrer-Policy"] = "no-referrer";
+    h.ContentSecurityPolicy =
+        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; " +
+        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+    await next();
+});
+
+app.UseDefaultFiles();   // "/" -> "/index.html"
+app.UseRouting();
+app.UseAuthentication(); // who is it? (reads the cookie)
+app.UseAuthorization();  // are they allowed? (checks policies)
+app.UseRateLimiter();
+
+// Static files from wwwroot (HTML, CSS, JS, fonts) - pre-compressed at build time (gzip/brotli).
+app.MapStaticAssets();
+
+app.MapAuthEndpoints();   // /api/auth/login, /logout, /me
+app.MapFalconModules();   // /api/{module}/..., /hubs/...
+
+app.Run();

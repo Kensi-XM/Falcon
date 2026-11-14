@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "falcon",
+      "runtimeExecutable": "dotnet",
+      "runtimeArgs": ["run", "--project", "Falcon/Falcon.csproj", "--launch-profile", "http", "--no-launch-browser"],
+      "port": 5080
+    }
+  ]
+}

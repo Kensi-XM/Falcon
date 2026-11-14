@@ -1,0 +1,112 @@
+// USERS (admin only): create accounts and grant section access with checkboxes.
+// Hotkey: N = jump to the "new user" form.
+import { h, panel } from '../dom.js';
+
+export async function mount(view, ctx) {
+  const { t } = ctx;
+  const modules = await ctx.api('/api/admin/modules'); // [{ id, title }]
+  const tbody = h('tbody');
+  const status = h('p', { class: 'muted', 'aria-live': 'polite' });
+
+  const say = (text, cls) => { status.className = cls; status.textContent = '> ' + text; };
+  const fail = (err) => { say(err.message, 'err'); ctx.log('err', `admin: ${err.message}`); };
+
+  // ---------- user list ----------
+  async function load() {
+    const users = await ctx.api('/api/admin/users');
+    tbody.replaceChildren(...users.map(userRow));
+  }
+
+  function userRow(u) {
+    const checks = modules.map((m) => {
+      const box = h('input', { type: 'checkbox', checked: u.modules.includes(m.id), disabled: u.isAdmin });
+      box.addEventListener('change', async () => {
+        const selected = modules.filter((_, i) => checks[i].querySelector('input').checked).map((x) => x.id);
+        try {
+          await ctx.api(`/api/admin/users/${u.id}/modules`, { method: 'PUT', body: { modules: selected } });
+          say(t('admin.updated', { user: u.userName }), 'ok');
+          ctx.log('ok', `admin: ${u.userName} -> [${selected.join(', ')}]`);
+        } catch (err) { box.checked = !box.checked; fail(err); }
+      });
+      return h('label', null, box, m.title);
+    });
+
+    return h('tr', null,
+      h('td', null, u.userName, u.isAdmin ? h('span', { class: 'warn' }, t('admin.tagAdmin')) : null,
+        u.isLockedOut ? h('span', { class: 'err' }, t('admin.tagLocked')) : null),
+      h('td', null, u.displayName ?? ''),
+      h('td', null, u.isAdmin ? h('span', { class: 'muted' }, t('admin.all')) : h('div', { class: 'checks' }, checks)),
+      h('td', null, h('div', { class: 'actions' },
+        h('button', { class: 'btn btn-ghost', onclick: () => resetPassword(u) }, t('admin.passwd')),
+        u.userName === ctx.me.userName ? null
+          : h('button', { class: 'btn btn-error', onclick: () => removeUser(u) }, t('admin.delete')))));
+  }
+
+  async function resetPassword(u) {
+    const password = prompt(t('admin.promptPassword', { user: u.userName }));
+    if (!password) return;
+    try {
+      await ctx.api(`/api/admin/users/${u.id}/password`, { method: 'PUT', body: { password } });
+      say(t('admin.passwordChanged', { user: u.userName }), 'ok');
+      await load();
+    } catch (err) { fail(err); }
+  }
+
+  async function removeUser(u) {
+    if (!confirm(t('admin.confirmDelete', { user: u.userName }))) return;
+    try {
+      await ctx.api(`/api/admin/users/${u.id}`, { method: 'DELETE' });
+      say(t('admin.deleted', { user: u.userName }), 'warn');
+      ctx.log('warn', t('admin.deleted', { user: u.userName }));
+      await load();
+    } catch (err) { fail(err); }
+  }
+
+  // ---------- create form ----------
+  const f = {
+    userName: h('input', { type: 'text', id: 'new-user', required: true, autocomplete: 'off' }),
+    displayName: h('input', { type: 'text', id: 'new-name', autocomplete: 'off' }),
+    password: h('input', { type: 'password', id: 'new-pass', required: true, autocomplete: 'new-password' }),
+  };
+  const newChecks = modules.map((m) => ({ id: m.id, box: h('input', { type: 'checkbox' }), title: m.title }));
+
+  const form = h('form', { onsubmit: create },
+    h('div', { class: 'form-group' }, h('label', { for: 'new-user' }, t('admin.formLogin')), f.userName),
+    h('div', { class: 'form-group' }, h('label', { for: 'new-name' }, t('admin.formName')), f.displayName),
+    h('div', { class: 'form-group' }, h('label', { for: 'new-pass' }, t('admin.formPassword')), f.password),
+    h('div', { class: 'form-group checks' }, newChecks.map((c) => h('label', null, c.box, c.title))),
+    h('button', { class: 'btn btn-primary', type: 'submit' }, t('admin.create')));
+
+  async function create(e) {
+    e.preventDefault();
+    try {
+      await ctx.api('/api/admin/users', {
+        method: 'POST',
+        body: {
+          userName: f.userName.value,
+          displayName: f.displayName.value,
+          password: f.password.value,
+          modules: newChecks.filter((c) => c.box.checked).map((c) => c.id),
+        },
+      });
+      say(t('admin.created', { user: f.userName.value }), 'ok');
+      ctx.log('ok', t('admin.created', { user: f.userName.value }));
+      form.reset();
+      await load();
+    } catch (err) { fail(err); }
+  }
+
+  ctx.hotkeys([{ code: 'KeyN', label: 'N', desc: t('admin.keyNew'), run: () => f.userName.focus() }]);
+
+  view.append(h('div', { class: 'grid' },
+    h('div', { class: 'wide' }, panel('USER_TABLE',
+      h('table', null,
+        h('thead', null, h('tr', null,
+          [t('admin.login'), t('admin.name'), t('admin.access'), ''].map((x) => h('th', null, x)))),
+        tbody),
+      status)),
+    panel('CREATE_USER', form),
+  ));
+
+  await load().catch(fail);
+}

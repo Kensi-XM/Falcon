@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FALCON :: LOGIN</title>
+  <script src="/js/boot-prefs.js"></script>
+  <link rel="stylesheet" href="/lib/terminal.css/dist/terminal.min.css">
+  <link rel="stylesheet" href="/css/falcon.css">
+</head>
+<body class="terminal">
+  <div class="login-wrap">
+    <div class="terminal-card panel">
+      <header>FALCON :: AUTH</header>
+      <div class="panel-body">
+        <div class="prefs login-prefs" id="prefs"></div>
+        <p class="muted" data-i18n="login.banner">&gt; restricted system. authorized users only.</p>
+        <form id="login-form" autocomplete="on">
+          <fieldset>
+            <div class="form-group">
+              <label for="userName" data-i18n="login.user">login:</label>
+              <input id="userName" name="userName" type="text" autocomplete="username" required autofocus>
+            </div>
+            <div class="form-group">
+              <label for="password" data-i18n="login.password">password:</label>
+              <input id="password" name="password" type="password" autocomplete="current-password" required>
+            </div>
+            <div class="form-group">
+              <label><input id="rememberMe" type="checkbox" checked> <span data-i18n="login.remember">remember me</span></label>
+            </div>
+            <div class="form-group">
+              <button class="btn btn-primary btn-block" type="submit" data-i18n="login.submit">LOGIN</button>
+            </div>
+          </fieldset>
+        </form>
+        <p id="login-status" class="muted" aria-live="polite"></p>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/js/login.js"></script>
+</body>
+</html>

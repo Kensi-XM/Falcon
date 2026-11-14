@@ -1,0 +1,109 @@
+// Keyboard control.
+//
+// Global keys (ignored while typing in an input field):
+//   1-9     open the n-th menu section
+//   T       next theme
+//   L       switch language EN/RU
+//   /       focus the first input field of the panel
+//   ?       hotkey help (Shift + the "/" key)
+//   Esc     leave the input field / close the help window
+// Inside the menu: arrow Up/Down, Home/End move between items, Enter opens.
+// Panels can add their own keys via ctx.hotkeys([...]).
+//
+// We compare KeyboardEvent.code (the PHYSICAL key, e.g. "KeyT"), not event.key
+// (the typed character), so the keys work the same in the Russian layout.
+
+import { h } from './dom.js';
+import { t, applyStatic } from './i18n.js';
+
+export function initKeyboard({ modules, navigate, panelHotkeys, nextTheme, toggleLanguage, helpButton }) {
+  const help = document.getElementById('help');
+  const menu = document.getElementById('menu');
+
+  helpButton.addEventListener('click', openHelp);
+  help.addEventListener('click', (e) => { if (e.target === help) help.close(); }); // click on backdrop
+
+  document.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+
+    if (e.code === 'Escape') {
+      if (isTyping(e.target)) e.target.blur();
+      return; // an open <dialog> closes itself on Esc
+    }
+    if (isTyping(e.target) || help.open) return;
+
+    const digit = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
+    if (digit) {
+      const module = modules()[Number(digit[1]) - 1];
+      if (module) { e.preventDefault(); navigate(module.id); }
+      return;
+    }
+
+    if (e.code === 'Slash' || e.key === '?') {
+      e.preventDefault();
+      if (e.shiftKey || e.key === '?') openHelp(); else focusFirstField();
+      return;
+    }
+
+    if (e.shiftKey) return; // remaining keys are plain letters
+
+    if (e.code === 'KeyT') { e.preventDefault(); nextTheme(); return; }
+    if (e.code === 'KeyL') { e.preventDefault(); toggleLanguage(); return; }
+
+    const own = panelHotkeys().find((k) => k.code === e.code);
+    if (own) { e.preventDefault(); own.run(); }
+  });
+
+  // Arrow navigation inside the menu (roving focus between the links).
+  menu.addEventListener('keydown', (e) => {
+    const links = [...menu.querySelectorAll('a')];
+    const i = links.indexOf(document.activeElement);
+    if (i < 0) return;
+    const target = {
+      ArrowDown: links[(i + 1) % links.length],
+      ArrowUp: links[(i - 1 + links.length) % links.length],
+      Home: links[0],
+      End: links[links.length - 1],
+    }[e.key];
+    if (target) { e.preventDefault(); target.focus(); }
+  });
+
+  function openHelp() {
+    const row = (keys, desc) => h('tr', null,
+      h('td', null, keys.flatMap((k, i) => [i ? ' ' : null, h('kbd', null, k)])),
+      h('td', null, desc));
+
+    const rows = [
+      row(['1', '…', '9'], t('help.sections')),
+      row(['↑', '↓'], t('help.menu')),
+      row(['/'], t('help.focus')),
+      row(['T'], t('help.theme')),
+      row(['L'], t('help.lang')),
+      row(['?'], t('help.help')),
+      row(['Esc'], t('help.escape')),
+    ];
+
+    const own = panelHotkeys();
+    const body = document.getElementById('help-body');
+    body.replaceChildren(
+      h('table', null, h('tbody', null, rows)),
+      own.length ? h('p', { class: 'info' }, t('help.panel')) : null,
+      own.length ? h('table', null, h('tbody', null, own.map((k) => row([k.label], k.desc)))) : null,
+      h('p', { class: 'muted' }, t('help.layoutNote')),
+      h('form', { method: 'dialog' }, h('button', { class: 'btn btn-primary', autofocus: true }, t('help.close'))));
+
+    applyStatic(help);
+    help.showModal();
+  }
+
+  function focusFirstField() {
+    const field = document.querySelector('#view input:not([type=checkbox]):not([type=color]), #view textarea, #view select');
+    field?.focus();
+  }
+}
+
+function isTyping(el) {
+  if (!el) return false;
+  if (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+  return el.tagName === 'INPUT' && !['checkbox', 'radio', 'button', 'submit', 'color', 'range'].includes(el.type);
+}

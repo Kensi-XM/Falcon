@@ -1,0 +1,26 @@
+{
+  "version": "3.0",
+  "defaultProvider": "jsdelivr",
+  "libraries": [
+    {
+      "library": "terminal.css@0.7.5",
+      "destination": "wwwroot/lib/terminal.css/",
+      "files": [ "dist/terminal.min.css" ]
+    },
+    {
+      "library": "@microsoft/signalr@10.0.0",
+      "destination": "wwwroot/lib/signalr/",
+      "files": [ "dist/browser/signalr.min.js" ]
+    },
+    {
+      "library": "@fontsource/jetbrains-mono@5.2.8",
+      "destination": "wwwroot/lib/jetbrains-mono/",
+      "files": [
+        "files/jetbrains-mono-latin-400-normal.woff2",
+        "files/jetbrains-mono-latin-700-normal.woff2",
+        "files/jetbrains-mono-cyrillic-400-normal.woff2",
+        "files/jetbrains-mono-cyrillic-700-normal.woff2"
+      ]
+    }
+  ]
+}

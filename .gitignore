@@ -1,0 +1,21 @@
+# Build output
+bin/
+obj/
+publish/
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+
+# Runtime data: SQLite database and Data Protection keys
+App_Data/
+*.db
+*.db-shm
+*.db-wal
+
+# Secrets for the real server - never commit
+appsettings.Production.json
+
+# Claude Code local settings
+.claude/settings.local.json

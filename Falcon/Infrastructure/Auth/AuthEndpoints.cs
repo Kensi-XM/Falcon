@@ -1,0 +1,114 @@
+using System.Security.Claims;
+using System.Text.RegularExpressions;
+using Falcon.Data;
+using Falcon.Infrastructure.Modules;
+using Microsoft.AspNetCore.Identity;
+
+namespace Falcon.Infrastructure.Auth;
+
+public record LoginRequest(string UserName, string Password, bool RememberMe);
+
+public record ModuleInfo(string Id, string Title);
+
+public record MeResponse(
+    string UserName, string? DisplayName, bool IsAdmin, IEnumerable<ModuleInfo> Modules,
+    string? Theme, string? Language);
+
+/// <summary>Personal UI settings. A null field means "leave unchanged".</summary>
+public record PreferencesRequest(string? Theme, string? Language);
+
+/// <summary>
+/// Login, logout, "who am I" and personal preferences. Authentication uses a cookie:
+/// the browser sends it automatically with every request, including the SignalR connection.
+/// </summary>
+public static partial class AuthEndpoints
+{
+    public const string LoginRateLimit = "login";
+
+    public static readonly string[] Languages = ["en", "ru"];
+
+    // Theme ids are defined in falcon.css; the server only checks the format.
+    [GeneratedRegex("^[a-z0-9-]{1,32}$")]
+    private static partial Regex ThemeIdRegex();
+
+    public static void MapAuthEndpoints(this WebApplication app)
+    {
+        var auth = app.MapGroup("/api/auth");
+
+        // POST /api/auth/login  { "userName": "...", "password": "...", "rememberMe": true }
+        auth.MapPost("/login", async (LoginRequest req, SignInManager<FalconUser> signIn) =>
+        {
+            if (string.IsNullOrWhiteSpace(req.UserName) || string.IsNullOrEmpty(req.Password))
+                return ApiErrors.Problem("MissingCredentials", "Enter login and password",
+                    StatusCodes.Status400BadRequest);
+
+            // lockoutOnFailure: after 5 failed attempts in a row the account is locked for 15 minutes.
+            var result = await signIn.PasswordSignInAsync(
+                req.UserName.Trim(), req.Password, req.RememberMe, lockoutOnFailure: true);
+
+            if (result.Succeeded)
+                return Results.NoContent();
+            if (result.IsLockedOut)
+                return ApiErrors.Problem("LockedOut", "Too many attempts. The account is temporarily locked.",
+                    StatusCodes.Status423Locked);
+
+            return ApiErrors.Problem("InvalidCredentials", "Invalid login or password",
+                StatusCodes.Status401Unauthorized);
+        })
+        .AllowAnonymous()
+        .RequireRateLimiting(LoginRateLimit);
+
+        // POST /api/auth/logout
+        auth.MapPost("/logout", async (SignInManager<FalconUser> signIn) =>
+        {
+            await signIn.SignOutAsync();
+            return Results.NoContent();
+        })
+        .RequireAuthorization();
+
+        // GET /api/auth/me - who is logged in, which sections they can open (the menu is built
+        // from this) and their saved theme/language.
+        auth.MapGet("/me", async (ClaimsPrincipal principal, UserManager<FalconUser> users) =>
+        {
+            var user = await users.GetUserAsync(principal);
+            if (user is null)
+                return Results.Unauthorized();
+
+            var modules = FalconModules.All
+                .Where(m => FalconModules.CanAccess(principal, m))
+                .Select(m => new ModuleInfo(m.Id, m.Title));
+
+            return Results.Ok(new MeResponse(
+                user.UserName!, user.DisplayName, principal.IsInRole(FalconRoles.Admin), modules,
+                user.Theme, user.Language));
+        })
+        .RequireAuthorization();
+
+        // PUT /api/auth/preferences  { "theme": "amber", "language": "ru" }
+        // Available to every user, not only the admin.
+        auth.MapPut("/preferences", async (PreferencesRequest req, ClaimsPrincipal principal, UserManager<FalconUser> users) =>
+        {
+            var user = await users.GetUserAsync(principal);
+            if (user is null)
+                return Results.Unauthorized();
+
+            if (req.Theme is not null)
+            {
+                if (!ThemeIdRegex().IsMatch(req.Theme))
+                    return ApiErrors.Problem("InvalidTheme", "Unknown theme", StatusCodes.Status400BadRequest);
+                user.Theme = req.Theme;
+            }
+
+            if (req.Language is not null)
+            {
+                if (!Languages.Contains(req.Language))
+                    return ApiErrors.Problem("InvalidLanguage", "Unsupported language", StatusCodes.Status400BadRequest);
+                user.Language = req.Language;
+            }
+
+            var saved = await users.UpdateAsync(user);
+            return saved.Succeeded ? Results.NoContent() : ApiErrors.Identity(saved);
+        })
+        .RequireAuthorization();
+    }
+}
