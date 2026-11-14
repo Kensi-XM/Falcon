@@ -12,6 +12,9 @@
 
 Из терминала: `dotnet run --project Falcon`.
 
+Функция Visual Studio **Browser Link** отключена в `launchSettings.json` (`ASPNETCORE_HOSTINGSTARTUPEXCLUDEASSEMBLIES`):
+она встраивает скрипт в заранее сжатые страницы и портит их — браузер показывает пустой тёмный экран.
+
 ## Структура
 
 ```
