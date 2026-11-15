@@ -1,23 +1,28 @@
 // CHAT: history via REST (/api/chat/history), live messages via SignalR (/hubs/chat).
 // Attachments: "+" button, drag & drop or paste (Ctrl+V) - images, video, audio, any files.
-// Files upload right away (with progress); SEND waits until they are done.
+// Files upload right away (with progress). SEND while they upload queues the message:
+// it goes out when they finish, even if the user has switched to another section.
+// Connection, messages and the draft live in chat-session.js, so leaving the panel stops nothing.
 // Links in messages become clickable. Images/video/audio are shown inline.
 // Keyboard: the input is NOT focused on open, so 1-9 still switch sections.
 // Enter (or "/") jumps into the input, Enter sends, Esc leaves the input, A = attach.
 import { h, panel, fmtTime, fmtBytes } from '../dom.js';
-import { hubErrorText } from '../api.js';
-import { uploadFile, uploadConfig, kindTag } from '../upload.js';
+import { uploadConfig, kindTag } from '../upload.js';
+import * as chat from '../chat-session.js';
 
-const MAX_ATTACHMENTS = 10;
 const URL_RE = /(https?:\/\/[^\s<>"']+)/g;
+const LINK = { online: 'ok', connecting: 'info', reconnecting: 'warn', offline: 'err' };
 
 export async function mount(view, ctx) {
   const { t } = ctx;
+  const { state } = chat;
   const list = h('div', { class: 'chat-list', role: 'log', 'aria-live': 'polite' });
   const input = h('input', {
     type: 'text', maxlength: '1000', autocomplete: 'off',
     placeholder: t('chat.placeholder'), 'aria-label': t('chat.placeholder'),
   });
+  input.value = state.draft.text;
+  input.addEventListener('input', () => chat.setText(input.value));
   const fileInput = h('input', { type: 'file', multiple: true, hidden: true });
   const sendBtn = h('button', { class: 'btn btn-primary', type: 'submit' }, t('chat.send'));
   const pendingBox = h('div', { class: 'chat-pending' });
@@ -77,41 +82,68 @@ export async function mount(view, ctx) {
     return h('div', { class: 'chat-att' }, caption);
   }
 
-  function addMessage(m) {
-    const stick = nearBottom();
+  function messageView(m, stick) {
     const mine = m.user === ctx.me.userName;
-    list.append(h('div', { class: 'chat-msg' },
+    return h('div', { class: 'chat-msg' },
       h('span', { class: 'muted' }, `[${fmtTime(m.time)}] `),
       h('span', { class: mine ? 'ok' : 'who' }, `<${m.user}> `),
       linkify(m.text),
-      (m.attachments ?? []).map((a) => attachmentView(a, stick))));
+      (m.attachments ?? []).map((a) => attachmentView(a, stick)));
+  }
+
+  function addMessage(m) {
+    const stick = nearBottom();
+    list.append(messageView(m, stick));
     if (stick) toBottom();
   }
 
-  try {
-    (await ctx.api('/api/chat/history')).forEach(addMessage);
+  function renderAll() {
+    list.replaceChildren(...state.messages.map((m) => messageView(m, true)));
     toBottom();
-  } catch (err) {
-    ctx.log('err', `chat: ${err.message}`);
   }
 
-  let hub;
-  try {
-    hub = await ctx.connectHub('/hubs/chat', { message: addMessage });
-  } catch (err) {
-    ctx.setLink('offline', 'err');
-    list.append(h('p', { class: 'err' }, t('hub.failed', { msg: err.message })));
+  // ---------- attachments / draft ----------
+  const chips = new Map(); // transfer item -> { el, pct }
+
+  function chipFor(item) {
+    let c = chips.get(item);
+    if (!c) {
+      const pct = h('span', { class: 'muted' });
+      const el = h('span', { class: 'chip' },
+        `${item.file.name} (${fmtBytes(item.file.size)}) `, pct,
+        h('button', { type: 'button', class: 'chip-x', 'aria-label': t('upload.cancel'), onclick: () => chat.detach(item) }, '×'));
+      c = { el, pct };
+      chips.set(item, c);
+    }
+    const [text, cls] = {
+      uploading: [`${Math.round(item.progress * 100)}%`, 'muted'],
+      done: ['✓', 'ok'],
+    }[item.state] ?? ['✗', 'err'];
+    c.pct.textContent = text;
+    c.pct.className = cls;
+    return c.el;
   }
 
-  // ---------- attachments ----------
-  const pending = []; // { file, ctrl, result, error, el }
+  function renderDraft() {
+    const items = state.draft.attachments;
+    for (const item of chips.keys()) if (!items.includes(item)) chips.delete(item);
+    pendingBox.replaceChildren(...items.map(chipFor));
+    if (document.activeElement !== input) input.value = state.draft.text;
 
-  const say = (text, cls = 'muted') => { note.className = `chat-note ${cls}`; note.textContent = text ? '> ' + text : ''; };
-  const busy = () => pending.some((p) => !p.result && !p.error);
+    const queued = state.draft.queued;
+    sendBtn.disabled = false;
+    sendBtn.textContent = queued ? t('chat.queued') : chat.uploading() ? t('chat.uploading') : t('chat.send');
+    sendBtn.classList.toggle('btn-ghost', queued);
+    sendBtn.classList.toggle('btn-primary', !queued);
+  }
 
-  function refreshSend() {
-    sendBtn.disabled = busy();
-    sendBtn.textContent = busy() ? t('chat.uploading') : t('chat.send');
+  function renderNote() {
+    note.className = `chat-note ${state.note.cls}`;
+    note.textContent = state.note.text ? '> ' + state.note.text : '';
+  }
+
+  function renderLink() {
+    ctx.setLink(state.link, LINK[state.link] ?? 'muted');
   }
 
   async function addFiles(fileList) {
@@ -119,46 +151,12 @@ export async function mount(view, ctx) {
     for (const file of fileList) {
       if (cfg && file.size > cfg.maxFileSize) {
         const msg = t('upload.tooLarge', { name: file.name, max: fmtBytes(cfg.maxFileSize) });
-        say(msg, 'warn');
+        chat.say(msg, 'warn');
         ctx.log('warn', msg);
         continue;
       }
-      if (pending.length >= MAX_ATTACHMENTS) { say(t('err.TooManyAttachments'), 'warn'); break; }
-      startUpload(file);
+      if (!chat.attach(file)) { chat.say(t('err.TooManyAttachments'), 'warn'); break; }
     }
-  }
-
-  function startUpload(file) {
-    const item = { file, ctrl: new AbortController(), result: null, error: null };
-    const pct = h('span', { class: 'muted' }, '0%');
-    item.el = h('span', { class: 'chip' },
-      `${file.name} (${fmtBytes(file.size)}) `, pct,
-      h('button', { type: 'button', class: 'chip-x', 'aria-label': t('upload.cancel'), onclick: () => removeItem(item) }, '×'));
-    pending.push(item);
-    pendingBox.append(item.el);
-    refreshSend();
-
-    uploadFile(file, 'chat', {
-      signal: item.ctrl.signal,
-      onProgress: (p) => { pct.textContent = `${Math.round(p * 100)}%`; },
-    }).then((result) => {
-      item.result = result;
-      pct.textContent = '✓';
-      pct.className = 'ok';
-    }, (err) => {
-      if (item.ctrl.signal.aborted) return;
-      item.error = err.message;
-      pct.textContent = '✗';
-      pct.className = 'err';
-      say(`${file.name}: ${err.message}`, 'err');
-    }).finally(refreshSend);
-  }
-
-  function removeItem(item) {
-    item.ctrl.abort();
-    pending.splice(pending.indexOf(item), 1);
-    item.el.remove();
-    refreshSend();
   }
 
   // Copy the FileList first: clearing the input empties the live list.
@@ -179,28 +177,32 @@ export async function mount(view, ctx) {
   // ---------- send ----------
   async function onSubmit(e) {
     e.preventDefault();
-    if (!hub || busy()) return;
-    const text = input.value.trim();
-    const ready = pending.filter((p) => p.result);
-    if (!text && ready.length === 0) return;
-
-    try {
-      // Calls ChatHub.Send(string text, Guid[] attachments) on the server.
-      await hub.invoke('Send', text, ready.map((p) => p.result.id));
-      input.value = '';
-      pending.splice(0).forEach((p) => p.el.remove());
-      say('');
-      refreshSend();
-    } catch (err) {
-      say(hubErrorText(err), 'err');
-      ctx.log('err', `chat: ${hubErrorText(err)}`);
-    }
+    if (state.draft.queued) { chat.unqueue(); return; } // pressed again: take the message back
+    chat.setText(input.value);
+    await chat.send();
+    if (!state.draft.text) input.value = '';
     input.focus();
   }
 
+  // ---------- live updates ----------
+  const off = chat.subscribe((event) => {
+    if (event === 'reset') renderAll();
+    else if (event === 'draft') renderDraft();
+    else if (event === 'note') renderNote();
+    else if (event === 'link') renderLink();
+    else if (event?.type === 'message') addMessage(event.message);
+  });
+
+  chat.setViewing(true);
+  renderAll();
+  renderDraft();
+  renderNote();
+  renderLink();
+
   return () => {
+    off();
+    chat.setViewing(false);
     window.visualViewport?.removeEventListener('resize', onViewport);
-    hub?.stop();
-    pending.forEach((p) => p.ctrl.abort()); // unsent uploads are cleaned up by the server later
+    // Uploads, the draft and the connection stay alive - see chat-session.js.
   };
 }

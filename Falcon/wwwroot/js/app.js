@@ -7,11 +7,13 @@
 // Panels are loaded lazily with import() - only when opened (good for Tor).
 
 import { api, createHub } from './api.js';
-import { h, fmtTime } from './dom.js';
+import { h, fmtTime, fmtBytes } from './dom.js';
 import { t, getLang, setLang, applyStatic, onLangChange } from './i18n.js';
 import { getTheme, setTheme, nextTheme, hasLocalTheme } from './prefs.js';
 import { mountPrefControls } from './controls.js';
 import { initKeyboard } from './keyboard.js';
+import * as transfers from './transfers.js';
+import * as chat from './chat-session.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -80,6 +82,52 @@ function initMobileMenu() {
   $('menu').addEventListener('click', (e) => { if (e.target.closest('a')) setMenuOpen(false); });
 }
 
+// ---------- background activity: uploads + unread chat ----------
+// Uploads and the chat connection outlive the panels (transfers.js, chat-session.js);
+// the sidebar and the phone bar show what is going on while another section is open.
+
+function renderTransfers() {
+  const items = transfers.list();
+  const box = $('transfers');
+  const mobile = $('mobile-transfers');
+  box.hidden = mobile.hidden = items.length === 0;
+  if (!items.length) { box.open = false; renderMenuBadge(); return; }
+
+  const total = items.reduce((s, x) => s + x.file.size, 0);
+  const sent = items.reduce((s, x) => s + x.file.size * x.progress, 0);
+  const pct = `${Math.floor((sent / Math.max(total, 1)) * 100)}%`;
+  $('transfers-sum').textContent = `↑ ${t('transfers.title', { n: items.length })} · ${pct}`;
+  mobile.textContent = `↑${pct}`;
+  mobile.title = $('transfers-sum').textContent;
+
+  $('transfers-list').replaceChildren(...items.map((x) =>
+    h('div', { class: 'transfer-row' },
+      h('span', { class: 'transfer-name', title: x.file.name }, x.file.name),
+      h('span', { class: 'muted' }, `${Math.round(x.progress * 100)}% / ${fmtBytes(x.file.size)}`),
+      h('button', { type: 'button', class: 'chip-x', 'aria-label': t('upload.cancel'), onclick: () => transfers.cancel(x) }, '×'))));
+  renderMenuBadge();
+}
+
+function onTransfer(item) {
+  if (item.state === 'done') log('ok', t('upload.done', { name: item.file.name }));
+  else if (item.state === 'error') log('err', `${item.file.name}: ${item.error}`);
+  renderTransfers();
+}
+
+/** Unread counter next to CHAT in the menu, dot on the phone menu button. */
+function renderMenuBadge() {
+  const chatLink = document.querySelector('#menu a[data-id="chat"]');
+  if (chatLink) {
+    let badge = chatLink.querySelector('.badge');
+    if (chat.state.unread) {
+      badge ??= chatLink.insertBefore(h('span', { class: 'badge' }), chatLink.querySelector('.hk'));
+      badge.textContent = chat.state.unread > 99 ? '99+' : String(chat.state.unread);
+      badge.title = t('chat.unread', { n: chat.state.unread });
+    } else badge?.remove();
+  }
+  $('menu-btn').classList.toggle('has-badge', chat.state.unread > 0);
+}
+
 // Context object handed to every panel.
 const ctx = {
   api,
@@ -146,6 +194,7 @@ async function boot() {
   startClock();
   renderLink();
   initMobileMenu();
+  $('mobile-transfers').addEventListener('click', () => { setMenuOpen(true); $('transfers').open = true; });
   trackViewportHeight();
   $('logout').addEventListener('click', logout);
 
@@ -170,10 +219,16 @@ async function boot() {
   renderUser();
   renderMenu();
 
+  transfers.subscribe(onTransfer);
+  chat.subscribe((event) => { if (event === 'unread') renderMenuBadge(); });
+  if (ctx.hasModule('chat')) chat.init({ me, log });
+
   // On language change: re-translate the shell and re-open the current panel.
   onLangChange(() => {
     log('info', t('app.langChanged'));
     renderUser();
+    renderMenu();
+    renderTransfers();
     renderLink();
     route();
   });
@@ -201,6 +256,7 @@ function renderMenu() {
   $('menu').replaceChildren(...me.modules.map((m, i) =>
     h('li', null, h('a', { href: '#/' + m.id, 'data-id': m.id },
       m.title, i < 9 ? h('span', { class: 'hk', 'aria-hidden': 'true' }, String(i + 1)) : null))));
+  renderMenuBadge();
 }
 
 async function route() {

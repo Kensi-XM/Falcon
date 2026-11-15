@@ -19,6 +19,7 @@
     <button class="icon-btn" id="menu-btn" type="button" aria-controls="sidebar" aria-expanded="false"
             data-i18n-aria="app.menu">&#9776;</button>
     <span class="mobile-title" id="mobile-title">FALCON</span>
+    <span class="mobile-transfers info" id="mobile-transfers" hidden></span>
     <span class="link-dot muted" id="link-dot" aria-hidden="true">&#9679;</span>
   </header>
   <div class="scrim" id="scrim"></div>
@@ -27,6 +28,12 @@
     <aside class="sidebar" id="sidebar">
       <div class="brand">FALCON<span class="cursor">_</span></div>
       <nav aria-label="Menu"><ul class="menu" id="menu"></ul></nav>
+
+      <!-- Uploads still running (any section); filled by app.js. -->
+      <details class="transfers" id="transfers" hidden>
+        <summary id="transfers-sum"></summary>
+        <div class="transfers-list" id="transfers-list"></div>
+      </details>
 
       <!-- Account block: settings stay folded until the user opens them. -->
       <details class="account" id="account">

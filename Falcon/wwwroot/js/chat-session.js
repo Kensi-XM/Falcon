@@ -1,0 +1,215 @@
+// Chat connection and draft that live for the whole page, not only while CHAT is open.
+// - the hub stays connected, so messages keep arriving in other sections (unread counter);
+// - the typed text and attachments (even still uploading) survive switching sections;
+// - SEND while files are uploading queues the message: it goes out when they finish,
+//   wherever the user is at that moment.
+//
+// The CHAT panel only draws this state and subscribes to changes:
+//   const off = chat.subscribe((event) => ...);  // 'message' | 'reset' | 'draft' | 'link' | 'unread' | 'note'
+
+import { api, createHub, hubErrorText } from './api.js';
+import { t } from './i18n.js';
+import * as transfers from './transfers.js';
+
+const KEEP = 300;          // messages kept in memory
+const RETRY_MS = 30000;    // new connection attempt after the hub gave up
+
+export const MAX_ATTACHMENTS = 10;
+
+export const state = {
+  messages: [],
+  link: null,               // 'connecting' | 'online' | 'reconnecting' | 'offline'
+  unread: 0,
+  viewing: false,           // CHAT panel is open
+  draft: { text: '', attachments: [], queued: false },
+  note: { text: '', cls: 'muted' },
+};
+
+let hub = null;
+let me = null;
+let log = () => {};
+let started = false;
+const listeners = new Set();
+
+function emit(event) {
+  listeners.forEach((fn) => { try { fn(event); } catch (err) { console.error(err); } });
+}
+
+export function subscribe(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+/** Called once after login (only for users with access to CHAT). */
+export function init(options) {
+  if (started) return;
+  started = true;
+  ({ me, log } = options);
+  transfers.subscribe(onTransfer);
+  connect();
+}
+
+// ---------- connection ----------
+
+function setLink(link) {
+  state.link = link;
+  emit('link');
+}
+
+async function connect() {
+  hub = createHub('/hubs/chat');
+  hub.on('message', onMessage);
+  hub.onreconnecting(() => { setLink('reconnecting'); log('warn', t('hub.reconnecting', { path: '/hubs/chat' })); });
+  hub.onreconnected(() => {
+    setLink('online');
+    log('ok', t('hub.reconnected', { path: '/hubs/chat' }));
+    loadHistory(); // fill the gap while we were offline
+  });
+  hub.onclose((err) => {
+    // Automatic reconnect gave up (server down for a long time): try again later.
+    setLink('offline');
+    if (err) log('err', `/hubs/chat: ${err.message}`);
+    setTimeout(retry, RETRY_MS);
+  });
+  await start();
+}
+
+async function start() {
+  setLink('connecting');
+  try {
+    // Hub first, history second: nothing sent in between is lost (duplicates are merged by id).
+    await hub.start();
+    setLink('online');
+    log('ok', t('hub.connected', { path: '/hubs/chat' }));
+    await loadHistory();
+    trySendQueued();
+  } catch (err) {
+    setLink('offline');
+    log('err', t('hub.failed', { msg: err.message }));
+    setTimeout(retry, RETRY_MS);
+  }
+}
+
+function retry() {
+  if (hub.state === 'Disconnected') start();
+}
+
+async function loadHistory() {
+  try {
+    const history = await api('/api/chat/history');
+    const known = new Map(history.map((m) => [m.id, m]));
+    state.messages.forEach((m) => known.set(m.id, m));
+    state.messages = [...known.values()].sort((a, b) => a.id - b.id).slice(-KEEP);
+    emit('reset');
+  } catch (err) {
+    log('err', `chat: ${err.message}`);
+  }
+}
+
+function onMessage(m) {
+  if (state.messages.some((x) => x.id === m.id)) return;
+  state.messages.push(m);
+  if (state.messages.length > KEEP) state.messages.shift();
+  if (!state.viewing && m.user !== me.userName) {
+    state.unread++;
+    emit('unread');
+  }
+  emit({ type: 'message', message: m });
+}
+
+/** The CHAT panel opened / closed. Opening marks everything as read. */
+export function setViewing(viewing) {
+  state.viewing = viewing;
+  if (viewing && state.unread) { state.unread = 0; emit('unread'); }
+}
+
+// ---------- draft ----------
+
+export function say(text, cls = 'muted') {
+  state.note = { text, cls };
+  emit('note');
+}
+
+export const uploading = () => state.draft.attachments.some((a) => a.state === 'uploading');
+
+export function setText(text) {
+  state.draft.text = text;
+}
+
+/** Starts uploading a file as an attachment. Returns false when the limit is reached. */
+export function attach(file) {
+  if (state.draft.attachments.length >= MAX_ATTACHMENTS) return false;
+  state.draft.attachments.push(transfers.start(file, 'chat'));
+  emit('draft');
+  return true;
+}
+
+export function detach(item) {
+  transfers.cancel(item);
+  const i = state.draft.attachments.indexOf(item);
+  if (i >= 0) state.draft.attachments.splice(i, 1);
+  emit('draft');
+  trySendQueued();
+}
+
+function onTransfer(item) {
+  if (!state.draft.attachments.includes(item)) return;
+  if (item.state === 'error') say(`${item.file.name}: ${item.error}`, 'err');
+  emit('draft');
+  if (item.state !== 'uploading') trySendQueued();
+}
+
+/** SEND pressed. With files still uploading the message is queued instead. */
+export async function send() {
+  const d = state.draft;
+  if (!d.text.trim() && !d.attachments.some((a) => a.state !== 'error' && a.state !== 'cancelled')) return;
+  if (uploading()) {
+    d.queued = true;
+    say(t('chat.queuedNote'), 'info');
+    emit('draft');
+    return;
+  }
+  await sendNow();
+}
+
+/** Takes a queued message back (button pressed again). */
+export function unqueue() {
+  state.draft.queued = false;
+  say('');
+  emit('draft');
+}
+
+function trySendQueued() {
+  if (state.draft.queued && !uploading()) sendNow();
+}
+
+let sending = false;
+
+async function sendNow() {
+  const d = state.draft;
+  const text = d.text.trim();
+  const ready = d.attachments.filter((a) => a.state === 'done');
+  d.queued = false;
+  if (sending || (!text && ready.length === 0)) { emit('draft'); return; }
+  if (hub?.state !== 'Connected') {
+    say(t('chat.offline'), 'err');
+    emit('draft');
+    return;
+  }
+
+  sending = true;
+  try {
+    // Calls ChatHub.Send(string text, Guid[] attachments) on the server.
+    await hub.invoke('Send', text, ready.map((a) => a.result.id));
+    // Keep what was typed/attached after SEND was pressed (only while the message was queued).
+    if (d.text.trim() === text) d.text = '';
+    d.attachments = d.attachments.filter((a) => !ready.includes(a) && a.state === 'uploading');
+    say('');
+  } catch (err) {
+    say(hubErrorText(err), 'err');
+    log('err', `chat: ${hubErrorText(err)}`);
+  } finally {
+    sending = false;
+    emit('draft');
+  }
+}

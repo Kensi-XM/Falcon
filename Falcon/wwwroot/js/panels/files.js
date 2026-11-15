@@ -1,13 +1,14 @@
 // FILES: personal folder (only you) + shared folder (everyone with FILES access).
 // Upload: button, drag & drop onto the panel. Big files go in chunks with progress and auto-retry.
+// Uploads keep running when another section is opened (see transfers.js).
 // Hotkeys: U = upload, M = my files, S = shared.
 import { h, panel, fmtBytes } from '../dom.js';
-import { uploadFile, uploadConfig, kindTag } from '../upload.js';
+import { uploadConfig, kindTag } from '../upload.js';
+import * as transfers from '../transfers.js';
 
 export async function mount(view, ctx) {
   const { t } = ctx;
   let scope = 'personal';
-  const uploads = new Set(); // in-progress uploads, so leaving the panel can cancel them
 
   const tbody = h('tbody');
   const queue = h('div', { class: 'upload-queue' });
@@ -103,6 +104,8 @@ export async function mount(view, ctx) {
   }
 
   // ---------- uploads ----------
+  // Uploads run in transfers.js: they keep going when the user leaves this panel,
+  // and show up here again (with progress) on return.
   async function startUploads(fileList) {
     const cfg = await uploadConfig().catch(() => null);
     for (const file of fileList) {
@@ -113,46 +116,48 @@ export async function mount(view, ctx) {
         ctx.log('warn', msg);
         continue;
       }
-      uploadOne(file, scope);
+      transfers.start(file, scope);
     }
   }
 
-  async function uploadOne(file, target) {
-    const ctrl = new AbortController();
-    const bar = h('div', { class: 'progress-bar progress-bar-no-arrow' }, h('div', { class: 'progress-bar-filled' }));
-    const pct = h('span', { class: 'muted' }, '0%');
-    const row = h('div', { class: 'upload-row' },
-      h('span', { class: 'upload-name' }, file.name, ' ', h('span', { class: 'muted' }, `(${fmtBytes(file.size)})`)),
-      pct,
-      h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => ctrl.abort(), 'aria-label': t('upload.cancel') }, '×'),
-      bar);
-    queue.append(row);
-    uploads.add(ctrl);
+  const rows = new Map(); // transfer item -> { row, bar, pct }
 
-    try {
-      await uploadFile(file, target, {
-        signal: ctrl.signal,
-        onProgress: (p) => {
-          bar.firstChild.style.width = `${Math.round(p * 100)}%`;
-          pct.textContent = `${Math.round(p * 100)}%`;
-        },
-      });
-      ctx.log('ok', t('upload.done', { name: file.name }));
-      row.remove();
-      if (target === scope) load();
-    } catch (err) {
-      row.remove();
-      if (!ctrl.signal.aborted) {
-        say(`${file.name}: ${err.message}`, 'err');
-        ctx.log('err', `${file.name}: ${err.message}`);
-      }
-    } finally {
-      uploads.delete(ctrl);
+  function uploadRow(item) {
+    let r = rows.get(item);
+    if (!r) {
+      const bar = h('div', { class: 'progress-bar progress-bar-no-arrow' }, h('div', { class: 'progress-bar-filled' }));
+      const pct = h('span', { class: 'muted' });
+      const row = h('div', { class: 'upload-row' },
+        h('span', { class: 'upload-name' }, item.file.name, ' ',
+          h('span', { class: 'muted' }, `(${fmtBytes(item.file.size)}) → ${t(item.scope === 'shared' ? 'files.shared' : 'files.mine')}`)),
+        pct,
+        h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => transfers.cancel(item), 'aria-label': t('upload.cancel') }, '×'),
+        bar);
+      r = { row, bar, pct };
+      rows.set(item, r);
     }
+    const p = `${Math.round(item.progress * 100)}%`;
+    r.bar.firstChild.style.width = p;
+    r.pct.textContent = p;
+    return r.row;
   }
 
+  function renderQueue() {
+    const items = transfers.list().filter((x) => x.scope !== 'chat');
+    for (const item of rows.keys()) if (!items.includes(item)) rows.delete(item);
+    queue.replaceChildren(...items.map(uploadRow));
+  }
+
+  const off = transfers.subscribe((item) => {
+    if (item.scope === 'chat') return;
+    renderQueue();
+    if (item.state === 'done' && item.scope === scope) load();
+    if (item.state === 'error') say(`${item.file.name}: ${item.error}`, 'err');
+  });
+
+  renderQueue();
   await load();
 
-  // Leaving the panel cancels unfinished uploads.
-  return () => uploads.forEach((c) => c.abort());
+  // Leaving the panel does NOT cancel uploads any more.
+  return off;
 }

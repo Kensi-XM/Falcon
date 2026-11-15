@@ -150,6 +150,11 @@ const dict = {
     'chat.keyWrite': 'start typing a message',
     'chat.attach': 'attach files',
     'chat.uploading': 'UPLOADING...',
+    'chat.queued': 'QUEUED ×',
+    'chat.queuedNote': 'the message will be sent when the files finish uploading (you can leave this section)',
+    'chat.offline': 'no connection to the chat - not sent',
+    'chat.unread': '{n} unread',
+    'transfers.title': 'uploads: {n}',
 
     'files.mine': 'MY_FILES',
     'files.shared': 'SHARED',
@@ -360,6 +365,11 @@ const dict = {
     'chat.keyWrite': 'начать писать сообщение',
     'chat.attach': 'прикрепить файлы',
     'chat.uploading': 'ЗАГРУЗКА...',
+    'chat.queued': 'В ОЧЕРЕДИ ×',
+    'chat.queuedNote': 'сообщение уйдёт, когда загрузятся файлы (можно перейти в другой раздел)',
+    'chat.offline': 'нет связи с чатом - не отправлено',
+    'chat.unread': 'непрочитанных: {n}',
+    'transfers.title': 'загрузки: {n}',
 
     'files.mine': 'МОИ_ФАЙЛЫ',
     'files.shared': 'ОБЩИЕ',

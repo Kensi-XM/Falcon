@@ -197,6 +197,22 @@ body { background: var(--background-color); }
 .menu a.active::before { content: "> "; }
 .menu a:hover { background: var(--accent); color: var(--invert-font-color); }
 
+/* Unread messages next to CHAT in the menu. */
+.menu .badge { margin-left: 8px; padding: 0 5px; background: var(--accent); color: var(--invert-font-color); font-size: .8em; }
+
+/* Uploads that keep running while another section is open. */
+.transfers { margin-top: 14px; border: 1px solid var(--border); }
+.transfers summary { list-style: none; padding: 4px 8px; cursor: pointer; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.transfers summary::-webkit-details-marker { display: none; }
+.transfers summary::marker { content: none; }
+.transfers summary:hover { background: var(--code-bg-color); }
+.transfers-list { display: flex; flex-direction: column; gap: 4px; padding: 4px 0 6px 8px; font-size: .85em; }
+.transfer-row { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 4px; }
+.transfer-row .muted { grid-column: 1; }
+.transfer-row .chip-x { grid-column: 2; grid-row: 1 / span 2; }
+.transfer-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mobile-transfers { display: none; }
+
 .main { display: flex; flex-direction: column; min-width: 0; }
 
 .topbar {
@@ -498,6 +514,9 @@ dialog.help table td:first-child { white-space: nowrap; }
   }
   .mobile-title { flex: 1; color: var(--accent); letter-spacing: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .link-dot { padding: 0 8px; font-size: .8em; }
+  .mobile-transfers:not([hidden]) { display: inline; padding: 0 4px; font-size: .85em; cursor: pointer; }
+  .icon-btn.has-badge { position: relative; }
+  .icon-btn.has-badge::after { content: ""; position: absolute; top: 8px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 
   /* The sidebar becomes a drawer that slides in from the left. */
   .sidebar {
