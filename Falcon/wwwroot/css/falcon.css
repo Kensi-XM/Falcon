@@ -290,6 +290,11 @@ body { background: var(--background-color); }
 .chat-form .attach-btn { padding: 4px 12px; font-weight: 700; }
 .chat-msg { margin-bottom: 4px; word-wrap: anywhere; }
 .chat-att { margin: 4px 0 6px; }
+.chat-att .att-load { display: block; margin-bottom: 2px; padding: 2px 10px; }
+/* Media autoload switch on the right of the CHAT header. */
+.chat-card > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.media-toggle { padding: 0 8px; font-size: .8em; letter-spacing: 0; border: none; }
+.media-toggle[aria-pressed="false"] { color: var(--warn); }
 .chat-att img, .chat-att video {
   display: block;
   max-width: min(420px, 100%);

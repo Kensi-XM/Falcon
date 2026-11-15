@@ -13,6 +13,20 @@ import * as chat from '../chat-session.js';
 const URL_RE = /(https?:\/\/[^\s<>"']+)/g;
 const LINK = { online: 'ok', connecting: 'info', reconnecting: 'warn', offline: 'err' };
 
+// Photo/video autoload. Off = a "show" button per attachment, so opening the chat over a slow
+// or flaky link (Tor) doesn't download the pictures of the whole history.
+// Default: off when opened through the .onion address, on in the home network.
+const MEDIA_KEY = 'falcon.chat.autoMedia';
+const shownMedia = new Set(); // attachments opened by hand (kept while the page is open)
+
+function loadAutoMedia() {
+  try {
+    const saved = localStorage.getItem(MEDIA_KEY);
+    if (saved !== null) return saved === '1';
+  } catch { /* storage blocked */ }
+  return !location.hostname.endsWith('.onion');
+}
+
 export async function mount(view, ctx) {
   const { t } = ctx;
   const { state } = chat;
@@ -35,6 +49,23 @@ export async function mount(view, ctx) {
   // Full-height chat: messages scroll, the input stays at the bottom (above the keyboard on phones).
   const card = panel('CHAT', list, pendingBox, form, note, fileInput);
   card.classList.add('chat-card');
+
+  // Photo/video autoload switch in the panel header (remembered per device).
+  let autoMedia = loadAutoMedia();
+  const mediaBtn = h('button', { class: 'btn btn-ghost media-toggle', type: 'button', onclick: toggleMedia });
+  const renderMediaBtn = () => {
+    mediaBtn.textContent = t(autoMedia ? 'chat.media.auto' : 'chat.media.manual');
+    mediaBtn.setAttribute('aria-pressed', String(autoMedia));
+    mediaBtn.title = t('chat.media.hint');
+  };
+  function toggleMedia() {
+    autoMedia = !autoMedia;
+    try { localStorage.setItem(MEDIA_KEY, autoMedia ? '1' : '0'); } catch { /* private mode */ }
+    renderMediaBtn();
+    renderAll();
+  }
+  renderMediaBtn();
+  card.querySelector('header').append(mediaBtn);
   view.append(card);
 
   // When the keyboard opens the list gets shorter - keep the newest message in view.
@@ -46,6 +77,7 @@ export async function mount(view, ctx) {
   ctx.hotkeys([
     { code: 'Enter', label: 'Enter', desc: t('chat.keyWrite'), run: () => input.focus() },
     { code: 'KeyA', label: 'A', desc: t('chat.attach'), run: () => fileInput.click() },
+    { code: 'KeyI', label: 'I', desc: t('chat.media.key'), run: toggleMedia },
   ]);
 
   // ---------- messages ----------
@@ -67,19 +99,39 @@ export async function mount(view, ctx) {
     const caption = h('a', { class: 'att-caption', href: url + '?download=true', download: a.name },
       `${kindTag(a.kind)} ${a.name} (${fmtBytes(a.size)})`);
 
-    if (a.kind === 'image') {
-      const img = h('img', { src: url, alt: a.name, loading: 'lazy' });
-      img.addEventListener('load', () => { if (stick) toBottom(); });
-      return h('div', { class: 'chat-att' }, h('a', { href: url, target: '_blank', rel: 'noopener' }, img), caption);
-    }
-    if (a.kind === 'video') {
-      // preload="metadata": only the first bytes until the user presses play (saves Tor traffic).
-      return h('div', { class: 'chat-att' }, h('video', { src: url, controls: true, preload: 'metadata' }), caption);
+    if (a.kind === 'image' || a.kind === 'video') {
+      const box = h('div', { class: 'chat-att' });
+      const show = () => box.replaceChildren(mediaView(a, url, stick, box, caption), caption);
+      // Autoload off: a button instead of the picture - nothing is downloaded until it is pressed.
+      if (autoMedia || shownMedia.has(a.id)) show();
+      else {
+        box.append(h('button', {
+          class: 'btn btn-ghost att-load', type: 'button',
+          onclick: () => { shownMedia.add(a.id); show(); },
+        }, `▸ ${t(a.kind === 'image' ? 'chat.media.showImage' : 'chat.media.showVideo')}`), caption);
+      }
+      return box;
     }
     if (a.kind === 'audio') {
       return h('div', { class: 'chat-att' }, h('audio', { src: url, controls: true, preload: 'none' }), caption);
     }
     return h('div', { class: 'chat-att' }, caption);
+  }
+
+  function mediaView(a, url, stick, box, caption) {
+    // A dropped Tor circuit breaks the download: offer a retry instead of a broken picture.
+    const onError = () => box.replaceChildren(h('button', {
+      class: 'btn btn-ghost att-load err', type: 'button',
+      onclick: () => box.replaceChildren(mediaView(a, url, stick, box, caption), caption),
+    }, `✗ ${t('chat.media.retry')}`), caption);
+
+    if (a.kind === 'image') {
+      const img = h('img', { src: url, alt: a.name, loading: 'lazy', onerror: onError });
+      img.addEventListener('load', () => { if (stick) toBottom(); });
+      return h('a', { href: url, target: '_blank', rel: 'noopener' }, img);
+    }
+    // preload="metadata": only the first bytes until the user presses play (saves Tor traffic).
+    return h('video', { src: url, controls: true, preload: 'metadata', onerror: onError });
   }
 
   function messageView(m, stick) {
