@@ -12,6 +12,42 @@ import * as chat from '../chat-session.js';
 
 const URL_RE = /(https?:\/\/[^\s<>"']+)/g;
 const LINK = { online: 'ok', connecting: 'info', reconnecting: 'warn', offline: 'err' };
+const MAX_LENGTH = 10000; // same as ChatHub.MaxLength on the server
+
+// ASCII-armored blocks: PGP messages/keys/signatures, SSH keys etc.
+// Groups: 1 = label ("PGP MESSAGE"), 2 = body, 3 = END line (missing if the text was cut).
+const ARMOR_RE = /-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)(?:(-----END \1-----)|$)/g;
+const BASE64_LINE = /^[A-Za-z0-9+/=]+$/;
+
+/**
+ * Messages sent before multi-line input existed have the armor squeezed into one line
+ * (line breaks became spaces), and PGP tools reject that. Put the lines back.
+ */
+function repairArmor(block) {
+  if (block.includes('\n')) return block;
+  const m = /^(-----BEGIN [A-Z0-9 ]+-----)(.*?)(-----END [A-Z0-9 ]+-----)?$/.exec(block);
+  if (!m) return block;
+  const lines = m[2].split(/\s+/).filter(Boolean);
+  if (!lines.every((l) => BASE64_LINE.test(l))) return block;
+  return [m[1], '', ...lines, m[3] ?? ''].join('\n').trimEnd();
+}
+
+/** Copies text; falls back to the old method where the Clipboard API is off (plain http on the LAN). */
+async function copyText(text) {
+  try {
+    if (window.isSecureContext && navigator.clipboard) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch { /* fall through */ }
+  const area = h('textarea', { readonly: true, style: 'position:fixed;opacity:0;top:0;left:0' }, text);
+  document.body.append(area);
+  area.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch { /* not allowed */ }
+  area.remove();
+  return ok;
+}
 
 // Photo/video autoload. Off = a "show" button per attachment, so opening the chat over a slow
 // or flaky link (Tor) doesn't download the pictures of the whole history.
@@ -31,12 +67,24 @@ export async function mount(view, ctx) {
   const { t } = ctx;
   const { state } = chat;
   const list = h('div', { class: 'chat-list', role: 'log', 'aria-live': 'polite' });
-  const input = h('input', {
-    type: 'text', maxlength: '1000', autocomplete: 'off',
+  // A textarea, not <input>: pasted text keeps its line breaks (PGP blocks, code, lists).
+  // Enter sends, Shift+Enter starts a new line; the box grows up to a few lines.
+  const input = h('textarea', {
+    rows: '1', maxlength: String(MAX_LENGTH), autocomplete: 'off', spellcheck: 'false',
     placeholder: t('chat.placeholder'), 'aria-label': t('chat.placeholder'),
   });
+  const fitInput = () => {
+    input.style.height = 'auto';
+    input.style.height = `${Math.min(input.scrollHeight + 2, Math.round(window.innerHeight * 0.35))}px`;
+  };
   input.value = state.draft.text;
-  input.addEventListener('input', () => chat.setText(input.value));
+  input.addEventListener('input', () => { chat.setText(input.value); fitInput(); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      form.requestSubmit();
+    }
+  });
   const fileInput = h('input', { type: 'file', multiple: true, hidden: true });
   const sendBtn = h('button', { class: 'btn btn-primary', type: 'submit' }, t('chat.send'));
   const pendingBox = h('div', { class: 'chat-pending' });
@@ -83,6 +131,39 @@ export async function mount(view, ctx) {
   // ---------- messages ----------
   const nearBottom = () => list.scrollHeight - list.scrollTop - list.clientHeight < 80;
   const toBottom = () => { list.scrollTop = list.scrollHeight; };
+
+  // Message text: armored blocks (-----BEGIN PGP MESSAGE----- ... -----END ...-----) become
+  // a monospace box with a COPY button, the rest keeps its line breaks and gets clickable links.
+  function messageText(text) {
+    const parts = [];
+    const plain = (s) => { if (s) parts.push(h('span', { class: 'msg-text' }, linkify(s))); };
+    let last = 0;
+    for (const m of text.matchAll(ARMOR_RE)) {
+      // The block is its own box - drop the line break right before/after it.
+      plain(text.slice(last, m.index).replace(/\n$/, ''));
+      parts.push(armorView(m));
+      last = m.index + m[0].length;
+      if (text[last] === '\n') last++;
+    }
+    plain(text.slice(last));
+    return parts;
+  }
+
+  function armorView(m) {
+    const block = repairArmor(m[0]);
+    const complete = Boolean(m[3]);
+    const copyBtn = h('button', { class: 'btn btn-ghost armor-copy', type: 'button' }, t('chat.copy'));
+    copyBtn.addEventListener('click', async () => {
+      const ok = await copyText(block);
+      copyBtn.textContent = ok ? t('chat.copied') : t('chat.copyFailed');
+      setTimeout(() => { copyBtn.textContent = t('chat.copy'); }, 1500);
+    });
+    return h('div', { class: 'chat-armor' },
+      h('div', { class: 'armor-head' },
+        h('span', { class: complete ? 'info' : 'warn' }, complete ? m[1] : `${m[1]} — ${t('chat.armorCut')}`),
+        copyBtn),
+      h('pre', null, block));
+  }
 
   // Plain text with http(s) links turned into <a>. Built with DOM nodes, never innerHTML.
   function linkify(text) {
@@ -139,7 +220,7 @@ export async function mount(view, ctx) {
     return h('div', { class: 'chat-msg' },
       h('span', { class: 'muted' }, `[${fmtTime(m.time)}] `),
       h('span', { class: mine ? 'ok' : 'who' }, `<${m.user}> `),
-      linkify(m.text),
+      messageText(m.text),
       (m.attachments ?? []).map((a) => attachmentView(a, stick)));
   }
 
@@ -233,6 +314,7 @@ export async function mount(view, ctx) {
     chat.setText(input.value);
     await chat.send();
     if (!state.draft.text) input.value = '';
+    fitInput();
     input.focus();
   }
 

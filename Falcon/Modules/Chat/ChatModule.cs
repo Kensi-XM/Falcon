@@ -30,7 +30,7 @@ public record ChatMessageDto(long Id, string User, string Text, DateTime Time, A
 [FalconHub("chat")]
 public sealed class ChatHub(FalconDbContext db) : Hub
 {
-    public const int MaxLength = 1000;
+    public const int MaxLength = 10000; // room for PGP messages; same as MAX_LENGTH in chat.js
     public const int MaxAttachments = 10;
 
     // Flood protection per user: a burst of 10 messages, then 1 per second.
