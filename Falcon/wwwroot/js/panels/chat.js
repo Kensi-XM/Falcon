@@ -27,8 +27,16 @@ export async function mount(view, ctx) {
       'aria-label': t('chat.attach'), onclick: () => fileInput.click() }, '+'),
     input, sendBtn);
 
+  // Full-height chat: messages scroll, the input stays at the bottom (above the keyboard on phones).
   const card = panel('CHAT', list, pendingBox, form, note, fileInput);
+  card.classList.add('chat-card');
   view.append(card);
+
+  // When the keyboard opens the list gets shorter - keep the newest message in view.
+  let keepBottom = false;
+  input.addEventListener('focus', () => { keepBottom = nearBottom(); setTimeout(() => keepBottom && toBottom(), 350); });
+  const onViewport = () => { if (keepBottom) toBottom(); };
+  window.visualViewport?.addEventListener('resize', onViewport);
 
   ctx.hotkeys([
     { code: 'Enter', label: 'Enter', desc: t('chat.keyWrite'), run: () => input.focus() },
@@ -191,6 +199,7 @@ export async function mount(view, ctx) {
   }
 
   return () => {
+    window.visualViewport?.removeEventListener('resize', onViewport);
     hub?.stop();
     pending.forEach((p) => p.ctrl.abort()); // unsent uploads are cleaned up by the server later
   };

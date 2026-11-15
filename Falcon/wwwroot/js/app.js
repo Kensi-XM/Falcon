@@ -50,6 +50,22 @@ function setMenuOpen(open) {
   if (open) $('menu').querySelector('a.active, a')?.focus({ preventScroll: true });
 }
 
+// Visible height of the page in --app-h. It shrinks when the on-screen keyboard opens
+// (iPhone ignores interactive-widget, but reports it through visualViewport), so full-height
+// panels like the chat keep their input right above the keyboard.
+function trackViewportHeight() {
+  const vv = window.visualViewport;
+  const update = () => {
+    // A hidden/background tab can report 0 - fall back to the window height then.
+    const height = vv?.height > 100 ? vv.height : window.innerHeight;
+    document.documentElement.style.setProperty('--app-h', `${Math.round(height)}px`);
+    // iOS scrolls the whole page up when the keyboard opens - put it back.
+    if (vv && vv.offsetTop > 0) window.scrollTo(0, 0);
+  };
+  update();
+  (vv ?? window).addEventListener('resize', update);
+}
+
 function initMobileMenu() {
   $('menu-btn').addEventListener('click', () =>
     setMenuOpen(!document.body.classList.contains('menu-open')));
@@ -130,6 +146,7 @@ async function boot() {
   startClock();
   renderLink();
   initMobileMenu();
+  trackViewportHeight();
   $('logout').addEventListener('click', logout);
 
   try {

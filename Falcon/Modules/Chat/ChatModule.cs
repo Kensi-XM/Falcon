@@ -26,6 +26,7 @@ public record ChatMessageDto(long Id, string User, string Text, DateTime Time, A
 /// The author comes from the auth cookie (Context.User), so the name cannot be spoofed.
 /// Attachments are uploaded beforehand via /api/uploads (scope "chat").
 /// </summary>
+[FalconHub("chat")]
 public sealed class ChatHub(FalconDbContext db) : Hub
 {
     public const int MaxLength = 1000;

@@ -84,6 +84,7 @@ public sealed class AirState
 /// data is broadcast by a background service via IHubContext&lt;AirHub&gt;.
 /// The client listens for the "reading" event.
 /// </summary>
+[FalconHub("air")]
 public sealed class AirHub(AirState state) : Hub
 {
     public override async Task OnConnectedAsync()

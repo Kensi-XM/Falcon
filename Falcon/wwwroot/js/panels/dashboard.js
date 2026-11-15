@@ -1,16 +1,20 @@
-// DASHBOARD: RESOURCE_MONITOR + QUICK_ACTIONS + KERNEL_LOG.
+// DASHBOARD: QUICK_ACTIONS (live LED + air tiles, shortcuts) + RESOURCE_MONITOR + KERNEL_LOG.
 import { h, panel, kv, fmtBytes, fmtUptime, fmtTime } from '../dom.js';
 
 export function mount(view, ctx) {
   const { t } = ctx;
   const monitor = h('div', null, h('p', { class: 'muted' }, t('dash.reading')));
   const logBox = h('pre', { class: 'log' });
+  const quick = quickActions(ctx);
 
+  // Quick actions first: on a phone they are the most useful thing on the screen.
   view.append(h('div', { class: 'grid' },
+    panel('QUICK_ACTIONS', quick.el),
     panel('RESOURCE_MONITOR', monitor),
-    panel('QUICK_ACTIONS', quickActions(ctx)),
     h('div', { class: 'wide' }, panel('KERNEL_LOG', logBox)),
   ));
+  quick.refresh();
+  const quickTimer = setInterval(() => { if (!document.hidden) quick.refresh(); }, 10000);
 
   // --- KERNEL_LOG ---
   const addLine = (line) => {
@@ -38,7 +42,7 @@ export function mount(view, ctx) {
   const timer = setInterval(refresh, 5000);
 
   // Cleanup when the user leaves the panel.
-  return () => { clearInterval(timer); unsubscribe(); };
+  return () => { clearInterval(timer); clearInterval(quickTimer); unsubscribe(); };
 }
 
 function renderStatus(s, t) {
@@ -72,27 +76,88 @@ function renderStatus(s, t) {
 
 function quickActions(ctx) {
   const { t } = ctx;
-  const buttons = [];
+  const tiles = [];
+  const refreshers = [];
 
+  // --- LED tile: current state + one toggle button with immediate feedback ---
   if (ctx.hasModule('wled')) {
-    const power = (on) => async () => {
+    let led = null;
+    let busy = false;
+    const state = h('span', { class: 'qa-value muted' }, '--');
+    const toggle = h('button', { class: 'btn btn-ghost qa-btn', type: 'button', disabled: true, onclick: onToggle }, '...');
+
+    const render = (s) => {
+      led = s;
+      state.className = `qa-value ${s.on ? 'ok' : 'muted'}`;
+      state.textContent = s.on ? `${t('wled.on')} · ${Math.round((s.brightness / 255) * 100)}%` : t('wled.off');
+      toggle.textContent = s.on ? t('dash.turnOff') : t('dash.turnOn');
+      toggle.className = `btn qa-btn ${s.on ? 'btn-ghost' : 'btn-primary'}`;
+      toggle.disabled = false;
+    };
+    const fail = (err) => {
+      state.className = 'qa-value err';
+      state.textContent = t('dash.unavailable');
+      state.title = err.message;
+      toggle.disabled = led == null;
+    };
+
+    async function onToggle() {
+      if (busy || !led) return;
+      busy = true;
+      toggle.disabled = true;
+      toggle.textContent = '...';
+      const on = !led.on;
       try {
-        await ctx.api('/api/wled/power', { method: 'POST', body: { on } });
+        render(await ctx.api('/api/wled/power', { method: 'POST', body: { on } }));
         ctx.log('ok', t('wled.logPower', { state: t(on ? 'wled.on' : 'wled.off') }));
       } catch (err) {
+        fail(err);
         ctx.log('err', `wled: ${err.message}`);
+      } finally {
+        busy = false;
+        if (led) toggle.disabled = false;
       }
-    };
-    buttons.push(
-      h('button', { class: 'btn btn-primary', onclick: power(true) }, t('dash.ledOn')),
-      h('button', { class: 'btn btn-ghost', onclick: power(false) }, t('dash.ledOff')));
+    }
+
+    tiles.push(h('div', { class: 'qa-tile' },
+      h('a', { class: 'qa-label', href: '#/wled' }, 'LED_CONTROL'), state, toggle));
+    refreshers.push(async () => {
+      if (busy) return;
+      try { render(await ctx.api('/api/wled/state')); } catch (err) { fail(err); }
+    });
   }
 
-  for (const m of ctx.me.modules.filter((m) => m.id !== 'dashboard')) {
-    buttons.push(h('button', { class: 'btn btn-ghost', onclick: () => ctx.navigate(m.id) }, `> ${m.title}`));
+  // --- AIR tile: CO2 + temperature / humidity ---
+  if (ctx.hasModule('air')) {
+    const co2 = h('span', { class: 'qa-value muted' }, '--');
+    const extra = h('span', { class: 'muted qa-sub' });
+    tiles.push(h('div', { class: 'qa-tile' },
+      h('a', { class: 'qa-label', href: '#/air' }, 'AIR_MONITOR'), co2, extra));
+    refreshers.push(async () => {
+      try {
+        const r = await ctx.api('/api/air/latest');
+        if (!r) return;
+        co2.className = `qa-value ${r.co2 == null ? 'muted' : r.co2 < 800 ? 'ok' : r.co2 < 1200 ? 'warn' : 'err'}`;
+        co2.textContent = r.co2 != null ? `CO2 ${r.co2} ppm` : '--';
+        extra.textContent = [r.temperature != null ? `${r.temperature} °C` : null, r.humidity != null ? `${r.humidity} %` : null]
+          .filter(Boolean).join(' · ');
+      } catch {
+        co2.className = 'qa-value err';
+        co2.textContent = t('dash.unavailable');
+      }
+    });
   }
 
-  return buttons.length
-    ? h('div', { class: 'actions' }, buttons)
+  // --- shortcuts to the other sections ---
+  const nav = ctx.me.modules
+    .filter((m) => m.id !== 'dashboard')
+    .map((m) => h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => ctx.navigate(m.id) }, `> ${m.title}`));
+
+  const el = tiles.length || nav.length
+    ? h('div', null,
+        tiles.length ? h('div', { class: 'qa-tiles' }, tiles) : null,
+        nav.length ? h('div', { class: 'qa-nav' }, nav) : null)
     : h('p', { class: 'muted' }, t('dash.noActions'));
+
+  return { el, refresh: () => Promise.all(refreshers.map((r) => r())) };
 }

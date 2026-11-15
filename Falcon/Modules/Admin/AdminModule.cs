@@ -11,7 +11,7 @@ namespace Falcon.Modules.Admin;
 
 public record UserDto(string Id, string UserName, string? DisplayName, bool IsAdmin, bool IsLockedOut, string[] Modules);
 public record CreateUserRequest(string UserName, string? DisplayName, string Password, string[]? Modules);
-public record SetModulesRequest(string[] Modules);
+public record SetModulesRequest(string[]? Modules);
 public record SetPasswordRequest(string Password);
 
 /// <summary>
@@ -58,7 +58,7 @@ public sealed class AdminModule : IFalconModule
             var user = await users.FindByIdAsync(id);
             if (user is null) return Results.NotFound();
 
-            await SetModules(users, user, req.Modules);
+            await SetModules(users, user, req.Modules ?? []); // null = no sections
             return Results.Ok(await ToDto(users, user));
         });
 

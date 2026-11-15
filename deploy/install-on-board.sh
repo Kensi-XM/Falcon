@@ -13,6 +13,11 @@ fi
 
 echo "== Installing service unit"
 install -m 644 "$src/falcon.service" /etc/systemd/system/falcon.service
+# Data is private to the service (new files get 600 via UMask; fix older ones too).
+if [ -d /var/lib/falcon ]; then
+  chown -R falcon:falcon /var/lib/falcon
+  chmod -R go-rwx /var/lib/falcon
+fi
 systemctl daemon-reload
 systemctl enable falcon >/dev/null 2>&1
 

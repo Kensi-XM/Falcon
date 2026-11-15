@@ -4,10 +4,12 @@
 // Hotkeys: O on, X off, C apply color, - / = brightness, N nightlight.
 import { h, panel } from '../dom.js';
 
-// Quick colors. "w" = use the separate white channel of RGBW strips (warm, efficient).
+// Quick colors. On RGBW strips: rgbw = exact value incl. the white LEDs (W channel);
+// plain RGB strips use rgb. Colored swatches switch W off so the color stays saturated.
 const SWATCHES = [
-  { key: 'warm', w: true, rgb: [255, 180, 100], show: '#ffd49a' },
-  { key: 'cold', rgb: [255, 255, 255], show: '#f4f8ff' },
+  { key: 'white', rgbw: [255, 255, 255, 255], rgb: [255, 255, 255], show: '#ffffff' },   // RGB + W: brightest white
+  { key: 'warm', rgbw: [0, 0, 0, 255], rgb: [255, 180, 100], show: '#ffd49a' },          // white LEDs only
+  { key: 'cold', rgbw: [255, 255, 255, 0], rgb: [255, 255, 255], show: '#e6efff' },      // RGB mixed white
   { key: 'red', rgb: [255, 0, 0] },
   { key: 'orange', rgb: [255, 80, 0] },
   { key: 'yellow', rgb: [255, 190, 0] },
@@ -45,10 +47,20 @@ export async function mount(view, ctx) {
   const colorInput = h('input', { type: 'color', value: '#ffb000', 'aria-label': t('wled.custom') });
   const swatches = h('div', { class: 'swatches' }, SWATCHES.map((s) => {
     const b = h('button', { class: 'swatch', type: 'button', title: t('wled.color.' + s.key), 'aria-label': t('wled.color.' + s.key),
-      onclick: () => applyColor(s.w && info?.rgbw ? [0, 0, 0, 255] : s.rgb) });
+      onclick: () => applyColor(info?.rgbw ? (s.rgbw ?? [...s.rgb, 0]) : s.rgb) });
     b.style.background = s.show ?? toHex(s.rgb);
     return b;
   }));
+
+  // White LEDs of RGBW strips: brightness of the W channel on top of the current RGB color.
+  const whiteValue = h('span', { class: 'slider-value' }, '--');
+  const white = slider(0, 255, (v) => {
+    whiteValue.textContent = pct(v);
+    const [r = 0, g = 0, b = 0] = state?.color ?? [];
+    return { color: [r, g, b, v] };
+  });
+  const whiteRow = h('div', { class: 'ctl-row', hidden: true },
+    h('div', { class: 'ctl-label' }, h('span', { class: 'muted' }, t('wled.white')), whiteValue), white);
 
   const fxFilter = h('input', { type: 'search', placeholder: t('wled.search'), 'aria-label': t('wled.search') });
   const fxSelect = h('select', { 'aria-label': t('wled.effect'), onchange: () => apply({ effect: Number(fxSelect.value) }) });
@@ -71,9 +83,10 @@ export async function mount(view, ctx) {
       h('div', { class: 'actions nl-row' }, nlBtn, nlMinutes)),
     panel('COLOR',
       swatches,
+      whiteRow,
       h('div', { class: 'actions custom-color' },
         colorInput,
-        h('button', { class: 'btn btn-primary', type: 'button', onclick: () => applyColor(fromHex(colorInput.value)) },
+        h('button', { class: 'btn btn-primary', type: 'button', onclick: () => applyColor(fromHex(colorInput.value), { keepWhite: true }) },
           t('wled.apply'), h('kbd', null, 'C')))),
     panel('EFFECTS',
       row(t('wled.effect'), null, h('div', { class: 'fx-pick' }, fxFilter, fxSelect)),
@@ -86,7 +99,7 @@ export async function mount(view, ctx) {
   ctx.hotkeys([
     { code: 'KeyO', label: 'O', desc: t('wled.keyOn'), run: () => apply({ on: true }) },
     { code: 'KeyX', label: 'X', desc: t('wled.keyOff'), run: () => apply({ on: false }) },
-    { code: 'KeyC', label: 'C', desc: t('wled.keyColor'), run: () => applyColor(fromHex(colorInput.value)) },
+    { code: 'KeyC', label: 'C', desc: t('wled.keyColor'), run: () => applyColor(fromHex(colorInput.value), { keepWhite: true }) },
     { code: 'Minus', label: '-', desc: t('wled.keyDimmer'), run: () => state && apply({ brightness: Math.max(1, state.brightness - 25) }) },
     { code: 'Equal', label: '=', desc: t('wled.keyBrighter'), run: () => state && apply({ brightness: Math.min(255, state.brightness + 25) }) },
     { code: 'KeyN', label: 'N', desc: t('wled.nightlight'), run: () => toggleNightlight() },
@@ -127,10 +140,12 @@ export async function mount(view, ctx) {
     }
   }
 
-  function applyColor(color) {
-    // RGBW strip: an RGB color switches the white channel off; plain RGB strips get 3 values.
-    const value = info?.rgbw ? [...color.slice(0, 3), color[3] ?? 0] : color.slice(0, 3);
-    if (color.length === 3) colorInput.value = toHex(color);
+  // color: [r, g, b] or [r, g, b, w]. For the custom color on an RGBW strip the W slider
+  // value is kept, so "custom color + some white" works; plain RGB strips get 3 values.
+  function applyColor(color, { keepWhite = false } = {}) {
+    let value = color.slice(0, 3);
+    if (info?.rgbw) value = [...value, color[3] ?? (keepWhite ? Number(white.value) : 0)];
+    if (color.slice(0, 3).some((x) => x > 0)) colorInput.value = toHex(color);
     apply({ color: value, on: true });
   }
 
@@ -166,8 +181,13 @@ export async function mount(view, ctx) {
     intValue.textContent = pct(s.intensity);
 
     const [r = 0, g = 0, b = 0, w = 0] = s.color;
-    swatchNow.style.background = w > 0 && r + g + b === 0 ? '#ffd49a' : toHex([r, g, b]);
+    // Preview: mix the white LEDs (warm tint) into the RGB color.
+    const mix = (c, warm) => Math.min(255, Math.round(c + (w / 255) * (warm - c) * 0.85));
+    swatchNow.style.background = toHex([mix(r, 255), mix(g, 222), mix(b, 175)]);
+    swatchNow.title = info?.rgbw ? `RGB ${r},${g},${b} · W ${w}` : `RGB ${r},${g},${b}`;
     if (r + g + b > 0) colorInput.value = toHex([r, g, b]);
+    if (!dragging) white.value = String(w);
+    whiteValue.textContent = pct(w);
 
     if (fxSelect.options.length) fxSelect.value = String(s.effect);
     if (palSelect.options.length) palSelect.value = String(s.palette);
@@ -185,6 +205,7 @@ export async function mount(view, ctx) {
 
   function renderInfo(i) {
     info = i;
+    whiteRow.hidden = !i.rgbw; // W slider only for strips with white LEDs
     const parts = [i.name, t('wled.leds', { n: i.ledCount })];
     if (i.wifiSignal != null) parts.push(t('wled.wifi', { n: i.wifiSignal }));
     if (i.powerMilliamps) parts.push(`${(i.powerMilliamps / 1000).toFixed(1)} A`);

@@ -265,6 +265,10 @@ body { background: var(--background-color); }
 /* ---------- chat ---------- */
 .chat-list { height: 50vh; overflow-y: auto; margin-bottom: 12px; }
 .chat-list .who { color: var(--accent); }
+/* Full-height chat: the message list takes the free space, the input bar sits at the bottom. */
+.chat-card { display: flex; flex-direction: column; height: calc(100vh - 90px); min-height: 320px; }
+.chat-card > .panel-body { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.chat-card .chat-list { flex: 1; height: auto; min-height: 0; }
 .chat-form { display: flex; gap: 8px; }
 .chat-form input { flex: 1; }
 .chat-form .attach-btn { padding: 4px 12px; font-weight: 700; }
@@ -289,6 +293,17 @@ body { background: var(--background-color); }
 
 /* Drag & drop target highlight (chat and FILES). */
 .panel.dropping { outline: 2px dashed var(--accent); outline-offset: -4px; }
+
+/* ---------- QUICK_ACTIONS (dashboard) ---------- */
+.qa-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.qa-tile { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border); padding: 10px 12px; }
+.qa-label { color: var(--secondary-color); font-size: .85em; letter-spacing: 1px; }
+.qa-label:hover { color: var(--invert-font-color); }
+.qa-value { font-size: 1.25em; font-weight: 700; }
+.qa-sub { font-size: .9em; }
+.qa-btn { margin-top: auto; width: 100%; padding: 8px 12px; }
+.qa-nav { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.qa-nav .btn { width: 100%; text-align: left; }
 
 /* ---------- LED_CONTROL ---------- */
 .wled-banner:empty { display: none; }
@@ -456,7 +471,7 @@ dialog.help table td:first-child { white-space: nowrap; }
 
 /* ---------- phone: thin top bar + slide-out menu ---------- */
 @media (max-width: 760px) {
-  .layout { display: block; }
+  .layout { display: block; min-height: 0; } /* the 48px bar is above it - no extra page scroll */
 
   .mobilebar {
     display: flex;
@@ -525,10 +540,14 @@ dialog.help table td:first-child { white-space: nowrap; }
   .kv { gap: 2px 10px; }
   .big { font-size: 1.5em; }
   .metrics { grid-template-columns: repeat(2, 1fr); gap: 12px; }
-  .chat-list { height: calc(100dvh - 190px); }
+  /* --app-h = visible height (shrinks with the keyboard, see app.js); 48px bar + 24px padding. */
+  .chat-card { height: calc(var(--app-h, 100dvh) - 72px); min-height: 200px; }
+  .chat-form input { font-size: 16px; } /* < 16px makes iPhone zoom into the page on focus */
   .chat-form .btn { padding: 4px 10px; }
   .actions .btn { flex: 1 1 auto; }
   dialog.help { width: calc(100vw - 16px); }
+
+  .qa-nav .btn, .qa-btn { padding: 10px 12px; }
 
   /* LED control: bigger touch targets. */
   .power-btn { width: 72px; height: 72px; }

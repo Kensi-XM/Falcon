@@ -6,6 +6,7 @@ using Falcon.Infrastructure.Storage;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 
 // =====================================================================
@@ -94,12 +95,21 @@ builder.Services.AddRateLimiter(options =>
             _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
 });
 
-// Behind Cloudflare Tunnel: trust X-Forwarded-For/Proto headers from the local cloudflared.
-builder.Services.Configure<ForwardedHeadersOptions>(o =>
-    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto);
+// X-Forwarded-For/Proto are trusted ONLY when Falcon:TrustForwardedHeaders = true (for Cloudflare Tunnel).
+// Tor also connects from 127.0.0.1 but passes the visitor's headers through unchanged, so
+// trusting them by default would let anyone fake their IP and bypass the login rate limit.
+var trustForwardedHeaders = builder.Configuration.GetValue("Falcon:TrustForwardedHeaders", false);
+if (trustForwardedHeaders)
+{
+    builder.Services.Configure<ForwardedHeadersOptions>(o =>
+        o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto);
+}
 
 builder.Services.AddProblemDetails(); // errors are returned as standard JSON
-builder.Services.AddSignalR();
+// SignalR + re-checking access of open connections every minute (see HubAccess.cs).
+builder.Services.AddSingleton<HubConnectionRegistry>();
+builder.Services.AddSignalR(o => o.AddFilter<HubAccessFilter>());
+builder.Services.AddHostedService<HubAccessWatchdog>();
 
 // Every module (WLED, air sensor, chat, ...) registers its own services here.
 builder.Services.AddFalconModules(builder.Configuration);
@@ -111,7 +121,8 @@ var app = builder.Build();
 
 await DbInitializer.InitializeAsync(app.Services, app.Configuration, app.Logger);
 
-app.UseForwardedHeaders();
+if (trustForwardedHeaders)
+    app.UseForwardedHeaders();
 
 if (!app.Environment.IsDevelopment())
     app.UseExceptionHandler();

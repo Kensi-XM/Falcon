@@ -30,8 +30,13 @@ EnvironmentFile=-/etc/falcon/falcon.env
 # The board has 2 GB RAM: keep .NET's heap modest.
 Environment=DOTNET_GCHeapHardLimit=0x10000000
 
-# Hardening
+# ---------- Hardening ----------
+# Data (database with password hashes, keys, uploaded files) readable by the service only.
 StateDirectory=falcon
+StateDirectoryMode=0700
+UMask=0077
+
+# Read-only system, private /tmp, no access to /home.
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
@@ -39,6 +44,33 @@ PrivateTmp=true
 # The service may only write here. If Files__StoragePath points elsewhere
 # (e.g. an external disk), add that folder too:  ReadWritePaths=/var/lib/falcon /mnt/usb/falcon-files
 ReadWritePaths=/var/lib/falcon
+
+# No root powers, no access to the kernel, devices or other processes.
+# (Bluetooth works through the D-Bus socket, so no device access is needed.)
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RemoveIPC=true
+# Only local sockets (D-Bus) and IPv4/IPv6 networking; NETLINK for network interface info.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# Not set on purpose:
+#  - MemoryDenyWriteExecute: breaks the .NET JIT;
+#  - ProcSubset=pid: hides /proc/meminfo and /proc/loadavg used by RESOURCE_MONITOR;
+#  - ProtectProc=invisible: .NET detects systemd by looking at /proc/<parent pid>; hidden,
+#    it never sends "READY" and systemd kills the service after TimeoutStartSec.
 
 [Install]
 WantedBy=multi-user.target
