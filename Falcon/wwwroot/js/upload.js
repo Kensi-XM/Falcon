@@ -18,17 +18,50 @@ export function uploadConfig() {
   return configPromise;
 }
 
+// ---------- chunk size (a per-device setting in the account menu) ----------
+// Smaller chunks lose less when a Tor circuit drops mid-chunk, but need more requests
+// (each costs a round trip). The server sets the maximum (Files:ChunkSizeMB).
+
+const CHUNK_KEY = 'falcon.upload.chunkKB';
+const KB = 1024;
+/** Choices in KB; only those up to the server maximum are offered. */
+export const CHUNK_CHOICES_KB = [256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536];
+const ONION_AUTO_KB = 1024;
+
+/** 'auto' or a size in KB. */
+export function getChunkPref() {
+  let saved = null;
+  try { saved = localStorage.getItem(CHUNK_KEY); } catch { /* storage blocked */ }
+  return CHUNK_CHOICES_KB.includes(Number(saved)) ? Number(saved) : 'auto';
+}
+
+export function setChunkPref(value) {
+  try {
+    if (value === 'auto') localStorage.removeItem(CHUNK_KEY);
+    else localStorage.setItem(CHUNK_KEY, String(value));
+  } catch { /* storage blocked */ }
+}
+
+/** Bytes per chunk for this device: the setting, capped by the server. Auto = 1 MB over Tor, else the server size. */
+export function chunkSize(serverMax, pref = getChunkPref()) {
+  const wanted = pref === 'auto'
+    ? (location.hostname.endsWith('.onion') ? ONION_AUTO_KB * KB : serverMax)
+    : pref * KB;
+  return Math.min(wanted, serverMax);
+}
+
 /** Uploads one File. scope: 'personal' | 'shared' | 'chat'. Resolves with the file info from the server. */
 export async function uploadFile(file, scope, { onProgress = () => {}, signal } = {}) {
   const cfg = await uploadConfig();
   if (file.size > cfg.maxFileSize) throw new ApiError(413, t('err.FileTooLarge'), 'FileTooLarge');
 
   const up = await api('/api/uploads', { method: 'POST', body: { name: file.name, size: file.size, scope } });
+  const size = chunkSize(up.chunkSize); // the server accepts any chunk up to its own size
   let offset = 0;
   try {
     while (offset < file.size) {
       const start = offset;
-      const blob = file.slice(start, Math.min(start + up.chunkSize, file.size));
+      const blob = file.slice(start, Math.min(start + size, file.size));
       offset = await sendChunk(up.id, start, blob, (sent) => onProgress((start + sent) / file.size), signal);
     }
     onProgress(1);
