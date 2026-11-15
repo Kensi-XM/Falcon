@@ -290,6 +290,60 @@ body { background: var(--background-color); }
 /* Drag & drop target highlight (chat and FILES). */
 .panel.dropping { outline: 2px dashed var(--accent); outline-offset: -4px; }
 
+/* ---------- LED_CONTROL ---------- */
+.wled-banner:empty { display: none; }
+.wled-banner { margin: 0; }
+.wled-head { display: flex; align-items: center; gap: 16px; margin-bottom: 14px; }
+.power-btn {
+  flex: 0 0 auto;
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  border: 2px solid var(--secondary-color);
+  background: transparent;
+  color: var(--secondary-color);
+  font: inherit;
+  font-size: 1.2em;
+  font-weight: 700;
+  letter-spacing: 1px;
+  cursor: pointer;
+  transition: background .15s, color .15s, box-shadow .15s;
+}
+.power-btn.on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--invert-font-color);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.power-btn.unknown { border-style: dashed; opacity: .6; }
+.wled-info { font-size: .9em; }
+.wled-now { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.swatch-now { width: 22px; height: 22px; border: 1px solid var(--border); flex: 0 0 auto; }
+
+.ctl-row { margin: 10px 0; }
+.ctl-label { display: flex; justify-content: space-between; margin-bottom: 4px; }
+.slider-value { color: var(--accent); }
+input[type="range"] { width: 100%; accent-color: var(--accent); height: 28px; margin: 0; background: transparent; border: none !important; }
+.ctl-row select, .fx-pick input { width: 100%; }
+.fx-pick { display: flex; flex-direction: column; gap: 6px; }
+.nl-row { margin-top: 12px; align-items: center; }
+.nl-row select { width: auto; flex: 0 0 auto; }
+
+.swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.swatch {
+  aspect-ratio: 1;
+  min-height: 38px;
+  border: 1px solid var(--border);
+  cursor: pointer;
+  padding: 0;
+}
+.swatch:hover, .swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.custom-color { align-items: center; }
+
+.preset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+.preset-grid .btn { width: 100%; }
+.preset-grid .btn.active { background: var(--accent); color: var(--invert-font-color); }
+
 /* ---------- FILES ---------- */
 .files-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 6px; }
 .files-tabs button { flex: 0 0 auto; padding: 4px 14px; }
@@ -306,7 +360,7 @@ body { background: var(--background-color); }
 
 /* ---------- tables / forms ---------- */
 /* Calm borders by default (Terminal.css paints empty required fields red), accent on focus. */
-input:not([type="checkbox"]):not([type="color"]), textarea, select {
+input:not([type="checkbox"]):not([type="color"]):not([type="range"]), textarea, select {
   border-color: var(--border) !important;
   background: var(--code-bg-color);
   color: var(--font-color);
@@ -475,6 +529,14 @@ dialog.help table td:first-child { white-space: nowrap; }
   .chat-form .btn { padding: 4px 10px; }
   .actions .btn { flex: 1 1 auto; }
   dialog.help { width: calc(100vw - 16px); }
+
+  /* LED control: bigger touch targets. */
+  .power-btn { width: 72px; height: 72px; }
+  .swatches { grid-template-columns: repeat(5, 1fr); }
+  .swatch { min-height: 44px; }
+  .preset-grid { grid-template-columns: repeat(3, 1fr); }
+  .nl-row .btn { flex: 1 1 auto; }
+  input[type="range"] { height: 36px; }
 
   /* User and file tables: one card per row instead of columns. */
   .user-table thead, .file-table thead { display: none; }
