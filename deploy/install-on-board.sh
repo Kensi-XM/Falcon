@@ -11,10 +11,16 @@ if [ ! -f /etc/falcon/falcon.env ]; then
   exit 2
 fi
 
+# Encrypted data (setup-encryption.sh) that is not opened yet: install, but nothing can start.
+locked=no
+if [ -f /etc/systemd/system/falcon.service.d/encrypted.conf ] && ! mountpoint -q /var/lib/falcon; then
+  locked=yes
+fi
+
 echo "== Installing service unit"
 install -m 644 "$src/falcon.service" /etc/systemd/system/falcon.service
 # Data is private to the service (new files get 600 via UMask; fix older ones too).
-if [ -d /var/lib/falcon ]; then
+if [ -d /var/lib/falcon ] && [ $locked = no ]; then
   chown -R falcon:falcon /var/lib/falcon
   chmod -R go-rwx /var/lib/falcon
 fi
@@ -37,6 +43,12 @@ rm -rf /opt/falcon.old
 if [ -d /opt/falcon ] && [ -n "$(ls -A /opt/falcon)" ]; then mv /opt/falcon /opt/falcon.old; else rm -rf /opt/falcon; fi
 mv /opt/falcon.new /opt/falcon
 systemctl start falcon || true
+
+if [ $locked = yes ]; then
+  rm -rf /opt/falcon.old "$src"
+  echo "== Installed, but the data is LOCKED: run falcon-unlock (or .\\deploy\\unlock.ps1) to start Falcon"
+  exit 0
+fi
 
 echo "== Waiting for the app to answer"
 code=000
@@ -63,5 +75,9 @@ fi
 rm -rf /opt/falcon.old "$src"
 echo "== OK: Falcon is running ($(systemctl is-active falcon))"
 ip=$(hostname -I | awk '{print $1}')
-echo "   LAN: http://$ip:5080"
+if grep -q '^Falcon__Https__Port=' /etc/falcon/falcon.env; then
+  echo "   LAN: https://$ip:$(grep '^Falcon__Https__Port=' /etc/falcon/falcon.env | cut -d= -f2)"
+else
+  echo "   LAN: http://$ip:5080"
+fi
 if [ -f /var/lib/tor/falcon/hostname ]; then echo "   Tor: http://$(cat /var/lib/tor/falcon/hostname)"; fi

@@ -151,6 +151,9 @@ app.Use(async (context, next) =>
     await next();
 });
 
+// Home network: plain HTTP -> HTTPS (Tor on 127.0.0.1 keeps plain HTTP). See LanHttps.cs.
+app.UseLanHttps();
+
 app.UseRouting();
 app.UseAuthentication(); // who is it? (reads the cookie)
 app.UseAuthorization();  // are they allowed? (checks policies)
