@@ -1,7 +1,6 @@
-# systemd unit for Falcon on Armbian.
-# Install:  sudo cp falcon.service /etc/systemd/system/
-#           sudo systemctl daemon-reload && sudo systemctl enable --now falcon
+# systemd unit for Falcon on Armbian. Installed automatically by deploy\deploy.ps1.
 # Logs:     journalctl -u falcon -f
+# Status:   systemctl status falcon
 
 [Unit]
 Description=Falcon home dashboard
@@ -12,10 +11,14 @@ Wants=network-online.target
 Type=notify
 User=falcon
 Group=falcon
+# Bluetooth access for the Qingping air sensor (BLE).
+SupplementaryGroups=bluetooth
 WorkingDirectory=/opt/falcon
 ExecStart=/opt/falcon/Falcon
 Restart=always
 RestartSec=5
+# Armbian allows only 10 s by default; the first start (database migrations) on ARM takes longer.
+TimeoutStartSec=300
 
 Environment=ASPNETCORE_ENVIRONMENT=Production
 Environment=DOTNET_PRINT_TELEMETRY_MESSAGE=false

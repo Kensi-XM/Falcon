@@ -10,7 +10,10 @@
     <!-- Small server: use the workstation GC to save memory. -->
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
-    <InvariantGlobalization>false</InvariantGlobalization>
+    <!-- Precompile to native code when publishing: much faster start on the ARM board. -->
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <!-- No ICU library needed on the board (dates/numbers are formatted by the browser). -->
+    <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
 
   <ItemGroup>
@@ -27,6 +30,8 @@
     <!-- The database and keys must not end up in the publish output. -->
     <Content Remove="App_Data\**" />
     <None Remove="App_Data\**" />
+    <!-- Development settings (with the dev admin password) never go to the server. -->
+    <Content Update="appsettings.Development.json" CopyToPublishDirectory="Never" />
   </ItemGroup>
 
 </Project>

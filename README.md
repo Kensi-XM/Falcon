@@ -22,6 +22,29 @@ Falcon/
 deploy/               systemd unit, torrc, env example
 ```
 
+## Deploy to the board
+
+One-time: let this computer log in with an SSH key (you type the board password once):
+
+```
+powershell -ExecutionPolicy Bypass -File .\deploy\setup-ssh-key.ps1 root@192.168.2.106
+```
+
+First install (creates the `falcon` service user, folders, asks for the admin password and an optional Tor address):
+
+```
+powershell -ExecutionPolicy Bypass -File .\deploy\deploy.ps1 -Setup
+```
+
+Every update afterwards — build for `linux-arm64`, upload, restart, health check, automatic rollback if the new version doesn't start:
+
+```
+powershell -ExecutionPolicy Bypass -File .\deploy\deploy.ps1
+```
+
+On the board: app in `/opt/falcon`, data in `/var/lib/falcon`, secrets in `/etc/falcon/falcon.env`,
+logs via `journalctl -u falcon -f`.
+
 ## File storage
 
 Uploaded files (FILES and chat attachments) go to `Files:StoragePath` in `appsettings.json`

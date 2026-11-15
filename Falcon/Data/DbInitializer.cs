@@ -16,6 +16,7 @@ public static class DbInitializer
         var sp = scope.ServiceProvider;
 
         var db = sp.GetRequiredService<FalconDbContext>();
+        await ClearStaleMigrationLockAsync(db, logger);
         await db.Database.MigrateAsync();
 
         var roles = sp.GetRequiredService<RoleManager<IdentityRole>>();
@@ -45,5 +46,25 @@ public static class DbInitializer
 
         await users.AddToRoleAsync(admin, FalconRoles.Admin);
         logger.LogInformation("Administrator '{User}' created. The password can now be removed from settings.", userName);
+    }
+
+    /// <summary>
+    /// EF Core puts a lock row into "__EFMigrationsLock" while migrating. If the process is
+    /// killed in the middle (e.g. by a service start timeout), the row stays and every later
+    /// start waits for it forever. Only one Falcon process runs at a time (systemd), so a
+    /// lock found at startup is always stale and can be removed.
+    /// </summary>
+    private static async Task ClearStaleMigrationLockAsync(FalconDbContext db, ILogger logger)
+    {
+        try
+        {
+            var removed = await db.Database.ExecuteSqlRawAsync("DELETE FROM \"__EFMigrationsLock\"");
+            if (removed > 0)
+                logger.LogWarning("Removed a stale database migration lock left by an interrupted start.");
+        }
+        catch (System.Data.Common.DbException)
+        {
+            // The lock table does not exist yet (new database) - nothing to clear.
+        }
     }
 }
