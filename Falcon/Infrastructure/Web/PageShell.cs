@@ -64,8 +64,8 @@ public sealed partial class PageShell(IWebHostEnvironment env, ILogger<PageShell
     {
         var page = Pages()[file];
         http.Response.Headers.ContentSecurityPolicy = page.Csp;
-        // Personal data inside: the browser may keep it, but must check with the server each time.
-        http.Response.Headers.CacheControl = "private, no-cache";
+        // The app page carries the user's data: never store it, so "Back" after logout can't show it.
+        http.Response.Headers.CacheControl = inject is null ? "no-cache" : "no-store";
         return Results.Content(page.Html.Replace(MePlaceholder, inject ?? ""), "text/html; charset=utf-8");
     }
 

@@ -65,11 +65,11 @@ async function connect() {
     log('ok', t('hub.reconnected', { path: '/hubs/chat' }));
     loadHistory(); // fill the gap while we were offline
   });
-  hub.onclose((err) => {
-    // Automatic reconnect gave up (server down for a long time): try again later.
+  hub.onclose(async (err) => {
+    // Automatic reconnect gave up (server down for a long time, or access was taken away).
     setLink('offline');
     if (err) log('err', `/hubs/chat: ${err.message}`);
-    setTimeout(retry, RETRY_MS);
+    if (await stillAllowed()) setTimeout(retry, RETRY_MS);
   });
   await start();
 }
@@ -85,13 +85,31 @@ async function start() {
     trySendQueued();
   } catch (err) {
     setLink('offline');
-    log('err', t('hub.failed', { msg: err.message }));
-    setTimeout(retry, RETRY_MS);
+    // Log the first failure only - the retries every 30 s would flood KERNEL_LOG.
+    if (!failing) log('err', t('hub.failed', { msg: err.message }));
+    failing = true;
+    if (await stillAllowed()) setTimeout(retry, RETRY_MS);
+    return;
   }
+  failing = false;
+}
+
+let failing = false;
+let stopped = false;
+
+// The WebSocket can't say why it was refused. Ask the API: an expired session sends the
+// browser to the login page (api() does that on 401); lost access to CHAT stops the retries.
+async function stillAllowed() {
+  const current = await api('/api/auth/me').catch(() => null);
+  if (current && !current.modules.some((m) => m.id === 'chat')) {
+    stopped = true;
+    return false;
+  }
+  return true;
 }
 
 function retry() {
-  if (hub.state === 'Disconnected') start();
+  if (!stopped && hub.state === 'Disconnected') start();
 }
 
 async function loadHistory() {

@@ -30,9 +30,16 @@ public sealed class FilesOptions
     /// <summary>Uploads are refused when less than this much free disk space would remain.</summary>
     public int ReserveFreeSpaceMB { get; set; } = 200;
 
+    /// <summary>
+    /// Disk space one user may take with their files (personal, shared and chat together).
+    /// 0 = no limit. Admins are not limited.
+    /// </summary>
+    public int UserQuotaMB { get; set; } = 0;
+
     public long MaxFileSizeBytes => (long)MaxFileSizeMB * 1024 * 1024;
     public int ChunkSizeBytes => ChunkSizeMB * 1024 * 1024;
     public long ReserveFreeSpaceBytes => (long)ReserveFreeSpaceMB * 1024 * 1024;
+    public long UserQuotaBytes => (long)UserQuotaMB * 1024 * 1024;
 }
 
 /// <summary>File info sent to the browser.</summary>

@@ -1,7 +1,11 @@
 using System.Buffers;
 using System.Security.Claims;
 using Falcon.Data;
+using Falcon.Infrastructure.Auth;
 using Falcon.Infrastructure.Modules;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.AspNetCore.Server.Kestrel.Core.Features;
 using Microsoft.EntityFrameworkCore;
 
 namespace Falcon.Infrastructure.Storage;
@@ -63,6 +67,16 @@ public static class UploadEndpoints
                 return ApiErrors.Problem("TooManyUploads", $"At most {MaxActiveUploadsPerUser} uploads at the same time",
                     StatusCodes.Status429TooManyRequests);
 
+            // Per-user quota: everything the user owns, finished or still uploading.
+            var quota = storage.Options.UserQuotaBytes;
+            if (quota > 0 && !me.IsInRole(FalconRoles.Admin))
+            {
+                var used = await db.Files.Where(f => f.OwnerId == userId).SumAsync(f => (long?)f.Size) ?? 0;
+                if (used + req.Size > quota)
+                    return ApiErrors.Problem("QuotaExceeded",
+                        $"Your file space ({storage.Options.UserQuotaMB} MB) is full", StatusCodes.Status413PayloadTooLarge);
+            }
+
             // Space still needed by uploads in progress (counted in full - errs on the safe side).
             var reserved = await active.SumAsync(f => (long?)f.Size) ?? 0;
             var free = storage.FreeSpace();
@@ -109,6 +123,16 @@ public static class UploadEndpoints
     private static async Task<IResult> PutChunkAsync(Guid id, long offset, HttpRequest request, ClaimsPrincipal me,
         FalconDbContext db, FileStorage storage, CancellationToken ct)
     {
+        // Kestrel's defaults don't fit chunks on a slow link:
+        //  - requests over ~28 MB are refused (ChunkSizeMB may be larger) - we check the size ourselves below;
+        //  - a body slower than 240 B/s is cut off, and Tor often stalls for a few seconds.
+        //    Allow 50 B/s after a minute; a stuck chunk still ends and the client resumes.
+        var http = request.HttpContext;
+        if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } maxBody)
+            maxBody.MaxRequestBodySize = storage.Options.ChunkSizeBytes + 64 * 1024;
+        if (http.Features.Get<IHttpMinRequestBodyDataRateFeature>() is { } minRate)
+            minRate.MinDataRate = new MinDataRate(bytesPerSecond: 50, gracePeriod: TimeSpan.FromSeconds(60));
+
         var entry = await FindOwn(db, id, me);
         if (entry is null) return Results.NotFound();
         if (entry.Status != FileStatus.Uploading)

@@ -56,22 +56,34 @@ public static partial class AuthEndpoints
         var auth = app.MapGroup("/api/auth");
 
         // POST /api/auth/login  { "userName": "...", "password": "...", "rememberMe": true }
-        auth.MapPost("/login", async (LoginRequest req, SignInManager<FalconUser> signIn) =>
+        auth.MapPost("/login", async (LoginRequest req, HttpContext http, SignInManager<FalconUser> signIn,
+            LoginGuard guard) =>
         {
             if (string.IsNullOrWhiteSpace(req.UserName) || string.IsNullOrEmpty(req.Password))
                 return ApiErrors.Problem("MissingCredentials", "Enter login and password",
                     StatusCodes.Status400BadRequest);
 
-            // lockoutOnFailure: after 5 failed attempts in a row the account is locked for 15 minutes.
-            var result = await signIn.PasswordSignInAsync(
-                req.UserName.Trim(), req.Password, req.RememberMe, lockoutOnFailure: true);
+            var userName = req.UserName.Trim();
+            var locked = ApiErrors.Problem("LockedOut", "Too many attempts. Login is temporarily locked.",
+                StatusCodes.Status423Locked);
+
+            // 5 wrong passwords -> 15 minutes pause, counted per device (see LoginGuard).
+            // While locked the password isn't even checked.
+            if (guard.IsLocked(http.Request, userName))
+                return locked;
+
+            var result = await signIn.PasswordSignInAsync(userName, req.Password, req.RememberMe,
+                lockoutOnFailure: false);
 
             if (result.Succeeded)
+            {
+                guard.Succeeded(http, userName);
                 return Results.NoContent();
-            if (result.IsLockedOut)
-                return ApiErrors.Problem("LockedOut", "Too many attempts. The account is temporarily locked.",
-                    StatusCodes.Status423Locked);
+            }
+            if (result.IsLockedOut) // locked by hand / by the old per-account lockout
+                return locked;
 
+            guard.Failed(http.Request, userName);
             return ApiErrors.Problem("InvalidCredentials", "Invalid login or password",
                 StatusCodes.Status401Unauthorized);
         })

@@ -40,18 +40,17 @@ builder.Services.AddDataProtection()
     .SetApplicationName("Falcon")
     .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDir, "keys")));
 
-// ASP.NET Identity: users, password hashing, roles, lockout after failed attempts.
+// ASP.NET Identity: users, password hashing, roles.
+// Failed-login lockout is done by LoginGuard (per device), not by Identity (per account).
 builder.Services
     .AddIdentity<FalconUser, IdentityRole>(options =>
     {
-        // Length matters more than character classes (NIST guidance); lockout stops brute force.
+        // Length matters more than character classes (NIST guidance); LoginGuard stops brute force.
         options.Password.RequiredLength = 12;
         options.Password.RequireNonAlphanumeric = false;
         options.Password.RequireUppercase = false;
         options.Password.RequireLowercase = false;
         options.Password.RequireDigit = false;
-        options.Lockout.MaxFailedAccessAttempts = 5;
-        options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
         options.User.RequireUniqueEmail = false;
     })
     .AddEntityFrameworkStores<FalconDbContext>();
@@ -85,14 +84,16 @@ builder.Services.ConfigureApplicationCookie(options =>
     };
 });
 
-// Login brute-force protection: at most 10 attempts per minute per IP.
-// (Behind Tor every request comes from 127.0.0.1, so this becomes a global limit - which is fine.)
+// Login brute-force protection: at most 10 attempts per minute per IP - or per known device.
+// Behind Tor every request comes from 127.0.0.1; without the device split a stranger could
+// use up the limit for everyone (see LoginGuard.cs).
+builder.Services.AddSingleton<LoginGuard>();
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.AddPolicy(AuthEndpoints.LoginRateLimit, ctx =>
         RateLimitPartition.GetFixedWindowLimiter(
-            ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            ctx.RequestServices.GetRequiredService<LoginGuard>().RateLimitKey(ctx),
             _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
 });
 

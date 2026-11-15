@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Threading.RateLimiting;
 using Falcon.Data;
 using Falcon.Infrastructure.Modules;
 using Falcon.Infrastructure.Storage;
@@ -32,8 +33,25 @@ public sealed class ChatHub(FalconDbContext db) : Hub
     public const int MaxLength = 1000;
     public const int MaxAttachments = 10;
 
+    // Flood protection per user: a burst of 10 messages, then 1 per second.
+    private static readonly PartitionedRateLimiter<string> SendLimiter =
+        PartitionedRateLimiter.Create<string, string>(userId => RateLimitPartition.GetTokenBucketLimiter(userId,
+            _ => new TokenBucketRateLimiterOptions
+            {
+                TokenLimit = 10,
+                TokensPerPeriod = 1,
+                ReplenishmentPeriod = TimeSpan.FromSeconds(1),
+                QueueLimit = 0,
+            }));
+
     public async Task Send(string? text, Guid[]? attachments)
     {
+        using (var lease = SendLimiter.AttemptAcquire(Context.User?.UserId() ?? Context.ConnectionId))
+        {
+            if (!lease.IsAcquired)
+                throw new HubException("TooManyMessages");
+        }
+
         text = text?.Trim() ?? "";
         attachments = (attachments ?? []).Distinct().ToArray();
 
