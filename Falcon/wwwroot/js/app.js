@@ -37,6 +37,31 @@ function renderLink() {
   const el = $('link');
   el.textContent = `${t('link.label')}: ${link.key ? t('link.' + link.key) : '--'}`;
   el.className = link.cls;
+  // Phone bar shows the same state as a colored dot.
+  const dot = $('link-dot');
+  dot.className = `link-dot ${link.key ? link.cls : 'muted'}`;
+  dot.title = el.textContent;
+}
+
+// ---------- phone menu (slide-out drawer) ----------
+function setMenuOpen(open) {
+  document.body.classList.toggle('menu-open', open);
+  $('menu-btn').setAttribute('aria-expanded', String(open));
+  if (open) $('menu').querySelector('a.active, a')?.focus({ preventScroll: true });
+}
+
+function initMobileMenu() {
+  $('menu-btn').addEventListener('click', () =>
+    setMenuOpen(!document.body.classList.contains('menu-open')));
+  $('scrim').addEventListener('click', () => setMenuOpen(false));
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && document.body.classList.contains('menu-open')) {
+      setMenuOpen(false);
+      $('menu-btn').focus();
+    }
+  });
+  // Choosing a section closes the drawer (hashchange also fires the router).
+  $('menu').addEventListener('click', (e) => { if (e.target.closest('a')) setMenuOpen(false); });
 }
 
 // Context object handed to every panel.
@@ -104,6 +129,7 @@ async function boot() {
   applyStatic();
   startClock();
   renderLink();
+  initMobileMenu();
   $('logout').addEventListener('click', logout);
 
   try {
@@ -177,6 +203,7 @@ async function route() {
     if (active) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
   $('path').textContent = `~/${module.id}`;
+  $('mobile-title').textContent = module.title;
   document.title = `FALCON :: ${module.title}`;
 
   const view = $('view');

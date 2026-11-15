@@ -2,6 +2,7 @@ using System.Threading.RateLimiting;
 using Falcon.Data;
 using Falcon.Infrastructure.Auth;
 using Falcon.Infrastructure.Modules;
+using Falcon.Infrastructure.Storage;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
@@ -20,6 +21,12 @@ Directory.CreateDirectory(dataDir);
 
 // Integrates with systemd on Linux (Type=notify, journal-friendly logs). No-op on Windows.
 builder.Services.AddSystemd();
+
+// Uploaded files (FILES module and chat attachments). Location and limits: "Files" in appsettings.json.
+builder.Services.AddSingleton(new FalconPaths(dataDir));
+builder.Services.Configure<FilesOptions>(builder.Configuration.GetSection(FilesOptions.Section));
+builder.Services.AddSingleton<FileStorage>();
+builder.Services.AddHostedService<FileCleanupService>();
 
 // SQLite database: a single file, no separate DB server - ideal for a 2 GB board.
 builder.Services.AddDbContext<FalconDbContext>(options =>
@@ -132,6 +139,7 @@ app.UseRateLimiter();
 app.MapStaticAssets();
 
 app.MapAuthEndpoints();   // /api/auth/login, /logout, /me
+app.MapUploadEndpoints(); // /api/uploads (chunked file upload)
 app.MapFalconModules();   // /api/{module}/..., /hubs/...
 
 app.Run();

@@ -2,6 +2,7 @@
 //
 // Global keys (ignored while typing in an input field):
 //   1-9     open the n-th menu section
+//   Alt+1-9 the same, but works even while typing
 //   T       next theme
 //   L       switch language EN/RU
 //   /       focus the first input field of the panel
@@ -24,7 +25,17 @@ export function initKeyboard({ modules, navigate, panelHotkeys, nextTheme, toggl
   help.addEventListener('click', (e) => { if (e.target === help) help.close(); }); // click on backdrop
 
   document.addEventListener('keydown', (e) => {
-    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.defaultPrevented || e.metaKey) return;
+
+    // Alt+1..9 opens a section from anywhere, even while typing in a field.
+    // (Ctrl+Alt is AltGr on some layouts - leave it alone.)
+    if (e.altKey && !e.ctrlKey && !e.shiftKey) {
+      const altDigit = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
+      const module = altDigit && modules()[Number(altDigit[1]) - 1];
+      if (module) { e.preventDefault(); navigate(module.id); }
+      return;
+    }
+    if (e.ctrlKey || e.altKey) return;
 
     if (e.code === 'Escape') {
       if (isTyping(e.target)) e.target.blur();
@@ -58,6 +69,9 @@ export function initKeyboard({ modules, navigate, panelHotkeys, nextTheme, toggl
     if (e.code === 'KeyT') { e.preventDefault(); nextTheme(); return; }
     if (e.code === 'KeyL') { e.preventDefault(); toggleLanguage(); return; }
 
+    // Enter on a focused button/link must keep its normal meaning (click).
+    if (e.code === 'Enter' && e.target.closest?.('a, button, summary, select, [role="button"]')) return;
+
     const own = panelHotkeys().find((k) => k.code === e.code);
     if (own) { e.preventDefault(); own.run(); }
   });
@@ -83,6 +97,7 @@ export function initKeyboard({ modules, navigate, panelHotkeys, nextTheme, toggl
 
     const rows = [
       row(['1', '…', '9'], t('help.sections')),
+      row(['Alt', '+', '1…9'], t('help.altSections')),
       row(['↑', '↓'], t('help.menu')),
       row(['/'], t('help.focus')),
       row(['T'], t('help.theme')),

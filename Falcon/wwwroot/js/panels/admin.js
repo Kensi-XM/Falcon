@@ -100,7 +100,7 @@ export async function mount(view, ctx) {
 
   view.append(h('div', { class: 'grid' },
     h('div', { class: 'wide' }, panel('USER_TABLE',
-      h('table', null,
+      h('table', { class: 'user-table' },
         h('thead', null, h('tr', null,
           [t('admin.login'), t('admin.name'), t('admin.access'), ''].map((x) => h('th', null, x)))),
         tbody),

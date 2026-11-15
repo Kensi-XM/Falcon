@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0a0e14">
   <title>FALCON</title>
   <script src="/js/boot-prefs.js"></script>
   <link rel="stylesheet" href="/lib/terminal.css/dist/terminal.min.css">
@@ -12,14 +13,32 @@
   <noscript><p class="err">Falcon needs JavaScript / Falcon требует JavaScript.</p></noscript>
   <a class="skip-link" href="#view" data-i18n="app.skip">Skip to content</a>
 
+  <!-- Phone only: one thin bar with the menu button, current section and connection dot. -->
+  <header class="mobilebar">
+    <button class="icon-btn" id="menu-btn" type="button" aria-controls="sidebar" aria-expanded="false"
+            data-i18n-aria="app.menu">&#9776;</button>
+    <span class="mobile-title" id="mobile-title">FALCON</span>
+    <span class="link-dot muted" id="link-dot" aria-hidden="true">&#9679;</span>
+  </header>
+  <div class="scrim" id="scrim"></div>
+
   <div class="layout">
-    <aside class="sidebar">
+    <aside class="sidebar" id="sidebar">
       <div class="brand">FALCON<span class="cursor">_</span></div>
-      <div class="whoami" id="whoami" data-i18n="app.connecting">connecting...</div>
       <nav aria-label="Menu"><ul class="menu" id="menu"></ul></nav>
-      <div class="prefs" id="prefs"></div>
-      <button class="btn btn-ghost btn-hint" id="help-btn" type="button"><span data-i18n="app.helpHint">HOTKEYS</span><span class="hk" aria-hidden="true">?</span></button>
-      <button class="btn btn-ghost" id="logout" type="button" data-i18n="app.logout">LOGOUT</button>
+
+      <!-- Account block: settings stay folded until the user opens them. -->
+      <details class="account" id="account">
+        <summary>
+          <span class="whoami" id="whoami" data-i18n="app.connecting">connecting...</span>
+          <span class="hk" aria-hidden="true">&#9881;</span>
+        </summary>
+        <div class="account-body">
+          <div class="prefs" id="prefs"></div>
+          <button class="btn btn-ghost btn-hint" id="help-btn" type="button"><span data-i18n="app.helpHint">HOTKEYS</span><span class="hk" aria-hidden="true">?</span></button>
+          <button class="btn btn-ghost" id="logout" type="button" data-i18n="app.logout">LOGOUT</button>
+        </div>
+      </details>
     </aside>
 
     <div class="main">
@@ -32,7 +51,7 @@
     </div>
   </div>
 
-  <!-- Hotkey help; filled by app.js. <dialog> handles focus and Esc by itself. -->
+  <!-- Hotkey help; filled by keyboard.js. <dialog> handles focus and Esc by itself. -->
   <dialog class="help" id="help">
     <section class="terminal-card panel">
       <header data-i18n="help.title">HOTKEYS</header>

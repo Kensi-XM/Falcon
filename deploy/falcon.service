@@ -33,6 +33,8 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
+# The service may only write here. If Files__StoragePath points elsewhere
+# (e.g. an external disk), add that folder too:  ReadWritePaths=/var/lib/falcon /mnt/usb/falcon-files
 ReadWritePaths=/var/lib/falcon
 
 [Install]

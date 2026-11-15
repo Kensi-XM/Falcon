@@ -3,6 +3,7 @@ using Falcon.Data;
 using Falcon.Infrastructure;
 using Falcon.Infrastructure.Auth;
 using Falcon.Infrastructure.Modules;
+using Falcon.Infrastructure.Storage;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
@@ -80,7 +81,8 @@ public sealed class AdminModule : IFalconModule
             return Results.NoContent();
         });
 
-        api.MapDelete("/users/{id}", async (string id, ClaimsPrincipal me, UserManager<FalconUser> users) =>
+        api.MapDelete("/users/{id}", async (string id, ClaimsPrincipal me, UserManager<FalconUser> users,
+            FalconDbContext db, FileStorage storage) =>
         {
             var user = await users.FindByIdAsync(id);
             if (user is null) return Results.NotFound();
@@ -88,7 +90,19 @@ public sealed class AdminModule : IFalconModule
                 return ApiErrors.Problem("CannotDeleteSelf", "You cannot delete yourself", StatusCodes.Status400BadRequest);
 
             var deleted = await users.DeleteAsync(user);
-            return deleted.Succeeded ? Results.NoContent() : ApiErrors.Identity(deleted);
+            if (!deleted.Succeeded) return ApiErrors.Identity(deleted);
+
+            // Personal files and unfinished uploads of the deleted user would be unreachable - remove them.
+            // Shared files and sent chat attachments stay, others may still need them.
+            var orphans = await db.Files
+                .Where(f => f.OwnerId == id && (f.Scope == FileScope.Personal || f.Status == FileStatus.Uploading ||
+                                                (f.Scope == FileScope.Chat && f.ChatMessageId == null)))
+                .ToListAsync();
+            db.Files.RemoveRange(orphans);
+            await db.SaveChangesAsync();
+            foreach (var f in orphans) storage.DeleteData(f.Id);
+
+            return Results.NoContent();
         });
     }
 

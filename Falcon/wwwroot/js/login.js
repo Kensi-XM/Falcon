@@ -1,9 +1,8 @@
 // Login page logic: send credentials to /api/auth/login and go to the dashboard.
-// Theme and language picked here are stored in the browser and uploaded to the
-// user's profile after the first login.
+// The page has no theme/language switches on purpose: it uses the last choice made
+// in this browser (or the browser language); settings live in the app itself.
 import { api } from './api.js';
-import { t, applyStatic, onLangChange } from './i18n.js';
-import { mountPrefControls } from './controls.js';
+import { t, applyStatic } from './i18n.js';
 
 const form = document.getElementById('login-form');
 const status = document.getElementById('login-status');
@@ -25,8 +24,6 @@ function renderStatus() {
 
 applyStatic();
 renderStatus();
-mountPrefControls(document.getElementById('prefs'));
-onLangChange(renderStatus);
 
 // Already logged in? Go straight to the dashboard.
 api('/api/auth/me', { redirectOn401: false })

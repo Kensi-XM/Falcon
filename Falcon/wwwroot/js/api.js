@@ -54,7 +54,12 @@ export async function api(path, { method = 'GET', body, redirectOn401 = true } =
 async function readError(res) {
   let p = null;
   try { p = await res.json(); } catch { /* empty body */ }
+  return messageFromProblem(p, res.status, res.statusText);
+}
 
+/** Turns a parsed error body into a translated message (also used by upload.js). */
+export function messageFromProblem(p, status, statusText = '') {
+  const res = { status, statusText };
   if (p?.codes?.length) {
     const details = Object.values(p.errors ?? {}).flat();
     const message = p.codes.map((c, i) => (has('err.' + c) ? t('err.' + c) : details[i] ?? c)).join('; ');

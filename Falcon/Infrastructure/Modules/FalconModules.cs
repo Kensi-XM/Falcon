@@ -4,6 +4,7 @@ using Falcon.Modules.Admin;
 using Falcon.Modules.Air;
 using Falcon.Modules.Chat;
 using Falcon.Modules.Dashboard;
+using Falcon.Modules.Files;
 using Falcon.Modules.Wled;
 
 namespace Falcon.Infrastructure.Modules;
@@ -18,6 +19,7 @@ public static class FalconModules
         new WledModule(),
         new AirModule(),
         new ChatModule(),
+        new FilesModule(),
         new AdminModule(),
     ];
 
