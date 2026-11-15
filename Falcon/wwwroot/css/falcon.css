@@ -239,6 +239,7 @@ body { background: var(--background-color); }
 
 .big { font-size: 1.8em; font-weight: 700; }
 .metric { display: flex; flex-direction: column; gap: 2px; }
+.metrics.stale .big { opacity: .4; }
 .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 16px; }
 
 /* ---------- statuses ---------- */

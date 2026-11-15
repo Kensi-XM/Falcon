@@ -56,15 +56,23 @@ public static class DbInitializer
     /// </summary>
     private static async Task ClearStaleMigrationLockAsync(FalconDbContext db, ILogger logger)
     {
+        // A new database has no lock table yet - check first instead of logging a failed DELETE.
+        var connection = db.Database.GetDbConnection();
+        await connection.OpenAsync();
         try
         {
-            var removed = await db.Database.ExecuteSqlRawAsync("DELETE FROM \"__EFMigrationsLock\"");
-            if (removed > 0)
+            await using var check = connection.CreateCommand();
+            check.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '__EFMigrationsLock'";
+            if (Convert.ToInt64(await check.ExecuteScalarAsync()) == 0) return;
+
+            await using var delete = connection.CreateCommand();
+            delete.CommandText = "DELETE FROM \"__EFMigrationsLock\"";
+            if (await delete.ExecuteNonQueryAsync() > 0)
                 logger.LogWarning("Removed a stale database migration lock left by an interrupted start.");
         }
-        catch (System.Data.Common.DbException)
+        finally
         {
-            // The lock table does not exist yet (new database) - nothing to clear.
+            await connection.CloseAsync();
         }
     }
 }

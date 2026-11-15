@@ -54,8 +54,9 @@ public sealed class WledModule : IFalconModule
 
         // POST /api/wled/color   { "r": 255, "g": 120, "b": 0 }
         api.MapPost("/color", (ColorRequest req, WledClient wled, CancellationToken ct) =>
+            // int[] on purpose: a byte[] would be serialized as a base64 string and WLED answers 400.
             Call(async () => Results.Ok(await wled.SetStateAsync(
-                new { on = true, seg = new[] { new { col = new[] { new[] { req.R, req.G, req.B } } } } }, ct))));
+                new { on = true, seg = new[] { new { col = new[] { new int[] { req.R, req.G, req.B } } } } }, ct))));
     }
 
     /// <summary>Shared error handling for strip communication -> 502/503 with a readable message.</summary>

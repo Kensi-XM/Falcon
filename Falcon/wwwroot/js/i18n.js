@@ -109,6 +109,10 @@ const dict = {
     'air.temp': 'TEMP',
     'air.humidity': 'HUMIDITY',
     'air.rh': 'RH',
+    'air.battery': 'BATTERY',
+    'air.signal': 'signal {value}',
+    'air.demo': 'DEMO DATA',
+    'air.offline': 'SENSOR OFFLINE',
 
     'chat.placeholder': 'message... (Enter)',
     'chat.send': 'SEND',
@@ -282,6 +286,10 @@ const dict = {
     'air.temp': 'ТЕМП',
     'air.humidity': 'ВЛАЖНОСТЬ',
     'air.rh': 'ВЛАЖН',
+    'air.battery': 'БАТАРЕЯ',
+    'air.signal': 'сигнал {value}',
+    'air.demo': 'ДЕМО-ДАННЫЕ',
+    'air.offline': 'ДАТЧИК НЕ НА СВЯЗИ',
 
     'chat.placeholder': 'сообщение... (Enter)',
     'chat.send': 'ОТПРАВИТЬ',
