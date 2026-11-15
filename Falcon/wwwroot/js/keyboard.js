@@ -5,7 +5,7 @@
 //   T       next theme
 //   L       switch language EN/RU
 //   /       focus the first input field of the panel
-//   ?       hotkey help (Shift + the "/" key)
+//   ?       hotkey help (Shift+/ in EN layout, Shift+7 in RU layout)
 //   Esc     leave the input field / close the help window
 // Inside the menu: arrow Up/Down, Home/End move between items, Enter opens.
 // Panels can add their own keys via ctx.hotkeys([...]).
@@ -32,20 +32,28 @@ export function initKeyboard({ modules, navigate, panelHotkeys, nextTheme, toggl
     }
     if (isTyping(e.target) || help.open) return;
 
+    // "?" and "/" are checked by the typed character first: in the Russian layout
+    // "?" is Shift+7 and "/" is Shift+\, so their physical keys differ from EN.
+    // The "/?" physical key (code Slash) also works in any layout.
+    if (e.key === '?' || (e.code === 'Slash' && e.shiftKey)) {
+      e.preventDefault();
+      openHelp();
+      return;
+    }
+    if (e.key === '/' || (e.code === 'Slash' && !e.shiftKey)) {
+      e.preventDefault();
+      focusFirstField();
+      return;
+    }
+
+    if (e.shiftKey) return; // remaining keys are plain digits and letters
+
     const digit = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
     if (digit) {
       const module = modules()[Number(digit[1]) - 1];
       if (module) { e.preventDefault(); navigate(module.id); }
       return;
     }
-
-    if (e.code === 'Slash' || e.key === '?') {
-      e.preventDefault();
-      if (e.shiftKey || e.key === '?') openHelp(); else focusFirstField();
-      return;
-    }
-
-    if (e.shiftKey) return; // remaining keys are plain letters
 
     if (e.code === 'KeyT') { e.preventDefault(); nextTheme(); return; }
     if (e.code === 'KeyL') { e.preventDefault(); toggleLanguage(); return; }

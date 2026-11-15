@@ -304,6 +304,22 @@ kbd {
   font-family: inherit;
 }
 
+/* Button with a dim hotkey on the right, like the numbers in the menu. */
+.btn-hint { position: relative; }
+.btn-hint .hk { position: absolute; right: 10px; color: var(--secondary-color); }
+.btn-hint:hover .hk { color: inherit; }
+
+/* Key hint inside a button (e.g. POWER ON  O): plain dim letter, no box. */
+.btn kbd {
+  min-width: 0;
+  padding: 0;
+  margin-left: 6px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: .6;
+}
+
 dialog.help {
   border: 1px solid var(--accent);
   background: var(--block-background-color);
