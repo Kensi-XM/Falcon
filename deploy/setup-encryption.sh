@@ -16,10 +16,13 @@ name=falcon-data
 size=${1:-6G}
 dropin=/etc/systemd/system/falcon.service.d/encrypted.conf
 
-if [ -f "$box" ]; then
-  echo "Already encrypted ($box exists). To open it after a reboot: falcon-unlock"
+if [ -f "$dropin" ]; then
+  echo "Already encrypted ($box). To open it after a reboot: falcon-unlock"
   exit 0
 fi
+# Left over from an attempt that was interrupted before the data was moved: start over.
+[ -e "/dev/mapper/$name" ] && { umount "/dev/mapper/$name" 2>/dev/null || true; cryptsetup close "$name"; }
+rm -f "$box"
 
 echo "== Installing cryptsetup"
 command -v cryptsetup >/dev/null || { apt-get update -qq && apt-get install -y -qq cryptsetup-bin; }
@@ -35,10 +38,12 @@ echo "Choose the DISK password. It is asked after every reboot of the board."
 echo "Use a long phrase and keep it in your password manager: if it is lost, ALL Falcon data is lost."
 echo
 
+# Key derivation (argon2id) uses one core and 128 MB for ~3 s: all four cores with 512 MB
+# made the board reboot (power dip under full load).
 echo "== Creating $box ($size)"
 fallocate -l "$size" "$box"
 chmod 600 "$box"
-if ! cryptsetup luksFormat -q --type luks2 --pbkdf argon2id --pbkdf-memory 524288 --verify-passphrase "$box"; then
+if ! cryptsetup luksFormat -q --type luks2 --pbkdf argon2id --pbkdf-memory 131072 --pbkdf-parallel 1 --iter-time 3000 --verify-passphrase "$box"; then
   rm -f "$box"; exit 1
 fi
 echo "Open it with the same password:"
@@ -113,6 +118,7 @@ echo "   Falcon is running."
 echo
 echo "The old UNENCRYPTED copy is still in $data.plain."
 read -rp "Check the site, then type YES to delete it: " ok
+ok=$(echo "$ok" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')   # tolerate stray spaces / \r
 if [ "$ok" = "YES" ]; then
   rm -rf "$data.plain"
   # Deleted blocks on eMMC are only really erased after TRIM.
