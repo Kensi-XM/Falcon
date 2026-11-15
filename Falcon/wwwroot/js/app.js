@@ -198,8 +198,10 @@ async function boot() {
   trackViewportHeight();
   $('logout').addEventListener('click', logout);
 
+  // The server puts the user info into the page (saves a round trip - noticeable over Tor);
+  // ask the API only if it is missing.
   try {
-    me = await api('/api/auth/me');
+    me = JSON.parse($('falcon-me')?.textContent || 'null') ?? await api('/api/auth/me');
   } catch {
     return; // api() already redirected to the login page
   }
@@ -244,7 +246,16 @@ async function boot() {
 
   log('info', t('app.sessionOpened', { user: me.userName }));
   window.addEventListener('hashchange', route);
-  route();
+  await route();
+  prefetchPanels();
+}
+
+// Load the code of the other sections in the background once the first one is shown,
+// so switching sections later is instant (the files are then cached by the browser).
+function prefetchPanels() {
+  setTimeout(() => {
+    for (const m of me.modules) import(`./panels/${m.id}.js`).catch(() => {});
+  }, 1500);
 }
 
 function renderUser() {

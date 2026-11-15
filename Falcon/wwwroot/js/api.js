@@ -89,7 +89,9 @@ export function hubErrorText(err) {
  */
 export function createHub(path) {
   return new signalR.HubConnectionBuilder()
-    .withUrl(path)
+    // Straight to WebSocket without the extra "negotiate" request (one round trip less,
+    // about a second over Tor). Every supported browser and Tor have WebSockets.
+    .withUrl(path, { skipNegotiation: true, transport: signalR.HttpTransportType.WebSockets })
     .withAutomaticReconnect([0, 2000, 5000, 10000, 30000])
     .configureLogging(signalR.LogLevel.Warning)
     .build();

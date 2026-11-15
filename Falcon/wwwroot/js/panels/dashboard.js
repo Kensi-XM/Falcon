@@ -39,7 +39,8 @@ export function mount(view, ctx) {
     }
   }
   refresh();
-  const timer = setInterval(refresh, 5000);
+  // Background tab: don't poll (saves traffic, especially over Tor).
+  const timer = setInterval(() => { if (!document.hidden) refresh(); }, 5000);
 
   // Cleanup when the user leaves the panel.
   return () => { clearInterval(timer); clearInterval(quickTimer); unsubscribe(); };

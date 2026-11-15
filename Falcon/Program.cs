@@ -3,6 +3,7 @@ using Falcon.Data;
 using Falcon.Infrastructure.Auth;
 using Falcon.Infrastructure.Modules;
 using Falcon.Infrastructure.Storage;
+using Falcon.Infrastructure.Web;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
@@ -114,6 +115,9 @@ builder.Services.AddHostedService<HubAccessWatchdog>();
 // Every module (WLED, air sensor, chat, ...) registers its own services here.
 builder.Services.AddFalconModules(builder.Configuration);
 
+// index.html / login.html tuned for slow links (Tor): cached assets, preloads, inline user info.
+builder.Services.AddSingleton<PageShell>();
+
 // =====================================================================
 // 2. APP: the request pipeline (the order of the middleware matters!).
 // =====================================================================
@@ -134,13 +138,18 @@ app.Use(async (context, next) =>
     h.XContentTypeOptions = "nosniff";
     h.XFrameOptions = "DENY";
     h["Referrer-Policy"] = "no-referrer";
-    h.ContentSecurityPolicy =
-        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; " +
-        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+    h.ContentSecurityPolicy = SecurityHeaders.ContentSecurityPolicy;
+    // Fonts never change (a new version would get a new file name): let the browser keep them
+    // instead of re-checking on every visit - each check costs a round trip over Tor.
+    if (context.Request.Path.Value?.EndsWith(".woff2") == true)
+        context.Response.OnStarting(() =>
+        {
+            context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+            return Task.CompletedTask;
+        });
     await next();
 });
 
-app.UseDefaultFiles();   // "/" -> "/index.html"
 app.UseRouting();
 app.UseAuthentication(); // who is it? (reads the cookie)
 app.UseAuthorization();  // are they allowed? (checks policies)
@@ -148,6 +157,7 @@ app.UseRateLimiter();
 
 // Static files from wwwroot (HTML, CSS, JS, fonts) - pre-compressed at build time (gzip/brotli).
 app.MapStaticAssets();
+PageShell.MapPages(app);  // /, /index.html, /login.html (see PageShell.cs)
 
 app.MapAuthEndpoints();   // /api/auth/login, /logout, /me
 app.MapUploadEndpoints(); // /api/uploads (chunked file upload)

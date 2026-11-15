@@ -31,6 +31,26 @@ public static partial class AuthEndpoints
     [GeneratedRegex("^[a-z0-9-]{1,32}$")]
     private static partial Regex ThemeIdRegex();
 
+    /// <summary>
+    /// The "who am I" data: also embedded into index.html (see PageShell), so the app
+    /// doesn't need an extra round trip before it can draw the menu.
+    /// </summary>
+    public static async Task<MeResponse?> GetMeAsync(ClaimsPrincipal principal, UserManager<FalconUser> users)
+    {
+        var user = await users.GetUserAsync(principal);
+        if (user is null)
+            return null;
+
+        var modules = FalconModules.All
+            .Where(m => FalconModules.CanAccess(principal, m))
+            .Select(m => new ModuleInfo(m.Id, m.Title))
+            .ToArray();
+
+        return new MeResponse(
+            user.UserName!, user.DisplayName, principal.IsInRole(FalconRoles.Admin), modules,
+            user.Theme, user.Language);
+    }
+
     public static void MapAuthEndpoints(this WebApplication app)
     {
         var auth = app.MapGroup("/api/auth");
@@ -69,19 +89,7 @@ public static partial class AuthEndpoints
         // GET /api/auth/me - who is logged in, which sections they can open (the menu is built
         // from this) and their saved theme/language.
         auth.MapGet("/me", async (ClaimsPrincipal principal, UserManager<FalconUser> users) =>
-        {
-            var user = await users.GetUserAsync(principal);
-            if (user is null)
-                return Results.Unauthorized();
-
-            var modules = FalconModules.All
-                .Where(m => FalconModules.CanAccess(principal, m))
-                .Select(m => new ModuleInfo(m.Id, m.Title));
-
-            return Results.Ok(new MeResponse(
-                user.UserName!, user.DisplayName, principal.IsInRole(FalconRoles.Admin), modules,
-                user.Theme, user.Language));
-        })
+            await GetMeAsync(principal, users) is { } me ? Results.Ok(me) : Results.Unauthorized())
         .RequireAuthorization();
 
         // PUT /api/auth/preferences  { "theme": "amber", "language": "ru" }

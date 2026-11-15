@@ -33,6 +33,8 @@
     <None Remove="App_Data\**" />
     <!-- Development settings (with the dev admin password) never go to the server. -->
     <Content Update="appsettings.Development.json" CopyToPublishDirectory="Never" />
+    <!-- Page templates, served by Infrastructure/Web/PageShell.cs (not as plain static files). -->
+    <Content Include="Shell/**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
