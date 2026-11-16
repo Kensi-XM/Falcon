@@ -15,6 +15,11 @@ using Microsoft.EntityFrameworkCore;
 // =====================================================================
 var builder = WebApplication.CreateBuilder(args);
 
+// Stop quickly: by default the host waits 30 s for open connections (chat WebSockets never
+// close by themselves), while systemd on Armbian kills the process after 10 s - every update
+// ended with SIGKILL. 5 s is enough to finish requests and close the database cleanly.
+builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(5));
+
 // Folder for the database and encryption keys (Falcon:DataDirectory in appsettings.json).
 var dataDir = Path.GetFullPath(Path.Combine(
     builder.Environment.ContentRootPath,

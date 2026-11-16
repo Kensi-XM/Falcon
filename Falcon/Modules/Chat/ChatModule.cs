@@ -47,7 +47,10 @@ public static class ChatQueries
                 select ur.UserId).ToListAsync()).ToHashSet();
 
     /// <summary>A message with everything its DTO needs.</summary>
+    // AsSplitQuery: two collections (attachments of the message and of the quoted one) in one
+    // JOIN would multiply rows; separate queries are faster and EF stops warning about it.
     public static IQueryable<ChatMessageEntity> WithDetails(this IQueryable<ChatMessageEntity> q) => q
+        .AsSplitQuery()
         .Include(m => m.Attachments)
         .Include(m => m.ReplyTo).ThenInclude(r => r!.Attachments);
 }

@@ -19,6 +19,8 @@ Restart=always
 RestartSec=5
 # Armbian allows only 10 s by default; the first start (database migrations) on ARM takes longer.
 TimeoutStartSec=300
+# Armbian also stops services after 10 s; Falcon itself gives up waiting after 5 s (Program.cs).
+TimeoutStopSec=30
 
 Environment=ASPNETCORE_ENVIRONMENT=Production
 Environment=DOTNET_PRINT_TELEMETRY_MESSAGE=false

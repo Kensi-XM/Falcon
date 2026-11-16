@@ -130,8 +130,12 @@ public static class UploadEndpoints
         var http = request.HttpContext;
         if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } maxBody)
             maxBody.MaxRequestBodySize = storage.Options.ChunkSizeBytes + 64 * 1024;
+        // HTTP/2 (HTTPS in the home network) allows only switching the rate check off - setting
+        // a value throws NotSupportedException, and every chunk failed with 500.
         if (http.Features.Get<IHttpMinRequestBodyDataRateFeature>() is { } minRate)
-            minRate.MinDataRate = new MinDataRate(bytesPerSecond: 50, gracePeriod: TimeSpan.FromSeconds(60));
+            minRate.MinDataRate = HttpProtocol.IsHttp11(request.Protocol) || HttpProtocol.IsHttp10(request.Protocol)
+                ? new MinDataRate(bytesPerSecond: 50, gracePeriod: TimeSpan.FromSeconds(60))
+                : null;
 
         var entry = await FindOwn(db, id, me);
         if (entry is null) return Results.NotFound();
