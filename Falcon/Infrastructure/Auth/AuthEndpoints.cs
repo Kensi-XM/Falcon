@@ -63,8 +63,12 @@ public static partial class AuthEndpoints
 
         // POST /api/auth/login  { "userName": "...", "password": "...", "rememberMe": true }
         auth.MapPost("/login", async (LoginRequest req, HttpContext http, SignInManager<FalconUser> signIn,
-            LoginGuard guard) =>
+            LoginGuard guard, ILoggerFactory loggers) =>
         {
+            // Failed logins / lockouts go to the journal with the visitor's IP (the real one behind
+            // Cloudflare, see Falcon:Forwarded:Port):  journalctl -u falcon | grep "Failed login"
+            var log = loggers.CreateLogger("Falcon.Login");
+            var ip = http.Connection.RemoteIpAddress?.ToString() ?? "?";
             if (string.IsNullOrWhiteSpace(req.UserName) || string.IsNullOrEmpty(req.Password))
                 return ApiErrors.Problem("MissingCredentials", "Enter login and password",
                     StatusCodes.Status400BadRequest);
@@ -76,7 +80,10 @@ public static partial class AuthEndpoints
             // 5 wrong passwords -> 15 minutes pause, counted per device (see LoginGuard).
             // While locked the password isn't even checked.
             if (guard.IsLocked(http.Request, userName))
+            {
+                log.LogWarning("Locked login attempt for {User} from {Ip}", userName, ip);
                 return locked;
+            }
 
             var result = await signIn.PasswordSignInAsync(userName, req.Password, req.RememberMe,
                 lockoutOnFailure: false);
@@ -90,6 +97,7 @@ public static partial class AuthEndpoints
                 return locked;
 
             guard.Failed(http.Request, userName);
+            log.LogWarning("Failed login for {User} from {Ip}", userName, ip);
             return ApiErrors.Problem("InvalidCredentials", "Invalid login or password",
                 StatusCodes.Status401Unauthorized);
         })

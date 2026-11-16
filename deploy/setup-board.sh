@@ -55,7 +55,7 @@ if command -v tor >/dev/null && ! grep -q '^HiddenServiceDir /var/lib/tor/falcon
 
 # Falcon home dashboard
 HiddenServiceDir /var/lib/tor/falcon/
-HiddenServicePort 80 127.0.0.1:5080
+HiddenServicePort 80 127.0.0.1:5081
 EOF
     systemctl reload tor || systemctl restart tor
     for _ in $(seq 1 30); do [ -f /var/lib/tor/falcon/hostname ] && break; sleep 1; done

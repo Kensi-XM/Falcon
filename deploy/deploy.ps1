@@ -5,6 +5,8 @@
 #   .\deploy\deploy.ps1 -Https     also set up HTTPS for the home network (setup-https.sh)
 #   .\deploy\deploy.ps1 -Encrypt   also move the data into an encrypted container (asks for
 #                                  a disk password - run it in your own terminal)
+#   .\deploy\deploy.ps1 -Tunnel    also prepare for Cloudflare Tunnel: Tor on its own port 5081,
+#                                  trust X-Forwarded-* on 5080 (setup-tunnel.sh)
 #   .\deploy\unlock.ps1            after a reboot of an encrypted board: open the data
 #
 # Needs SSH key login to the board. It connects only TWICE (upload + install), so with a
@@ -14,7 +16,8 @@ param(
     [string]$Runtime = 'linux-arm64',   # 64-bit board (uname -m = aarch64); 32-bit: linux-arm
     [switch]$Setup,
     [switch]$Https,
-    [switch]$Encrypt
+    [switch]$Encrypt,
+    [switch]$Tunnel
 )
 
 $ErrorActionPreference = 'Stop'
@@ -38,7 +41,7 @@ New-Item -ItemType Directory $stage | Out-Null
 Invoke-Native { tar -czf (Join-Path $stage 'falcon.tar.gz') -C $out . } 'Packing'
 # Scripts written on Windows may have CRLF line endings - bash needs LF.
 $utf8 = New-Object Text.UTF8Encoding($false)
-foreach ($f in 'falcon.service', 'setup-board.sh', 'install-on-board.sh', 'setup-https.sh', 'setup-encryption.sh') {
+foreach ($f in 'falcon.service', 'setup-board.sh', 'install-on-board.sh', 'setup-https.sh', 'setup-encryption.sh', 'setup-tunnel.sh') {
     $text = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $f)) -replace "`r`n", "`n"
     [IO.File]::WriteAllText((Join-Path $stage $f), $text, $utf8)
 }
@@ -62,8 +65,10 @@ if ($Setup) { $steps += 'echo == First-time setup - answer the questions below',
 if ($Https) { $steps += 'echo == HTTPS for the home network', 'bash /tmp/falcon-deploy/setup-https.sh' }
 # install-on-board.sh deletes the upload folder - keep the encryption script.
 if ($Encrypt) { $steps += 'cp /tmp/falcon-deploy/setup-encryption.sh /root/falcon-setup-encryption.sh' }
+if ($Tunnel) { $steps += 'cp /tmp/falcon-deploy/setup-tunnel.sh /root/falcon-setup-tunnel.sh' }
 $steps += 'bash /tmp/falcon-deploy/install-on-board.sh'
 if ($Encrypt) { $steps += 'echo == Encrypting the data - answer the questions below', 'bash /root/falcon-setup-encryption.sh', 'rm -f /root/falcon-setup-encryption.sh' }
+if ($Tunnel) { $steps += 'echo == Cloudflare Tunnel: Tor to its own port, trust the tunnel port', 'bash /root/falcon-setup-tunnel.sh', 'rm -f /root/falcon-setup-tunnel.sh' }
 
 Write-Host '== Installing (connection 2 of 2)' -ForegroundColor Cyan
 # -t (a terminal) only when the board asks questions.

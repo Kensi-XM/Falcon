@@ -41,10 +41,11 @@ public sealed partial class PageShell(IWebHostEnvironment env, ILogger<PageShell
     public static void MapPages(WebApplication app)
     {
         app.MapGet("/", (HttpContext http, PageShell shell, UserManager<FalconUser> users) =>
-            shell.RenderAppAsync(http, users));
+            shell.RenderAppAsync(http, users)).AllowAnonymous(); // sends to /login.html itself
         app.MapGet("/index.html", (HttpContext http, PageShell shell, UserManager<FalconUser> users) =>
-            shell.RenderAppAsync(http, users));
-        app.MapGet("/login.html", (HttpContext http, PageShell shell) => shell.Render(http, "login.html", null));
+            shell.RenderAppAsync(http, users)).AllowAnonymous(); // sends to /login.html itself
+        app.MapGet("/login.html", (HttpContext http, PageShell shell) => shell.Render(http, "login.html", null))
+            .AllowAnonymous();
     }
 
     private async Task<IResult> RenderAppAsync(HttpContext http, UserManager<FalconUser> users)
@@ -192,5 +193,5 @@ public static class SecurityHeaders
         // media-src blob: = listening to a just-recorded voice message before sending it
         // (a blob: URL can only be made by this page itself).
         "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; " +
-        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+        "connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 }

@@ -68,7 +68,9 @@ builder.Services.ConfigureApplicationCookie(options =>
 {
     options.Cookie.Name = "falcon.auth";
     options.Cookie.HttpOnly = true;                          // not readable from JavaScript
-    options.Cookie.SameSite = SameSiteMode.Strict;           // CSRF protection
+    // Lax: still no cookie on cross-site POSTs / WebSockets (CSRF), but a link to Falcon from a
+    // messenger opens logged in (Strict showed the login page after such a link).
+    options.Cookie.SameSite = SameSiteMode.Lax;
     options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest; // Tor = http, Cloudflare = https
     options.ExpireTimeSpan = TimeSpan.FromDays(14);
     options.SlidingExpiration = true;
@@ -102,15 +104,20 @@ builder.Services.AddRateLimiter(options =>
             _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
 });
 
-// X-Forwarded-For/Proto are trusted ONLY when Falcon:TrustForwardedHeaders = true (for Cloudflare Tunnel).
-// Tor also connects from 127.0.0.1 but passes the visitor's headers through unchanged, so
-// trusting them by default would let anyone fake their IP and bypass the login rate limit.
-var trustForwardedHeaders = builder.Configuration.GetValue("Falcon:TrustForwardedHeaders", false);
-if (trustForwardedHeaders)
+// Cloudflare Tunnel: cloudflared connects from 127.0.0.1 and passes the visitor's IP and "https"
+// in X-Forwarded-For / X-Forwarded-Proto. They are trusted ONLY on the tunnel's port
+// (Falcon:Forwarded:Port, 0 = off). Tor has a port of its own (5081): it also connects from
+// 127.0.0.1 but passes on whatever the visitor sent, so trusting it would let anyone fake an
+// IP and get around the login limits. The LAN HTTPS port (5443) sees real addresses anyway.
+var forwardedPort = builder.Configuration.GetValue("Falcon:Forwarded:Port", 0);
+builder.Services.Configure<ForwardedHeadersOptions>(o =>
 {
-    builder.Services.Configure<ForwardedHeadersOptions>(o =>
-        o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto);
-}
+    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    o.ForwardLimit = 1; // only the last address - the one Cloudflare added (KnownProxies: loopback)
+});
+
+// No "Server: Kestrel" in responses (nothing to tell scanners).
+builder.WebHost.ConfigureKestrel(o => o.AddServerHeader = false);
 
 builder.Services.AddProblemDetails(); // errors are returned as standard JSON
 // SignalR + re-checking access of open connections every minute (see HubAccess.cs).
@@ -131,8 +138,13 @@ var app = builder.Build();
 
 await DbInitializer.InitializeAsync(app.Services, app.Configuration, app.Logger);
 
-if (trustForwardedHeaders)
-    app.UseForwardedHeaders();
+// LAN: plain HTTP from another device -> HTTPS (see LanHttps.cs). Before the forwarded headers,
+// so it judges the real connection (cloudflared = 127.0.0.1 is never redirected).
+app.UseLanHttps();
+
+// Visitor IP / https from cloudflared - on the tunnel port only (see above).
+if (forwardedPort > 0)
+    app.UseWhen(ctx => ctx.Connection.LocalPort == forwardedPort, branch => branch.UseForwardedHeaders());
 
 if (!app.Environment.IsDevelopment())
     app.UseExceptionHandler();
@@ -144,6 +156,8 @@ app.Use(async (context, next) =>
     h.XContentTypeOptions = "nosniff";
     h.XFrameOptions = "DENY";
     h["Referrer-Policy"] = "no-referrer";
+    // Only Falcon itself may use the microphone (voice messages); no camera, location etc.
+    h["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=(), payment=(), usb=()";
     h.ContentSecurityPolicy = SecurityHeaders.ContentSecurityPolicy;
     // Fonts never change (a new version would get a new file name): let the browser keep them
     // instead of re-checking on every visit - each check costs a round trip over Tor.
@@ -156,16 +170,13 @@ app.Use(async (context, next) =>
     await next();
 });
 
-// Home network: plain HTTP -> HTTPS (Tor on 127.0.0.1 keeps plain HTTP). See LanHttps.cs.
-app.UseLanHttps();
-
 app.UseRouting();
 app.UseAuthentication(); // who is it? (reads the cookie)
 app.UseAuthorization();  // are they allowed? (checks policies)
 app.UseRateLimiter();
 
 // Static files from wwwroot (HTML, CSS, JS, fonts) - pre-compressed at build time (gzip/brotli).
-app.MapStaticAssets();
+app.MapStaticAssets().AllowAnonymous(); // public: no data in them (everything else needs a login)
 PageShell.MapPages(app);  // /, /index.html, /login.html (see PageShell.cs)
 
 app.MapAuthEndpoints();   // /api/auth/login, /logout, /me

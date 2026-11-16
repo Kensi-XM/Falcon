@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Falcon.Infrastructure.Auth;
 using Falcon.Modules.Admin;
 using Falcon.Modules.Air;
@@ -45,6 +46,10 @@ public static class FalconModules
     public static IServiceCollection AddFalconModules(this IServiceCollection services, IConfiguration configuration)
     {
         var auth = services.AddAuthorizationBuilder()
+            // Any endpoint without its own rule needs a login: a new endpoint someone forgets to
+            // protect is closed, not open to the internet. Public ones say AllowAnonymous()
+            // (login, static files, the pages that send to /login.html themselves).
+            .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
             .AddPolicy(FalconPolicies.AnyUser, p => p.RequireAuthenticatedUser())
             .AddPolicy(FalconPolicies.Admin, p => p.RequireRole(FalconRoles.Admin));
 
