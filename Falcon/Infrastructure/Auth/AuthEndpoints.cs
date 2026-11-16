@@ -12,7 +12,7 @@ public record ModuleInfo(string Id, string Title);
 
 public record MeResponse(
     string UserName, string? DisplayName, bool IsAdmin, IEnumerable<ModuleInfo> Modules,
-    string? Theme, string? Language);
+    string? Theme, string? Language, string[] Perms);
 
 /// <summary>Personal UI settings. A null field means "leave unchanged".</summary>
 public record PreferencesRequest(string? Theme, string? Language);
@@ -46,9 +46,15 @@ public static partial class AuthEndpoints
             .Select(m => new ModuleInfo(m.Id, m.Title))
             .ToArray();
 
+        // Extra rights (FalconPermissions) from the database, so a change by the admin shows at once.
+        var isAdmin = principal.IsInRole(FalconRoles.Admin);
+        var perms = isAdmin
+            ? FalconPermissions.All.Select(p => p.Id).ToArray()
+            : (await users.GetClaimsAsync(user)).Where(c => c.Type == FalconClaims.Permission).Select(c => c.Value).ToArray();
+
         return new MeResponse(
             user.UserName!, user.DisplayName, principal.IsInRole(FalconRoles.Admin), modules,
-            user.Theme, user.Language);
+            user.Theme, user.Language, perms);
     }
 
     public static void MapAuthEndpoints(this WebApplication app)

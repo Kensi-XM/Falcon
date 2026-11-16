@@ -23,6 +23,12 @@ namespace Falcon.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<DateTime?>("EditedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("ReplyToId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("RoomId")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
@@ -46,6 +52,8 @@ namespace Falcon.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ReplyToId");
 
                     b.HasIndex("TimeUtc");
 
@@ -347,11 +355,18 @@ namespace Falcon.Data.Migrations
 
             modelBuilder.Entity("Falcon.Data.ChatMessageEntity", b =>
                 {
+                    b.HasOne("Falcon.Data.ChatMessageEntity", "ReplyTo")
+                        .WithMany()
+                        .HasForeignKey("ReplyToId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("Falcon.Data.ChatRoom", null)
                         .WithMany()
                         .HasForeignKey("RoomId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.Navigation("ReplyTo");
                 });
 
             modelBuilder.Entity("Falcon.Data.FileEntry", b =>

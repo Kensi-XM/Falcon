@@ -78,16 +78,73 @@ export async function mount(view, ctx) {
     input.style.height = `${Math.min(input.scrollHeight + 2, Math.round(window.innerHeight * 0.35))}px`;
   };
   input.value = state.draft.text;
-  input.addEventListener('input', () => { chat.setText(input.value); fitInput(); });
+  // While editing, the box holds the edited message - the draft is kept aside and comes back after.
+  input.addEventListener('input', () => { if (!editing) chat.setText(input.value); fitInput(); });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       form.requestSubmit();
+      return;
+    }
+    // Esc: first cancels editing / the reply; only then (default) leaves the input.
+    if (e.key === 'Escape' && (editing || state.draft.replyTo)) {
+      e.preventDefault();
+      if (editing) stopEdit(); else chat.setReply(null);
+      return;
+    }
+    // Arrow Up in an empty box: edit the last own message (like in most messengers).
+    if (e.key === 'ArrowUp' && !editing && input.value === '' && !e.shiftKey) {
+      const m = chat.lastOwnMessage();
+      if (m) { e.preventDefault(); startEdit(m); }
     }
   });
   const fileInput = h('input', { type: 'file', multiple: true, hidden: true });
   const sendBtn = h('button', { class: 'btn btn-primary', type: 'submit' }, t('chat.send'));
   const pendingBox = h('div', { class: 'chat-pending' });
+  // Above the input: "↳ <user> text… [×]" (reply) or "✎ editing message [×]".
+  const composeCtx = h('div', { class: 'chat-compose-ctx', hidden: true });
+
+  let editing = null; // { id, saved: draft text to restore }
+
+  function startEdit(m) {
+    if (editing) stopEdit();
+    deselect();
+    editing = { id: m.id, saved: input.value };
+    input.value = m.text;
+    renderCompose();
+    fitInput();
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+
+  function stopEdit() {
+    if (!editing) return;
+    input.value = editing.saved;
+    editing = null;
+    renderCompose();
+    fitInput();
+  }
+
+  function startReply(m) {
+    if (editing) stopEdit();
+    deselect();
+    chat.setReply(m);
+    input.focus();
+  }
+
+  function renderCompose() {
+    const reply = state.draft.replyTo?.room === state.room ? state.draft.replyTo : null;
+    const close = (fn) => h('button', { class: 'msg-act muted', type: 'button', 'aria-label': t('chat.cancel'), onclick: fn }, '×');
+    if (editing) {
+      composeCtx.replaceChildren(h('span', { class: 'warn' }, `✎ ${t('chat.editing')}`),
+        h('span', { class: 'muted' }, ` · Esc — ${t('chat.cancel')}`), close(stopEdit));
+    } else if (reply) {
+      composeCtx.replaceChildren(h('span', { class: 'info' }, '↳ '), h('span', { class: 'who' }, `<${reply.user}> `),
+        h('span', { class: 'muted quote' }, preview(reply)), close(() => chat.setReply(null)));
+    }
+    composeCtx.hidden = !editing && !reply;
+    sendBtn.textContent = editing ? t('chat.save') : sendLabel();
+  }
   const note = h('p', { class: 'chat-note muted', 'aria-live': 'polite' });
   const form = h('form', { class: 'chat-form', onsubmit: onSubmit },
     h('button', { class: 'btn btn-ghost attach-btn', type: 'button', title: t('chat.attach'),
@@ -95,7 +152,7 @@ export async function mount(view, ctx) {
     input, sendBtn);
 
   // Full-height chat: messages scroll, the input stays at the bottom (above the keyboard on phones).
-  const card = panel('CHAT', list, pendingBox, form, note, fileInput);
+  const card = panel('CHAT', list, pendingBox, composeCtx, form, note, fileInput);
   card.classList.add('chat-card');
 
   // ---------- rooms + settings ----------
@@ -231,17 +288,32 @@ export async function mount(view, ctx) {
   const onViewport = () => { if (keepBottom) toBottom(); };
   window.visualViewport?.addEventListener('resize', onViewport);
   const onEsc = (e) => {
-    if (e.key !== 'Escape') return;
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
     if (selected) deselect();
     else if (!rules.hidden) toggleRules(false);
   };
   document.addEventListener('keydown', onEsc);
 
+  // Keyboard (outside the input): ↑/↓ walk through messages, then R / E / Del act on the
+  // selected one. Inside the input: ↑ in an empty box edits the last own message.
   ctx.hotkeys([
     { code: 'Enter', label: 'Enter', desc: t('chat.keyWrite'), run: () => input.focus() },
+    { code: 'ArrowUp', label: '↑ ↓', desc: t('chat.keySelect'), run: () => moveSelection(-1) },
+    { code: 'ArrowDown', label: '', desc: '', run: () => moveSelection(1) },
+    { code: 'KeyR', label: 'R', desc: t('chat.keyReply'), run: () => selected?.actions.reply() },
+    { code: 'KeyE', label: 'E', desc: t('chat.keyEdit'), run: () => selected?.actions.edit?.() },
+    { code: 'Delete', label: 'Del', desc: t('chat.keyDelete'), run: () => selected?.actions.remove?.() },
     { code: 'KeyA', label: 'A', desc: t('chat.attach'), run: () => fileInput.click() },
     { code: 'KeyI', label: 'I', desc: t('chat.media.key'), run: toggleMedia },
   ]);
+
+  function moveSelection(step) {
+    const items = [...list.querySelectorAll('.chat-msg')];
+    if (!items.length) return;
+    const i = selected ? items.indexOf(selected.el) : items.length;
+    const next = items[Math.min(items.length - 1, Math.max(0, i + step))];
+    if (next && next !== selected?.el) next.dispatchEvent(new CustomEvent('falcon-select'));
+  }
 
   // ---------- messages ----------
   const nearBottom = () => list.scrollHeight - list.scrollTop - list.clientHeight < 80;
@@ -331,10 +403,32 @@ export async function mount(view, ctx) {
   }
 
   // Message actions: tap (or click) a message to select it - an action line appears under it:
-  //   > [COPY] [DELETE] [×]      DELETE asks again: "delete? [YES] [NO]".
+  //   > [REPLY] [EDIT] [COPY] [DELETE] [×]      DELETE asks again: "delete? [YES] [NO]".
   // Nothing sits next to every message, so the list and its scrollbar stay clean.
   // Taps on links, media, buttons or while selecting text are left alone. Esc deselects.
-  let selected = null; // { el, bar }
+  let selected = null; // { el, bar, actions }
+
+  // Who may delete: the author, admins, and moderators (chat.moderate) - but an admin's
+  // message only admins. The server checks the same.
+  const canDelete = (m) => m.user === ctx.me.userName || ctx.me.isAdmin ||
+    ((ctx.me.perms ?? []).includes('chat.moderate') && !m.byAdmin);
+
+  // One-line preview of a message for quotes: "[PGP MESSAGE]" instead of a wall of base64.
+  function preview(r) {
+    const armor = /-----BEGIN ([A-Z0-9 ]+)-----/.exec(r.text);
+    const text = armor ? `[${armor[1]}]` : r.text.replace(/\s+/g, ' ').trim();
+    if (text) return text.length > 120 ? text.slice(0, 120) + '…' : text;
+    return r.files ? `[${t('chat.files', { n: r.files })}]` : '';
+  }
+
+  function jumpTo(id) {
+    const el = list.querySelector(`.chat-msg[data-id="${id}"]`);
+    if (!el) { chat.say(t('chat.notLoaded'), 'muted'); return; }
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    el.classList.remove('flash');
+    void el.offsetWidth; // restart the animation
+    el.classList.add('flash');
+  }
 
   function deselect() {
     if (!selected) return;
@@ -350,13 +444,17 @@ export async function mount(view, ctx) {
     const bar = h('div', { class: 'msg-actions' });
     const act = (label, cls, fn) => h('button', { class: `msg-act ${cls}`, type: 'button', onclick: fn }, label);
 
+    const editable = mine && Boolean(m.text);
+    const deletable = canDelete(m);
     const showMain = () => bar.replaceChildren(
       h('span', { class: 'muted' }, '> '),
+      act(t('chat.replyBtn'), '', () => startReply(m)),
+      editable ? act(t('chat.editBtn'), '', () => startEdit(m)) : '',
       m.text ? act(t('chat.copy'), '', async (e) => {
         const ok = await copyText(m.text);
         e.currentTarget.textContent = ok ? t('chat.copied') : t('chat.copyFailed');
       }) : '',
-      (mine || ctx.me.isAdmin) ? act(t('chat.deleteBtn'), 'err', showConfirm) : '',
+      deletable ? act(t('chat.deleteBtn'), 'err', showConfirm) : '',
       act('×', 'muted', deselect));
 
     const showConfirm = () => bar.replaceChildren(
@@ -372,7 +470,14 @@ export async function mount(view, ctx) {
     showMain();
     el.classList.add('selected');
     el.append(bar);
-    selected = { el, bar };
+    selected = {
+      el, bar,
+      actions: {
+        reply: () => startReply(m),
+        edit: editable ? () => startEdit(m) : null,
+        remove: deletable ? showConfirm : null,
+      },
+    };
     // Keep the action line visible when the message is at the bottom of the list.
     bar.scrollIntoView({ block: 'nearest' });
   }
@@ -380,16 +485,31 @@ export async function mount(view, ctx) {
   function messageView(m, stick) {
     const mine = m.user === ctx.me.userName;
     const el = h('div', { class: 'chat-msg', 'data-id': String(m.id) },
+      m.reply ? h('div', { class: 'msg-reply', title: t('chat.jump') },
+        '↳ ', h('span', { class: 'who' }, `<${m.reply.user}> `), h('span', { class: 'quote' }, preview(m.reply))) : '',
       h('span', { class: 'muted' }, `[${fmtTime(m.time)}] `),
       h('span', { class: mine ? 'ok' : 'who' }, `<${m.user}> `),
       messageText(m.text),
+      m.edited ? h('span', { class: 'muted msg-edited', title: fmtTime(m.edited) }, ` (${t('chat.edited')})`) : '',
       (m.attachments ?? []).map((a) => attachmentView(a, stick)));
+    el.querySelector('.msg-reply')?.addEventListener('click', () => jumpTo(m.reply.id));
     el.addEventListener('click', (e) => {
-      if (e.target.closest('a, button, video, audio, img, pre, .msg-actions')) return;
+      if (e.target.closest('a, button, video, audio, img, pre, .msg-actions, .msg-reply')) return;
       if (String(window.getSelection?.() ?? '').length) return; // the user is selecting text
       select(el, m);
     });
+    el.addEventListener('falcon-select', () => select(el, m)); // keyboard ↑/↓
     return el;
+  }
+
+  function replaceMessage(m) {
+    const old = list.querySelector(`.chat-msg[data-id="${m.id}"]`);
+    if (!old) return;
+    const wasSelected = selected?.el === old;
+    if (wasSelected) deselect();
+    const el = messageView(m, false);
+    old.replaceWith(el);
+    if (wasSelected) select(el, m);
   }
 
   function addMessage(m) {
@@ -435,15 +555,17 @@ export async function mount(view, ctx) {
     return c.el;
   }
 
+  const sendLabel = () => state.draft.queued ? t('chat.queued') : chat.uploading() ? t('chat.uploading') : t('chat.send');
+
   function renderDraft() {
     const items = state.draft.attachments;
     for (const item of chips.keys()) if (!items.includes(item)) chips.delete(item);
     pendingBox.replaceChildren(...items.map(chipFor));
-    if (document.activeElement !== input) input.value = state.draft.text;
+    if (document.activeElement !== input && !editing) input.value = state.draft.text;
 
     const queued = state.draft.queued;
     sendBtn.disabled = false;
-    sendBtn.textContent = queued ? t('chat.queued') : chat.uploading() ? t('chat.uploading') : t('chat.send');
+    renderCompose(); // also sets the button text (SAVE while editing)
     sendBtn.classList.toggle('btn-ghost', queued);
     sendBtn.classList.toggle('btn-primary', !queued);
   }
@@ -488,6 +610,13 @@ export async function mount(view, ctx) {
   // ---------- send ----------
   async function onSubmit(e) {
     e.preventDefault();
+    if (editing) {
+      const err = await chat.editMessage(editing.id, input.value);
+      if (err) { chat.say(err, 'err'); return; }
+      stopEdit(); // the draft that was typed before comes back
+      input.focus();
+      return;
+    }
     if (state.draft.queued) { chat.unqueue(); return; } // pressed again: take the message back
     chat.setText(input.value);
     await chat.send();
@@ -498,13 +627,21 @@ export async function mount(view, ctx) {
 
   // ---------- live updates ----------
   const off = chat.subscribe((event) => {
-    if (event === 'reset') renderAll();
+    if (event === 'reset') {
+      if (editing && !chat.messagesOf().some((m) => m.id === editing.id)) stopEdit(); // switched room
+      renderAll();
+      renderCompose();
+    }
     else if (event === 'draft') renderDraft();
     else if (event === 'note') renderNote();
     else if (event === 'link') renderLink();
     else if (event === 'rooms' || event === 'unread') renderRooms();
     else if (event?.type === 'message') addMessage(event.message);
-    else if (event?.type === 'deleted') removeMessages(event.ids);
+    else if (event?.type === 'deleted') {
+      if (editing && event.ids.includes(editing.id)) stopEdit(); // deleted while being edited
+      removeMessages(event.ids);
+    }
+    else if (event?.type === 'edited' && event.message.room === state.room) replaceMessage(event.message);
   });
 
   chat.setViewing(true);

@@ -332,6 +332,17 @@ body { background: var(--background-color); }
 .msg-act.err:hover { border-color: var(--err); color: var(--err); }
 .msg-act.muted { border-color: transparent; color: var(--secondary-color); }
 @media (hover: none) { .msg-act { padding: 4px 14px; } }   /* bigger tap targets on phones */
+/* Reply quote above a message, "(edited)" mark, jump highlight. */
+.msg-reply { font-size: .85em; color: var(--secondary-color); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.msg-reply:hover .quote { color: var(--font-color); }
+.msg-edited { font-size: .8em; }
+.chat-msg.flash { animation: msg-flash 1.6s ease-out; }
+@keyframes msg-flash { from { background: color-mix(in srgb, var(--accent) 25%, transparent); } to { background: transparent; } }
+/* Above the input: "↳ <user> text… [×]" or "✎ editing message [×]". */
+.chat-compose-ctx { display: flex; align-items: center; gap: 4px; font-size: .85em; margin: 0 0 6px; padding: 2px 0 2px 8px; border-left: 2px solid var(--accent); min-width: 0; }
+.chat-compose-ctx[hidden] { display: none; }
+.chat-compose-ctx .quote { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-compose-ctx .msg-act { margin-left: auto; }
 .media-toggle { padding: 0 8px; font-size: .85em; letter-spacing: 0; border: 1px solid var(--border); }
 .media-toggle[aria-pressed="false"] { color: var(--warn); }
 .chat-att img, .chat-att video {
@@ -446,6 +457,8 @@ table { width: 100%; }
 td, th { vertical-align: middle; }
 .checks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .checks label { display: inline-flex; gap: 6px; align-items: center; }
+.checks.perms { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--border); }
+.checks .perm { color: var(--warn); }
 input[type="color"] { width: 60px; height: 32px; padding: 0; border: 1px solid var(--border); background: none; }
 
 /* ---------- login page ---------- */

@@ -58,5 +58,10 @@ public class ChatMessageEntity
     public string UserName { get; set; } = "";
     public string Text { get; set; } = "";
     public DateTime TimeUtc { get; set; }
+    /// <summary>When the author last changed the text; null = never edited.</summary>
+    public DateTime? EditedUtc { get; set; }
+    /// <summary>The message this one answers (same room). Becomes null when that one is deleted.</summary>
+    public long? ReplyToId { get; set; }
+    public ChatMessageEntity? ReplyTo { get; set; }
     public List<FileEntry> Attachments { get; set; } = [];
 }

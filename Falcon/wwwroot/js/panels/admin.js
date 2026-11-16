@@ -5,6 +5,8 @@ import { h, panel } from '../dom.js';
 export async function mount(view, ctx) {
   const { t } = ctx;
   const modules = await ctx.api('/api/admin/modules'); // [{ id, title }]
+  // Extra rights inside sections, e.g. "CHAT: DELETE ANY" (other people's messages, never an admin's).
+  const perms = await ctx.api('/api/admin/permissions'); // [{ id, title }]
   const tbody = h('tbody');
   const status = h('p', { class: 'muted', 'aria-live': 'polite' });
 
@@ -31,11 +33,25 @@ export async function mount(view, ctx) {
       return h('label', null, box, m.title);
     });
 
+    const permChecks = perms.map((p) => {
+      const box = h('input', { type: 'checkbox', checked: u.perms.includes(p.id) });
+      box.addEventListener('change', async () => {
+        const selected = perms.filter((_, i) => permChecks[i].querySelector('input').checked).map((x) => x.id);
+        try {
+          await ctx.api(`/api/admin/users/${u.id}/perms`, { method: 'PUT', body: { perms: selected } });
+          say(t('admin.updated', { user: u.userName }), 'ok');
+          ctx.log('ok', `admin: ${u.userName} rights -> [${selected.join(', ')}]`);
+        } catch (err) { box.checked = !box.checked; fail(err); }
+      });
+      return h('label', { class: 'perm', title: t(`admin.perm.${p.id}`) }, box, p.title);
+    });
+
     return h('tr', null,
       h('td', null, u.userName, u.isAdmin ? h('span', { class: 'warn' }, t('admin.tagAdmin')) : null,
         u.isLockedOut ? h('span', { class: 'err' }, t('admin.tagLocked')) : null),
       h('td', null, u.displayName ?? ''),
-      h('td', null, u.isAdmin ? h('span', { class: 'muted' }, t('admin.all')) : h('div', { class: 'checks' }, checks)),
+      h('td', null, u.isAdmin ? h('span', { class: 'muted' }, t('admin.all'))
+        : [h('div', { class: 'checks' }, checks), h('div', { class: 'checks perms' }, permChecks)]),
       h('td', null, h('div', { class: 'actions' },
         h('button', { class: 'btn btn-ghost', onclick: () => resetPassword(u) }, t('admin.passwd')),
         u.userName === ctx.me.userName ? null

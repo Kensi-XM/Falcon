@@ -49,6 +49,8 @@ public class FalconDbContext(DbContextOptions<FalconDbContext> options)
             m.HasOne<ChatRoom>().WithMany().HasForeignKey(x => x.RoomId).OnDelete(DeleteBehavior.Restrict);
             m.HasIndex(x => new { x.RoomId, x.Id });
             m.HasIndex(x => x.TimeUtc);
+            m.Property(x => x.EditedUtc).HasConversion(UtcNullableConverter);
+            m.HasOne(x => x.ReplyTo).WithMany().HasForeignKey(x => x.ReplyToId).OnDelete(DeleteBehavior.SetNull);
         });
 
         builder.Entity<ChatRoom>(r =>
@@ -65,4 +67,7 @@ public class FalconDbContext(DbContextOptions<FalconDbContext> options)
     // JSON gets a trailing "Z" and browsers convert the time to local correctly.
     private static readonly Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTime, DateTime> UtcConverter =
         new(v => v, v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
+
+    private static readonly Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTime?, DateTime?> UtcNullableConverter =
+        new(v => v, v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : v);
 }

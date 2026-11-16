@@ -14,6 +14,24 @@ public static class FalconRoles
 public static class FalconClaims
 {
     public const string Module = "falcon:module";
+
+    /// <summary>An extra right inside a section, e.g.  falcon:perm = chat.moderate  (see FalconPermissions).</summary>
+    public const string Permission = "falcon:perm";
+}
+
+/// <summary>
+/// Extra rights the admin can grant with checkboxes (USERS). Admins have all of them.
+/// Checked against the database at the moment of use, so taking a right away works at once.
+/// </summary>
+public static class FalconPermissions
+{
+    /// <summary>Delete other people's chat messages (but never an admin's).</summary>
+    public const string ChatModerate = "chat.moderate";
+
+    public static readonly (string Id, string Title)[] All =
+    [
+        (ChatModerate, "CHAT: DELETE ANY"),
+    ];
 }
 
 /// <summary>Authorization policy names (checked by both the API and SignalR).</summary>

@@ -29,7 +29,7 @@ export const state = {
   link: null,               // 'connecting' | 'online' | 'reconnecting' | 'offline'
   unread: 0,                // all rooms together (menu badge)
   viewing: false,           // CHAT panel is open
-  draft: { text: '', attachments: [], queued: false, room: null },
+  draft: { text: '', attachments: [], queued: false, room: null, replyTo: null }, // replyTo: { id, user, text, files, room }
   note: { text: '', cls: 'muted' },
 };
 
@@ -75,6 +75,7 @@ async function connect() {
   hub = createHub('/hubs/chat');
   hub.on('message', onMessage);
   hub.on('deleted', onDeleted);
+  hub.on('edited', onEdited);
   hub.on('room', onRoom);
   hub.onreconnecting(() => { setLink('reconnecting'); log('warn', t('hub.reconnecting', { path: '/hubs/chat' })); });
   hub.onreconnected(() => {
@@ -165,10 +166,54 @@ function onMessage(m) {
 
 function onDeleted(ids) {
   const gone = new Set(ids);
+  const changed = []; // replies whose quoted message is gone lose the quote
   for (const room of Object.keys(state.byRoom)) {
     state.byRoom[room] = state.byRoom[room].filter((m) => !gone.has(m.id));
+    for (const m of state.byRoom[room]) {
+      if (m.reply && gone.has(m.reply.id)) { m.reply = null; changed.push(m); }
+    }
   }
+  if (state.draft.replyTo && gone.has(state.draft.replyTo.id)) { state.draft.replyTo = null; emit('draft'); }
   emit({ type: 'deleted', ids });
+  changed.forEach((m) => emit({ type: 'edited', message: m }));
+}
+
+function onEdited(m) {
+  const list = state.byRoom[m.room] ?? [];
+  const i = list.findIndex((x) => x.id === m.id);
+  if (i < 0) return;
+  list[i] = m;
+  emit({ type: 'edited', message: m });
+  // Quotes of this message in replies show the new text too.
+  for (const r of list) {
+    if (r.reply?.id === m.id) {
+      r.reply = { ...r.reply, text: m.text.slice(0, 200) };
+      emit({ type: 'edited', message: r });
+    }
+  }
+}
+
+/** Last own message with text in the room (for "Arrow Up = edit"). */
+export function lastOwnMessage(room = state.room) {
+  return [...messagesOf(room)].reverse().find((m) => m.user === me.userName && m.text);
+}
+
+/** Changes the text of an own message. Errors come back as text. */
+export async function editMessage(id, text) {
+  try {
+    await hub.invoke('Edit', id, text);
+    return null;
+  } catch (err) {
+    return hubErrorText(err);
+  }
+}
+
+/** Answer to a message (null = no longer answering). */
+export function setReply(m) {
+  state.draft.replyTo = m
+    ? { id: m.id, user: m.user, text: m.text.slice(0, 200), files: m.attachments?.length ?? 0, room: m.room }
+    : null;
+  emit('draft');
 }
 
 function onRoom(room) {
@@ -199,6 +244,7 @@ export function setViewing(viewing) {
 export function setRoom(room) {
   if (room === state.room) return;
   state.room = room;
+  state.draft.replyTo = null; // a reply belongs to its room
   try { localStorage.setItem(ROOM_KEY, String(room)); } catch { /* private mode */ }
   markRead();
   emit('rooms');
@@ -304,8 +350,11 @@ async function sendNow() {
 
   sending = true;
   try {
-    // Calls ChatHub.Send(int room, string text, Guid[] attachments) on the server.
-    await hub.invoke('Send', room, text, ready.map((a) => a.result.id));
+    // Calls ChatHub.Send(int room, string text, Guid[] attachments, long? replyTo) on the server.
+    // A reply only counts in the room it was started in.
+    const reply = d.replyTo?.room === room ? d.replyTo : null;
+    await hub.invoke('Send', room, text, ready.map((a) => a.result.id), reply?.id ?? null);
+    if (reply && d.replyTo === reply) d.replyTo = null;
     // Keep what was typed/attached after SEND was pressed (only while the message was queued).
     if (d.text.trim() === text) d.text = '';
     d.attachments = d.attachments.filter((a) => !ready.includes(a) && a.state === 'uploading');

@@ -111,7 +111,7 @@ export function initKeyboard({ modules, navigate, panelHotkeys, nextTheme, toggl
     body.replaceChildren(
       h('table', null, h('tbody', null, rows)),
       own.length ? h('p', { class: 'info' }, t('help.panel')) : null,
-      own.length ? h('table', null, h('tbody', null, own.map((k) => row([k.label], k.desc)))) : null,
+      own.length ? h('table', null, h('tbody', null, own.filter((k) => k.label).map((k) => row([k.label], k.desc)))) : null,
       h('p', { class: 'muted' }, t('help.layoutNote')),
       h('form', { method: 'dialog' }, h('button', { class: 'btn btn-primary', autofocus: true }, t('help.close'))));
 

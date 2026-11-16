@@ -4,6 +4,7 @@ using Falcon.Data;
 using Falcon.Infrastructure.Auth;
 using Falcon.Infrastructure.Modules;
 using Falcon.Infrastructure.Storage;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 
@@ -15,11 +16,40 @@ public record AttachmentDto(Guid Id, string Name, long Size, string ContentType,
         new(f.Id, f.FileName, f.Size, f.ContentType, FileStorage.KindOf(f.ContentType));
 }
 
-public record ChatMessageDto(long Id, int Room, string User, string Text, DateTime Time, AttachmentDto[] Attachments)
+/// <summary>A short preview of the message being answered (shown above the reply).</summary>
+public record ChatReplyDto(long Id, string User, string Text, int Files)
 {
-    public static ChatMessageDto From(ChatMessageEntity m) => new(
-        m.Id, m.RoomId, m.UserName, m.Text, m.TimeUtc,
+    public const int PreviewLength = 200;
+
+    public static ChatReplyDto? From(ChatMessageEntity? m) => m is null ? null : new(
+        m.Id, m.UserName,
+        m.Text.Length > PreviewLength ? m.Text[..PreviewLength] : m.Text,
+        m.Attachments.Count);
+}
+
+/// <param name="ByAdmin">Written by an admin: only admins may delete it.</param>
+public record ChatMessageDto(long Id, int Room, string User, string Text, DateTime Time, DateTime? Edited,
+    ChatReplyDto? Reply, bool ByAdmin, AttachmentDto[] Attachments)
+{
+    public static ChatMessageDto From(ChatMessageEntity m, ISet<string> adminIds) => new(
+        m.Id, m.RoomId, m.UserName, m.Text, m.TimeUtc, m.EditedUtc,
+        ChatReplyDto.From(m.ReplyTo), adminIds.Contains(m.UserId),
         m.Attachments.OrderBy(a => a.FileName).Select(AttachmentDto.From).ToArray());
+}
+
+public static class ChatQueries
+{
+    /// <summary>Ids of all admins (one small query; admins are a handful of users).</summary>
+    public static async Task<HashSet<string>> AdminIdsAsync(FalconDbContext db) =>
+        (await (from ur in db.UserRoles
+                join r in db.Roles on ur.RoleId equals r.Id
+                where r.Name == FalconRoles.Admin
+                select ur.UserId).ToListAsync()).ToHashSet();
+
+    /// <summary>A message with everything its DTO needs.</summary>
+    public static IQueryable<ChatMessageEntity> WithDetails(this IQueryable<ChatMessageEntity> q) => q
+        .Include(m => m.Attachments)
+        .Include(m => m.ReplyTo).ThenInclude(r => r!.Attachments);
 }
 
 public record ChatRoomDto(int Id, string Name, int? KeepCount, int? KeepMinutes)
@@ -35,10 +65,11 @@ public record ChatHistoryDto(ChatRoomDto[] Rooms, ChatMessageDto[] Messages);
 /// The author comes from the auth cookie (Context.User), so the name cannot be spoofed.
 /// Attachments are uploaded beforehand via /api/uploads (scope "chat").
 ///
-/// Other events: "deleted" (message ids that are gone) and "room" (changed auto-delete rules).
+/// Other events: "edited" (a changed message), "deleted" (message ids that are gone) and
+/// "room" (changed auto-delete rules).
 /// </summary>
 [FalconHub("chat")]
-public sealed class ChatHub(FalconDbContext db, FileStorage storage) : Hub
+public sealed class ChatHub(FalconDbContext db, FileStorage storage, UserManager<FalconUser> users) : Hub
 {
     public const int MaxLength = 10000; // room for PGP messages; same as MAX_LENGTH in chat.js
     public const int MaxAttachments = 10;
@@ -58,7 +89,10 @@ public sealed class ChatHub(FalconDbContext db, FileStorage storage) : Hub
 
     private string Me => Context.User?.UserId() ?? throw new HubException("AccessDenied");
 
-    public async Task Send(int room, string? text, Guid[]? attachments)
+    private bool IsAdmin => Context.User?.IsInRole(FalconRoles.Admin) == true;
+
+    /// <param name="replyTo">Id of the message this one answers (same room), or null.</param>
+    public async Task Send(int room, string? text, Guid[]? attachments, long? replyTo)
     {
         using (var lease = SendLimiter.AttemptAcquire(Context.User?.UserId() ?? Context.ConnectionId))
         {
@@ -89,6 +123,12 @@ public sealed class ChatHub(FalconDbContext db, FileStorage storage) : Hub
         if (files.Count != attachments.Length)
             throw new HubException("AttachmentInvalid");
 
+        // The answered message must exist (it may have just been deleted) and be in the same room.
+        var original = replyTo is null ? null : await db.ChatMessages
+            .Include(m => m.Attachments)
+            .FirstOrDefaultAsync(m => m.Id == replyTo && m.RoomId == room)
+            ?? throw new HubException("ReplyGone");
+
         var message = new ChatMessageEntity
         {
             RoomId = room,
@@ -96,25 +136,56 @@ public sealed class ChatHub(FalconDbContext db, FileStorage storage) : Hub
             UserName = Context.User?.Identity?.Name ?? "unknown",
             Text = text,
             TimeUtc = DateTime.UtcNow,
+            ReplyTo = original,
             Attachments = files,
         };
         db.ChatMessages.Add(message);
         await db.SaveChangesAsync();
 
-        await Clients.All.SendAsync("message", ChatMessageDto.From(message));
+        await Clients.All.SendAsync("message", ChatMessageDto.From(message, await ChatQueries.AdminIdsAsync(db)));
 
         // "Keep the last N": the new message may push the oldest one out.
         var gone = await ChatRetention.PurgeAsync(db, storage, room);
         if (gone.Length > 0) await Clients.All.SendAsync("deleted", gone);
     }
 
-    /// <summary>Deletes a message (with its attachments). Authors delete their own, admins any.</summary>
+    /// <summary>Changes the text of one's own message (attachments stay as they are).</summary>
+    public async Task Edit(long id, string? text)
+    {
+        text = text?.Trim() ?? "";
+        var message = await db.ChatMessages.WithDetails().FirstOrDefaultAsync(m => m.Id == id)
+            ?? throw new HubException("NotFound");
+        if (message.UserId != Me)
+            throw new HubException("AccessDenied");
+        if (text.Length > MaxLength || (text.Length == 0 && message.Attachments.Count == 0))
+            throw new HubException("MessageLength");
+        if (text == message.Text) return;
+
+        message.Text = text;
+        message.EditedUtc = DateTime.UtcNow;
+        await db.SaveChangesAsync();
+        await Clients.All.SendAsync("edited", ChatMessageDto.From(message, await ChatQueries.AdminIdsAsync(db)));
+    }
+
+    /// <summary>
+    /// Deletes a message (with its attachments).
+    ///   - authors delete their own;
+    ///   - admins delete any;
+    ///   - users with the "chat.moderate" right delete any, except messages of admins.
+    /// The right is read from the database, so taking it away works at once.
+    /// </summary>
     public async Task Delete(long id)
     {
         var message = await db.ChatMessages.FirstOrDefaultAsync(m => m.Id == id)
             ?? throw new HubException("NotFound");
-        if (message.UserId != Me && Context.User?.IsInRole(FalconRoles.Admin) != true)
-            throw new HubException("AccessDenied");
+        if (message.UserId != Me && !IsAdmin)
+        {
+            var me = await users.FindByIdAsync(Me) ?? throw new HubException("AccessDenied");
+            var canModerate = (await users.GetClaimsAsync(me))
+                .Any(c => c.Type == FalconClaims.Permission && c.Value == FalconPermissions.ChatModerate);
+            if (!canModerate || (await ChatQueries.AdminIdsAsync(db)).Contains(message.UserId))
+                throw new HubException("AccessDenied");
+        }
 
         await ChatRetention.DeleteAsync(db, storage, [message]);
         await Clients.All.SendAsync("deleted", new[] { id });
@@ -235,14 +306,15 @@ public sealed class ChatModule : IFalconModule
             {
                 messages.AddRange(await db.ChatMessages
                     .Where(m => m.RoomId == r.Id)
-                    .Include(m => m.Attachments)
+                    .WithDetails()
                     .OrderByDescending(m => m.Id)
                     .Take(100)
                     .ToListAsync());
             }
+            var admins = await ChatQueries.AdminIdsAsync(db);
             return new ChatHistoryDto(
                 rooms.Select(ChatRoomDto.From).ToArray(),
-                messages.OrderBy(m => m.Id).Select(ChatMessageDto.From).ToArray());
+                messages.OrderBy(m => m.Id).Select(m => ChatMessageDto.From(m, admins)).ToArray());
         });
 
         // GET /api/chat/files/{id}/content[?download=true] - an attachment.

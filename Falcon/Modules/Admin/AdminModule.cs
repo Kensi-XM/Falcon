@@ -9,7 +9,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Falcon.Modules.Admin;
 
-public record UserDto(string Id, string UserName, string? DisplayName, bool IsAdmin, bool IsLockedOut, string[] Modules);
+public record UserDto(string Id, string UserName, string? DisplayName, bool IsAdmin, bool IsLockedOut, string[] Modules, string[] Perms);
+public record SetPermsRequest(string[]? Perms);
 public record CreateUserRequest(string UserName, string? DisplayName, string Password, string[]? Modules);
 public record SetModulesRequest(string[]? Modules);
 public record SetPasswordRequest(string Password);
@@ -62,6 +63,20 @@ public sealed class AdminModule : IFalconModule
             return Results.Ok(await ToDto(users, user));
         });
 
+        // Extra rights (checkboxes next to the sections), e.g. deleting other people's chat messages.
+        api.MapGet("/permissions", () =>
+            FalconPermissions.All.Select(p => new ModuleInfo(p.Id, p.Title)));
+
+        api.MapPut("/users/{id}/perms", async (string id, SetPermsRequest req, UserManager<FalconUser> users) =>
+        {
+            var user = await users.FindByIdAsync(id);
+            if (user is null) return Results.NotFound();
+
+            await SyncClaims(users, user, FalconClaims.Permission,
+                FalconPermissions.All.Select(p => p.Id), req.Perms ?? []);
+            return Results.Ok(await ToDto(users, user));
+        });
+
         api.MapPut("/users/{id}/password", async (string id, SetPasswordRequest req, UserManager<FalconUser> users) =>
         {
             var user = await users.FindByIdAsync(id);
@@ -107,26 +122,32 @@ public sealed class AdminModule : IFalconModule
     }
 
     /// <summary>Syncs the user's claims with the checked boxes.</summary>
-    private static async Task SetModules(UserManager<FalconUser> users, FalconUser user, IEnumerable<string> wanted)
+    private static Task SetModules(UserManager<FalconUser> users, FalconUser user, IEnumerable<string> wanted) =>
+        SyncClaims(users, user, FalconClaims.Module, FalconModules.Grantable.Select(m => m.Id), wanted);
+
+    /// <summary>Makes the user's claims of one type match the checked boxes (unknown values are ignored).</summary>
+    private static async Task SyncClaims(UserManager<FalconUser> users, FalconUser user, string type,
+        IEnumerable<string> allowedValues, IEnumerable<string> wanted)
     {
-        var allowed = FalconModules.Grantable.Select(m => m.Id).ToHashSet();
+        var allowed = allowedValues.ToHashSet();
         var target = wanted.Where(allowed.Contains).ToHashSet();
 
-        var current = (await users.GetClaimsAsync(user)).Where(c => c.Type == FalconClaims.Module).ToList();
+        var current = (await users.GetClaimsAsync(user)).Where(c => c.Type == type).ToList();
 
         var toRemove = current.Where(c => !target.Contains(c.Value)).ToList();
         if (toRemove.Count > 0) await users.RemoveClaimsAsync(user, toRemove);
 
         var toAdd = target.Except(current.Select(c => c.Value))
-            .Select(id => new Claim(FalconClaims.Module, id)).ToList();
+            .Select(id => new Claim(type, id)).ToList();
         if (toAdd.Count > 0) await users.AddClaimsAsync(user, toAdd);
     }
 
     private static async Task<UserDto> ToDto(UserManager<FalconUser> users, FalconUser u)
     {
-        var modules = (await users.GetClaimsAsync(u))
-            .Where(c => c.Type == FalconClaims.Module).Select(c => c.Value).Order().ToArray();
+        var claims = await users.GetClaimsAsync(u);
+        string[] Of(string type) => claims.Where(c => c.Type == type).Select(c => c.Value).Order().ToArray();
         return new UserDto(u.Id, u.UserName!, u.DisplayName,
-            await users.IsInRoleAsync(u, FalconRoles.Admin), await users.IsLockedOutAsync(u), modules);
+            await users.IsInRoleAsync(u, FalconRoles.Admin), await users.IsLockedOutAsync(u),
+            Of(FalconClaims.Module), Of(FalconClaims.Permission));
     }
 }
