@@ -146,6 +146,9 @@ export async function mount(view, ctx) {
   // Enter sends, Shift+Enter starts a new line; the box grows up to a few lines.
   const input = h('textarea', {
     rows: '1', maxlength: String(MAX_LENGTH), autocomplete: 'off', spellcheck: 'false',
+    // Asks the browser not to offer its AI writing help here (Edge Copilot "help me write",
+    // Chrome writing suggestions). Browsers may still show it - then it is a browser setting.
+    writingsuggestions: 'false',
     placeholder: t('chat.placeholder'), 'aria-label': t('chat.placeholder'),
   });
   const fitInput = () => {
