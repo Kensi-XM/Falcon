@@ -44,6 +44,35 @@ export function fmtDuration(seconds) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
+const stampNow = () => new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+
+// Recordings from another app (the phone's recorder, used when the browser itself can't record):
+// extension -> one the server serves as audio/* (".ogg"/".mp4" alone would count as video).
+// Others (.amr, .3gp) can't be played by browsers - they are sent as ordinary files.
+const PLAYABLE = { m4a: 'm4a', mp4: 'm4a', aac: 'aac', mp3: 'mp3', ogg: 'oga', oga: 'oga', opus: 'opus', wav: 'wav', webm: 'weba', weba: 'weba', flac: 'flac' };
+
+/**
+ * Turns an audio file recorded elsewhere into a voice message ("voice-...-42s.m4a") when the
+ * browser can play it and tell its length; otherwise returns the file unchanged.
+ */
+export async function voiceFileFrom(file) {
+  const ext = PLAYABLE[(file.name.split('.').pop() ?? '').toLowerCase()];
+  if (!ext) return file;
+  const seconds = await new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const audio = new Audio();
+    let settled = false;
+    const done = (value) => { if (!settled) { settled = true; URL.revokeObjectURL(url); resolve(value); } };
+    audio.preload = 'metadata';
+    audio.addEventListener('loadedmetadata', () => done(Number.isFinite(audio.duration) ? audio.duration : null));
+    audio.addEventListener('error', () => done(null));
+    setTimeout(() => done(null), 4000);
+    audio.src = url;
+  });
+  if (seconds === null) return file;
+  return new File([file], `voice-${stampNow()}-${Math.max(1, Math.round(seconds))}s.${ext}`, { type: file.type });
+}
+
 /**
  * Starts recording. onTick(ms, level 0..1) is called ~10 times a second; after MAX_MS it is
  * called with ms >= MAX_MS once more and the caller should stop.
@@ -106,9 +135,8 @@ export async function startRecording(onTick) {
       await finished;
       release();
       const blob = new Blob(chunks, { type: recorder.mimeType || mime || 'audio/webm' });
-      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
       const seconds = Math.max(1, Math.round(ms / 1000));
-      const file = new File([blob], `voice-${stamp}-${seconds}s.${ext}`, { type: blob.type });
+      const file = new File([blob], `voice-${stampNow()}-${seconds}s.${ext}`, { type: blob.type });
       return { file, ms, url: URL.createObjectURL(blob) };
     },
     /** Throws the recording away. */

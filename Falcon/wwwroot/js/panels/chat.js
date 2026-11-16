@@ -9,7 +9,7 @@
 import { h, panel, fmtTime, fmtBytes } from '../dom.js';
 import { uploadConfig, kindTag } from '../upload.js';
 import * as chat from '../chat-session.js';
-import { voiceSupport, startRecording, voiceSeconds, isVoice, fmtDuration, MAX_MS } from '../voice.js';
+import { voiceSupport, startRecording, voiceFileFrom, voiceSeconds, isVoice, fmtDuration, MAX_MS } from '../voice.js';
 
 const URL_RE = /(https?:\/\/[^\s<>"']+)/g;
 const LINK = { online: 'ok', connecting: 'info', reconnecting: 'warn', offline: 'err' };
@@ -274,15 +274,17 @@ export async function mount(view, ctx) {
 
   function micButton() {
     const btn = h('button', {
-      class: `btn btn-ghost mic-btn${support === 'ok' ? '' : ' off'}`, type: 'button',
+      class: 'btn btn-ghost mic-btn', type: 'button',
       'aria-label': t('chat.voice.record'),
-      title: support === 'ok' ? t('chat.voice.hint') : t(`chat.voice.${support}`),
+      title: support === 'ok' ? t('chat.voice.hint') : `${t(`chat.voice.${support}`)} ${t('chat.voice.useApp')}`,
     }, micIcon());
     btn.addEventListener('contextmenu', (e) => e.preventDefault()); // long press on phones
+    // The browser can't record (Tor Browser, plain http): a tap opens the phone's recorder app.
+    // "click", not "pointerdown": only a click lets a page open the file chooser on a phone.
+    btn.addEventListener('click', () => { if (support !== 'ok') openRecorderApp(); });
     btn.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || voice.mode !== 'idle') return;
+      if (e.button !== 0 || voice.mode !== 'idle' || support !== 'ok') return;
       e.preventDefault();
-      if (support !== 'ok') { chat.say(t(`chat.voice.${support}`), 'warn'); return; }
       btn.setPointerCapture(e.pointerId);
       micPress = { held: false, away: false };
       micPress.timer = setTimeout(() => { if (micPress) { micPress.held = true; renderVoice(); } }, HOLD_MS);
@@ -320,9 +322,30 @@ export async function mount(view, ctx) {
     return svg;
   }
 
+  // Fallback recorder: <input accept="audio/*" capture> - Android offers "Record sound" (the phone's
+  // own recorder app uses the microphone, not the browser). The result goes out as a voice
+  // message, like one recorded here.
+  const recorderInput = h('input', { type: 'file', accept: 'audio/*', capture: '', hidden: true });
+  recorderInput.addEventListener('change', async () => {
+    const file = recorderInput.files[0];
+    recorderInput.value = '';
+    if (!file) return;
+    const cfg = await uploadConfig().catch(() => null);
+    if (cfg && file.size > cfg.maxFileSize) {
+      chat.say(t('upload.tooLarge', { name: file.name, max: fmtBytes(cfg.maxFileSize) }), 'warn');
+      return;
+    }
+    chat.sendVoice(await voiceFileFrom(file));
+  });
+
+  function openRecorderApp() {
+    chat.say(t(`chat.voice.${support}`) + ' ' + t('chat.voice.useApp'), 'muted');
+    recorderInput.click();
+  }
+
   async function startVoice() {
     if (voice.mode !== 'idle') return;
-    if (support !== 'ok') { chat.say(t(`chat.voice.${support}`), 'warn'); return; }
+    if (support !== 'ok') { openRecorderApp(); return; }
     if (editing) stopEdit();
     deselect();
     input.blur();
@@ -496,7 +519,7 @@ export async function mount(view, ctx) {
   }
 
   // Full-height chat: messages scroll, the input stays at the bottom (above the keyboard on phones).
-  const card = panel('CHAT', list, pendingBox, composeCtx, form, note, fileInput);
+  const card = panel('CHAT', list, pendingBox, composeCtx, form, note, fileInput, recorderInput);
   card.classList.add('chat-card');
 
   // ---------- rooms + settings ----------
