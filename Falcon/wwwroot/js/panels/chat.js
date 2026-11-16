@@ -98,10 +98,16 @@ export async function mount(view, ctx) {
   const card = panel('CHAT', list, pendingBox, form, note, fileInput);
   card.classList.add('chat-card');
 
-  // ---------- rooms + auto-delete ----------
-  // Header: [MAIN] [PRIVATE 3] ... AUTO-DELETE: 50 / 24h. The rules form opens under the header.
+  // ---------- rooms + settings ----------
+  // Header: CHAT [MAIN] [PRIVATE 3] ........ [⚙]
+  // Under it, only when the room has rules: "> auto-delete: last 50 / 1 d" (tap = settings).
+  // ⚙ opens the settings box: this room's auto-delete rules + photo/video autoload.
   const tabs = h('div', { class: 'chat-rooms', role: 'tablist' });
-  const ruleBtn = h('button', { class: 'btn btn-ghost chat-rule', type: 'button', onclick: () => toggleRules() });
+  const gearBtn = h('button', {
+    class: 'btn btn-ghost chat-gear', type: 'button', title: t('chat.settings'),
+    'aria-label': t('chat.settings'), 'aria-expanded': 'false', onclick: () => toggleRules(),
+  }, '⚙');
+  const ruleLine = h('button', { class: 'chat-rule-line', type: 'button', hidden: true, onclick: () => toggleRules(true) });
   const rules = h('form', { class: 'chat-rules', hidden: true, onsubmit: saveRules });
   const roomOf = (id = state.room) => state.rooms.find((r) => r.id === id);
   const roomName = (r) => t(`chat.room.${r.name}`) || r.name.toUpperCase();
@@ -128,9 +134,12 @@ export async function mount(view, ctx) {
       }, roomName(r), unread ? h('span', { class: 'badge' }, unread > 99 ? '99+' : String(unread)) : '');
     }));
     const r = roomOf();
-    ruleBtn.textContent = ruleText(r);
-    ruleBtn.classList.toggle('on', Boolean(r?.keepCount || r?.keepMinutes));
-    ruleBtn.title = t('chat.rule.hint');
+    const active = Boolean(r?.keepCount || r?.keepMinutes);
+    ruleLine.hidden = !active || !rules.hidden;
+    ruleLine.textContent = `> ${ruleText(r).toLowerCase()}`;
+    ruleLine.title = t('chat.rule.hint');
+    ruleState.textContent = ruleText(r);
+    ruleState.className = active ? 'warn' : 'muted';
   }
 
   // The form: two independent rules, either or both.
@@ -143,20 +152,37 @@ export async function mount(view, ctx) {
     h('option', { value: '60' }, t('chat.rule.unitHour')),
     h('option', { value: '1440' }, t('chat.rule.unitDay')));
   const ruleNote = h('span', { class: 'muted' });
+  const ruleState = h('span');
+  const roomTitle = h('span', { class: 'info' });
+  // Photo/video autoload switch (remembered per device).
+  let autoMedia = loadAutoMedia();
+  const mediaBtn = h('button', { class: 'btn btn-ghost media-toggle', type: 'button', onclick: toggleMedia });
   rules.append(
-    h('label', null, countOn, ` ${t('chat.rule.keepLast')} `, countVal, ` ${t('chat.rule.messages')}`),
-    h('label', null, timeOn, ` ${t('chat.rule.deleteAfter')} `, timeVal, ' ', timeUnit),
-    h('p', { class: 'muted' }, t('chat.rule.explain')),
+    h('div', { class: 'set-head' }, '# ', roomTitle, ' — ', ruleState),
+    // Each rule: "[x] text" on top, the value under it - reads well on a narrow phone too.
+    h('div', { class: 'set-rule' },
+      h('label', { class: 'set-row' }, countOn, h('span', null, t('chat.rule.keepLast'))),
+      h('div', { class: 'set-ctrl' }, countVal, h('span', { class: 'muted' }, t('chat.rule.messages')))),
+    h('div', { class: 'set-rule' },
+      h('label', { class: 'set-row' }, timeOn, h('span', null, t('chat.rule.deleteAfter'))),
+      h('div', { class: 'set-ctrl' }, timeVal, timeUnit)),
+    h('p', { class: 'muted set-hint' }, t('chat.rule.explain')),
     h('div', { class: 'chat-rules-actions' },
       h('button', { class: 'btn btn-primary', type: 'submit' }, t('chat.rule.save')),
       h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => toggleRules(false) }, t('chat.rule.cancel')),
-      ruleNote));
+      ruleNote),
+    h('div', { class: 'set-head set-sep' }, `# ${t('chat.media.title')}`),
+    h('div', { class: 'set-media' }, mediaBtn, h('p', { class: 'muted set-hint' }, t('chat.media.hint'))));
   countVal.addEventListener('input', () => { countOn.checked = true; });
   timeVal.addEventListener('input', () => { timeOn.checked = true; });
 
   function toggleRules(open = rules.hidden) {
     rules.hidden = !open;
+    gearBtn.classList.toggle('active', open);
+    gearBtn.setAttribute('aria-expanded', String(open));
+    renderRooms();
     if (!open) return;
+    roomTitle.textContent = roomName(roomOf() ?? { name: 'main' });
     const r = roomOf();
     countOn.checked = Boolean(r?.keepCount);
     countVal.value = String(r?.keepCount ?? 50);
@@ -182,9 +208,6 @@ export async function mount(view, ctx) {
     toggleRules(false);
   }
 
-  // Photo/video autoload switch in the panel header (remembered per device).
-  let autoMedia = loadAutoMedia();
-  const mediaBtn = h('button', { class: 'btn btn-ghost media-toggle', type: 'button', onclick: toggleMedia });
   const renderMediaBtn = () => {
     mediaBtn.textContent = t(autoMedia ? 'chat.media.auto' : 'chat.media.manual');
     mediaBtn.setAttribute('aria-pressed', String(autoMedia));
@@ -198,8 +221,8 @@ export async function mount(view, ctx) {
   }
   renderMediaBtn();
   const header = card.querySelector('header');
-  header.append(tabs, h('span', { class: 'chat-head-tools' }, ruleBtn, mediaBtn));
-  card.querySelector('.panel-body').prepend(rules);
+  header.append(tabs, gearBtn);
+  card.querySelector('.panel-body').prepend(rules, ruleLine);
   view.append(card);
 
   // When the keyboard opens the list gets shorter - keep the newest message in view.
@@ -207,6 +230,12 @@ export async function mount(view, ctx) {
   input.addEventListener('focus', () => { keepBottom = nearBottom(); setTimeout(() => keepBottom && toBottom(), 350); });
   const onViewport = () => { if (keepBottom) toBottom(); };
   window.visualViewport?.addEventListener('resize', onViewport);
+  const onEsc = (e) => {
+    if (e.key !== 'Escape') return;
+    if (selected) deselect();
+    else if (!rules.hidden) toggleRules(false);
+  };
+  document.addEventListener('keydown', onEsc);
 
   ctx.hotkeys([
     { code: 'Enter', label: 'Enter', desc: t('chat.keyWrite'), run: () => input.focus() },
@@ -301,33 +330,66 @@ export async function mount(view, ctx) {
     return h('video', { src: url, controls: true, preload: 'metadata', onerror: onError });
   }
 
-  // × next to a message: first press asks "delete?", the second one deletes.
-  function deleteButton(m) {
-    const btn = h('button', { class: 'msg-del', type: 'button', title: t('chat.delete'), 'aria-label': t('chat.delete') }, '×');
-    let armed = null;
-    btn.addEventListener('click', async () => {
-      if (!armed) {
-        btn.textContent = t('chat.deleteConfirm');
-        btn.classList.add('armed');
-        armed = setTimeout(() => { armed = null; btn.textContent = '×'; btn.classList.remove('armed'); }, 3000);
-        return;
-      }
-      clearTimeout(armed);
-      btn.disabled = true;
-      const err = await chat.deleteMessage(m.id);
-      if (err) { chat.say(err, 'err'); btn.disabled = false; }
-    });
-    return btn;
+  // Message actions: tap (or click) a message to select it - an action line appears under it:
+  //   > [COPY] [DELETE] [×]      DELETE asks again: "delete? [YES] [NO]".
+  // Nothing sits next to every message, so the list and its scrollbar stay clean.
+  // Taps on links, media, buttons or while selecting text are left alone. Esc deselects.
+  let selected = null; // { el, bar }
+
+  function deselect() {
+    if (!selected) return;
+    selected.el.classList.remove('selected');
+    selected.bar.remove();
+    selected = null;
+  }
+
+  function select(el, m) {
+    if (selected?.el === el) { deselect(); return; }
+    deselect();
+    const mine = m.user === ctx.me.userName;
+    const bar = h('div', { class: 'msg-actions' });
+    const act = (label, cls, fn) => h('button', { class: `msg-act ${cls}`, type: 'button', onclick: fn }, label);
+
+    const showMain = () => bar.replaceChildren(
+      h('span', { class: 'muted' }, '> '),
+      m.text ? act(t('chat.copy'), '', async (e) => {
+        const ok = await copyText(m.text);
+        e.currentTarget.textContent = ok ? t('chat.copied') : t('chat.copyFailed');
+      }) : '',
+      (mine || ctx.me.isAdmin) ? act(t('chat.deleteBtn'), 'err', showConfirm) : '',
+      act('×', 'muted', deselect));
+
+    const showConfirm = () => bar.replaceChildren(
+      h('span', { class: 'err' }, `> ${t('chat.deleteConfirm')} `),
+      act(t('chat.yes'), 'err', async (e) => {
+        e.currentTarget.disabled = true;
+        const err = await chat.deleteMessage(m.id);
+        if (err) { chat.say(err, 'err'); deselect(); }
+        // On success the "deleted" event removes the message (and this bar) for everyone.
+      }),
+      act(t('chat.no'), '', showMain));
+
+    showMain();
+    el.classList.add('selected');
+    el.append(bar);
+    selected = { el, bar };
+    // Keep the action line visible when the message is at the bottom of the list.
+    bar.scrollIntoView({ block: 'nearest' });
   }
 
   function messageView(m, stick) {
     const mine = m.user === ctx.me.userName;
-    return h('div', { class: 'chat-msg', 'data-id': String(m.id) },
-      (mine || ctx.me.isAdmin) ? deleteButton(m) : '',
+    const el = h('div', { class: 'chat-msg', 'data-id': String(m.id) },
       h('span', { class: 'muted' }, `[${fmtTime(m.time)}] `),
       h('span', { class: mine ? 'ok' : 'who' }, `<${m.user}> `),
       messageText(m.text),
       (m.attachments ?? []).map((a) => attachmentView(a, stick)));
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('a, button, video, audio, img, pre, .msg-actions')) return;
+      if (String(window.getSelection?.() ?? '').length) return; // the user is selecting text
+      select(el, m);
+    });
+    return el;
   }
 
   function addMessage(m) {
@@ -338,10 +400,15 @@ export async function mount(view, ctx) {
   }
 
   function removeMessages(ids) {
-    for (const id of ids) list.querySelector(`.chat-msg[data-id="${id}"]`)?.remove();
+    for (const id of ids) {
+      const el = list.querySelector(`.chat-msg[data-id="${id}"]`);
+      if (el && selected?.el === el) selected = null;
+      el?.remove();
+    }
   }
 
   function renderAll() {
+    selected = null;
     list.replaceChildren(...chat.messagesOf().map((m) => messageView(m, true)));
     toBottom();
   }
@@ -451,6 +518,7 @@ export async function mount(view, ctx) {
     off();
     chat.setViewing(false);
     window.visualViewport?.removeEventListener('resize', onViewport);
+    document.removeEventListener('keydown', onEsc);
     // Uploads, the draft and the connection stay alive - see chat-session.js.
   };
 }

@@ -297,28 +297,42 @@ body { background: var(--background-color); }
 .chat-armor pre { margin: 0; padding: 6px 8px; max-height: 240px; overflow: auto; white-space: pre; font-size: .85em; line-height: 1.35; user-select: all; }
 .chat-att { margin: 4px 0 6px; }
 .chat-att .att-load { display: block; margin-bottom: 2px; padding: 2px 10px; }
-/* Media autoload switch on the right of the CHAT header. */
-.chat-card > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.chat-card > header { flex-wrap: wrap; }
-.chat-rooms { display: flex; gap: 4px; }
-.chat-room { padding: 0 8px; font-size: .85em; border: 1px solid transparent; }
+/* CHAT header: CHAT [MAIN] [PRIVATE] ........ [⚙] - one line, also on phones. */
+.chat-card > header { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
+.chat-rooms { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.chat-room { padding: 0 8px; font-size: .85em; border: 1px solid transparent; white-space: nowrap; }
 .chat-room.active { border-color: var(--accent); color: var(--accent); }
 .chat-room .badge { margin-left: 6px; padding: 0 5px; background: var(--accent); color: var(--invert-font-color); font-size: .8em; }
-.chat-head-tools { display: flex; gap: 4px; margin-left: auto; }
-.chat-rule { padding: 0 8px; font-size: .8em; letter-spacing: 0; border: none; }
-.chat-rule.on { color: var(--warn); }
-.chat-rules { border: 1px dashed var(--border); padding: 8px 10px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 6px; }
+.chat-gear { margin-left: auto; padding: 0 8px; border: 1px solid transparent; font-size: 1.05em; line-height: 1.4; }
+.chat-gear.active { border-color: var(--accent); color: var(--accent); }
+/* "> auto-delete: last 50 / 1 d" under the header (only when the room has rules). */
+.chat-rule-line { display: block; width: 100%; text-align: left; background: none; border: none; border-bottom: 1px dashed var(--border);
+  color: var(--warn); font: inherit; font-size: .8em; padding: 0 0 4px; margin: 0 0 6px; cursor: pointer; }
+.chat-rule-line[hidden] { display: none; }
+/* Settings box (⚙). */
+.chat-rules { border: 1px dashed var(--border); padding: 8px 10px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 8px; }
 .chat-rules[hidden] { display: none; }
-.chat-rules p { margin: 0; font-size: .85em; }
-.chat-rules label { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.chat-rules .num, .chat-rules select { width: auto; display: inline-block; margin: 0; }
-.chat-rules .num { width: 6em; }
+.chat-rules .set-head { font-size: .85em; color: var(--secondary-color); }
+.chat-rules .set-sep { border-top: 1px dashed var(--border); padding-top: 8px; margin-top: 2px; }
+.chat-rules .set-hint { margin: 0; font-size: .8em; }
+.chat-rules .set-row { display: flex; align-items: center; gap: 8px; margin: 0; cursor: pointer; }
+.chat-rules .set-row input { margin: 0; }
+.chat-rules .set-ctrl { display: flex; align-items: center; gap: 8px; margin: 4px 0 0 26px; }
+.chat-rules .set-media { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.chat-rules .num, .chat-rules select { width: auto; display: inline-block; margin: 0; padding: 2px 6px; }
+.chat-rules .num { width: 5.5em; }
 .chat-rules-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.msg-del { float: right; background: none; border: none; color: var(--secondary-color); cursor: pointer; font: inherit; padding: 0 4px; opacity: .45; }
-.chat-msg:hover .msg-del, .msg-del:focus-visible, .msg-del.armed { opacity: 1; }
-.msg-del.armed { color: var(--err); }
-@media (hover: none) { .msg-del { opacity: .7; } }
-.media-toggle { padding: 0 8px; font-size: .8em; letter-spacing: 0; border: none; }
+/* Message actions: tap a message -> "> [COPY] [DELETE] [×]" under it. */
+.chat-msg { cursor: default; border-left: 2px solid transparent; padding-left: 6px; }
+.chat-msg.selected { border-left-color: var(--accent); background: var(--code-bg-color); }
+.msg-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 4px 0 2px; font-size: .85em; }
+.msg-act { background: none; border: 1px solid var(--border); color: var(--font-color); font: inherit; padding: 1px 10px; cursor: pointer; }
+.msg-act:hover, .msg-act:focus-visible { border-color: var(--accent); color: var(--accent); }
+.msg-act.err { color: var(--err); }
+.msg-act.err:hover { border-color: var(--err); color: var(--err); }
+.msg-act.muted { border-color: transparent; color: var(--secondary-color); }
+@media (hover: none) { .msg-act { padding: 4px 14px; } }   /* bigger tap targets on phones */
+.media-toggle { padding: 0 8px; font-size: .85em; letter-spacing: 0; border: 1px solid var(--border); }
 .media-toggle[aria-pressed="false"] { color: var(--warn); }
 .chat-att img, .chat-att video {
   display: block;
