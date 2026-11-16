@@ -5,25 +5,40 @@
 //   wherever the user is at that moment.
 //
 // The CHAT panel only draws this state and subscribes to changes:
-//   const off = chat.subscribe((event) => ...);  // 'message' | 'reset' | 'draft' | 'link' | 'unread' | 'note'
+//   const off = chat.subscribe((event) => ...);
+//   'reset' | 'draft' | 'link' | 'unread' | 'note' | 'rooms' | {type:'message'} | {type:'deleted'}
+//
+// Rooms: 1 = main chat, 2 = private chat (auto-delete). All rooms arrive over one connection;
+// state.room is the one on screen.
 
 import { api, createHub, hubErrorText } from './api.js';
 import { t } from './i18n.js';
 import * as transfers from './transfers.js';
 
-const KEEP = 300;          // messages kept in memory
+const KEEP = 300;          // messages kept in memory per room
 const RETRY_MS = 30000;    // new connection attempt after the hub gave up
+const ROOM_KEY = 'falcon.chat.room';
 
 export const MAX_ATTACHMENTS = 10;
 
 export const state = {
-  messages: [],
+  rooms: [],                // [{ id, name, keepCount, keepMinutes }]
+  room: loadRoom(),         // room on screen
+  byRoom: {},               // room id -> messages
+  unreadByRoom: {},         // room id -> count
   link: null,               // 'connecting' | 'online' | 'reconnecting' | 'offline'
-  unread: 0,
+  unread: 0,                // all rooms together (menu badge)
   viewing: false,           // CHAT panel is open
-  draft: { text: '', attachments: [], queued: false },
+  draft: { text: '', attachments: [], queued: false, room: null },
   note: { text: '', cls: 'muted' },
 };
+
+function loadRoom() {
+  try { return Number(localStorage.getItem(ROOM_KEY)) || 1; } catch { return 1; }
+}
+
+/** Messages of a room (the current one by default). */
+export const messagesOf = (room = state.room) => state.byRoom[room] ?? [];
 
 let hub = null;
 let me = null;
@@ -59,6 +74,8 @@ function setLink(link) {
 async function connect() {
   hub = createHub('/hubs/chat');
   hub.on('message', onMessage);
+  hub.on('deleted', onDeleted);
+  hub.on('room', onRoom);
   hub.onreconnecting(() => { setLink('reconnecting'); log('warn', t('hub.reconnecting', { path: '/hubs/chat' })); });
   hub.onreconnected(() => {
     setLink('online');
@@ -115,9 +132,19 @@ function retry() {
 async function loadHistory() {
   try {
     const history = await api('/api/chat/history');
-    const known = new Map(history.map((m) => [m.id, m]));
-    state.messages.forEach((m) => known.set(m.id, m));
-    state.messages = [...known.values()].sort((a, b) => a.id - b.id).slice(-KEEP);
+    state.rooms = history.rooms;
+    if (!state.rooms.some((r) => r.id === state.room)) state.room = state.rooms[0]?.id ?? 1;
+    // The server's list is the truth: messages deleted while we were offline disappear too.
+    const byRoom = {};
+    for (const m of history.messages) (byRoom[m.room] ??= []).push(m);
+    // Keep live messages newer than the history snapshot (arrived during the request).
+    const newest = Math.max(0, ...history.messages.map((m) => m.id));
+    for (const [room, list] of Object.entries(state.byRoom)) {
+      for (const m of list) if (m.id > newest) (byRoom[room] ??= []).push(m);
+    }
+    for (const room of Object.keys(byRoom)) byRoom[room] = byRoom[room].slice(-KEEP);
+    state.byRoom = byRoom;
+    emit('rooms');
     emit('reset');
   } catch (err) {
     log('err', `chat: ${err.message}`);
@@ -125,20 +152,77 @@ async function loadHistory() {
 }
 
 function onMessage(m) {
-  if (state.messages.some((x) => x.id === m.id)) return;
-  state.messages.push(m);
-  if (state.messages.length > KEEP) state.messages.shift();
-  if (!state.viewing && m.user !== me.userName) {
-    state.unread++;
-    emit('unread');
+  const list = (state.byRoom[m.room] ??= []);
+  if (list.some((x) => x.id === m.id)) return;
+  list.push(m);
+  if (list.length > KEEP) list.shift();
+  if (!(state.viewing && m.room === state.room) && m.user !== me.userName) {
+    state.unreadByRoom[m.room] = (state.unreadByRoom[m.room] ?? 0) + 1;
+    countUnread();
   }
   emit({ type: 'message', message: m });
 }
 
-/** The CHAT panel opened / closed. Opening marks everything as read. */
+function onDeleted(ids) {
+  const gone = new Set(ids);
+  for (const room of Object.keys(state.byRoom)) {
+    state.byRoom[room] = state.byRoom[room].filter((m) => !gone.has(m.id));
+  }
+  emit({ type: 'deleted', ids });
+}
+
+function onRoom(room) {
+  const i = state.rooms.findIndex((r) => r.id === room.id);
+  if (i >= 0) state.rooms[i] = room; else state.rooms.push(room);
+  emit('rooms');
+}
+
+function countUnread() {
+  state.unread = Object.values(state.unreadByRoom).reduce((a, b) => a + b, 0);
+  emit('unread');
+}
+
+function markRead() {
+  if (state.viewing && state.unreadByRoom[state.room]) {
+    state.unreadByRoom[state.room] = 0;
+    countUnread();
+  }
+}
+
+/** The CHAT panel opened / closed. Opening marks the room on screen as read. */
 export function setViewing(viewing) {
   state.viewing = viewing;
-  if (viewing && state.unread) { state.unread = 0; emit('unread'); }
+  markRead();
+}
+
+/** Switches the room on screen. */
+export function setRoom(room) {
+  if (room === state.room) return;
+  state.room = room;
+  try { localStorage.setItem(ROOM_KEY, String(room)); } catch { /* private mode */ }
+  markRead();
+  emit('rooms');
+  emit('reset');
+}
+
+/** Deletes a message (own; admins any). Errors come back as text. */
+export async function deleteMessage(id) {
+  try {
+    await hub.invoke('Delete', id);
+    return null;
+  } catch (err) {
+    return hubErrorText(err);
+  }
+}
+
+/** Auto-delete rules of a room; null switches a rule off. Errors come back as text. */
+export async function setRetention(room, keepCount, keepMinutes) {
+  try {
+    await hub.invoke('SetRetention', room, keepCount, keepMinutes);
+    return null;
+  } catch (err) {
+    return hubErrorText(err);
+  }
 }
 
 // ---------- draft ----------
@@ -183,6 +267,7 @@ export async function send() {
   if (!d.text.trim() && !d.attachments.some((a) => a.state !== 'error' && a.state !== 'cancelled')) return;
   if (uploading()) {
     d.queued = true;
+    d.room = state.room; // goes to this room even if the user switches meanwhile
     say(t('chat.queuedNote'), 'info');
     emit('draft');
     return;
@@ -207,7 +292,9 @@ async function sendNow() {
   const d = state.draft;
   const text = d.text.trim();
   const ready = d.attachments.filter((a) => a.state === 'done');
+  const room = d.queued && d.room ? d.room : state.room;
   d.queued = false;
+  d.room = null;
   if (sending || (!text && ready.length === 0)) { emit('draft'); return; }
   if (hub?.state !== 'Connected') {
     say(t('chat.offline'), 'err');
@@ -217,8 +304,8 @@ async function sendNow() {
 
   sending = true;
   try {
-    // Calls ChatHub.Send(string text, Guid[] attachments) on the server.
-    await hub.invoke('Send', text, ready.map((a) => a.result.id));
+    // Calls ChatHub.Send(int room, string text, Guid[] attachments) on the server.
+    await hub.invoke('Send', room, text, ready.map((a) => a.result.id));
     // Keep what was typed/attached after SEND was pressed (only while the message was queued).
     if (d.text.trim() === text) d.text = '';
     d.attachments = d.attachments.filter((a) => !ready.includes(a) && a.state === 'uploading');

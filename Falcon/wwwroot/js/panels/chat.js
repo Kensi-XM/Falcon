@@ -98,6 +98,90 @@ export async function mount(view, ctx) {
   const card = panel('CHAT', list, pendingBox, form, note, fileInput);
   card.classList.add('chat-card');
 
+  // ---------- rooms + auto-delete ----------
+  // Header: [MAIN] [PRIVATE 3] ... AUTO-DELETE: 50 / 24h. The rules form opens under the header.
+  const tabs = h('div', { class: 'chat-rooms', role: 'tablist' });
+  const ruleBtn = h('button', { class: 'btn btn-ghost chat-rule', type: 'button', onclick: () => toggleRules() });
+  const rules = h('form', { class: 'chat-rules', hidden: true, onsubmit: saveRules });
+  const roomOf = (id = state.room) => state.rooms.find((r) => r.id === id);
+  const roomName = (r) => t(`chat.room.${r.name}`) || r.name.toUpperCase();
+
+  function ruleText(r) {
+    const parts = [];
+    if (r?.keepCount) parts.push(t('chat.rule.count', { n: r.keepCount }));
+    if (r?.keepMinutes) parts.push(fmtMinutes(r.keepMinutes));
+    return parts.length ? `${t('chat.rule.title')}: ${parts.join(' / ')}` : `${t('chat.rule.title')}: ${t('chat.rule.off')}`;
+  }
+
+  function fmtMinutes(min) {
+    if (min % 1440 === 0) return t('chat.rule.days', { n: min / 1440 });
+    if (min % 60 === 0) return t('chat.rule.hours', { n: min / 60 });
+    return t('chat.rule.minutes', { n: min });
+  }
+
+  function renderRooms() {
+    tabs.replaceChildren(...state.rooms.map((r) => {
+      const unread = state.unreadByRoom[r.id] ?? 0;
+      return h('button', {
+        class: `btn btn-ghost chat-room${r.id === state.room ? ' active' : ''}`, type: 'button', role: 'tab',
+        'aria-selected': String(r.id === state.room), onclick: () => { toggleRules(false); chat.setRoom(r.id); },
+      }, roomName(r), unread ? h('span', { class: 'badge' }, unread > 99 ? '99+' : String(unread)) : '');
+    }));
+    const r = roomOf();
+    ruleBtn.textContent = ruleText(r);
+    ruleBtn.classList.toggle('on', Boolean(r?.keepCount || r?.keepMinutes));
+    ruleBtn.title = t('chat.rule.hint');
+  }
+
+  // The form: two independent rules, either or both.
+  const countOn = h('input', { type: 'checkbox' });
+  const countVal = h('input', { type: 'number', min: '1', max: '10000', step: '1', class: 'num' });
+  const timeOn = h('input', { type: 'checkbox' });
+  const timeVal = h('input', { type: 'number', min: '1', max: '1000', step: '1', class: 'num' });
+  const timeUnit = h('select', null,
+    h('option', { value: '1' }, t('chat.rule.unitMin')),
+    h('option', { value: '60' }, t('chat.rule.unitHour')),
+    h('option', { value: '1440' }, t('chat.rule.unitDay')));
+  const ruleNote = h('span', { class: 'muted' });
+  rules.append(
+    h('label', null, countOn, ` ${t('chat.rule.keepLast')} `, countVal, ` ${t('chat.rule.messages')}`),
+    h('label', null, timeOn, ` ${t('chat.rule.deleteAfter')} `, timeVal, ' ', timeUnit),
+    h('p', { class: 'muted' }, t('chat.rule.explain')),
+    h('div', { class: 'chat-rules-actions' },
+      h('button', { class: 'btn btn-primary', type: 'submit' }, t('chat.rule.save')),
+      h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => toggleRules(false) }, t('chat.rule.cancel')),
+      ruleNote));
+  countVal.addEventListener('input', () => { countOn.checked = true; });
+  timeVal.addEventListener('input', () => { timeOn.checked = true; });
+
+  function toggleRules(open = rules.hidden) {
+    rules.hidden = !open;
+    if (!open) return;
+    const r = roomOf();
+    countOn.checked = Boolean(r?.keepCount);
+    countVal.value = String(r?.keepCount ?? 50);
+    timeOn.checked = Boolean(r?.keepMinutes);
+    const min = r?.keepMinutes ?? 1440;
+    const unit = min % 1440 === 0 ? 1440 : min % 60 === 0 ? 60 : 1;
+    timeUnit.value = String(unit);
+    timeVal.value = String(min / unit);
+    ruleNote.textContent = '';
+  }
+
+  async function saveRules(e) {
+    e.preventDefault();
+    const count = countOn.checked ? Math.round(Number(countVal.value)) : null;
+    const minutes = timeOn.checked ? Math.round(Number(timeVal.value) * Number(timeUnit.value)) : null;
+    if ((count !== null && !(count >= 1 && count <= 10000)) || (minutes !== null && !(minutes >= 1 && minutes <= 527040))) {
+      ruleNote.textContent = t('err.RetentionInvalid');
+      ruleNote.className = 'err';
+      return;
+    }
+    const err = await chat.setRetention(state.room, count, minutes);
+    if (err) { ruleNote.textContent = err; ruleNote.className = 'err'; return; }
+    toggleRules(false);
+  }
+
   // Photo/video autoload switch in the panel header (remembered per device).
   let autoMedia = loadAutoMedia();
   const mediaBtn = h('button', { class: 'btn btn-ghost media-toggle', type: 'button', onclick: toggleMedia });
@@ -113,7 +197,9 @@ export async function mount(view, ctx) {
     renderAll();
   }
   renderMediaBtn();
-  card.querySelector('header').append(mediaBtn);
+  const header = card.querySelector('header');
+  header.append(tabs, h('span', { class: 'chat-head-tools' }, ruleBtn, mediaBtn));
+  card.querySelector('.panel-body').prepend(rules);
   view.append(card);
 
   // When the keyboard opens the list gets shorter - keep the newest message in view.
@@ -215,9 +301,29 @@ export async function mount(view, ctx) {
     return h('video', { src: url, controls: true, preload: 'metadata', onerror: onError });
   }
 
+  // × next to a message: first press asks "delete?", the second one deletes.
+  function deleteButton(m) {
+    const btn = h('button', { class: 'msg-del', type: 'button', title: t('chat.delete'), 'aria-label': t('chat.delete') }, '×');
+    let armed = null;
+    btn.addEventListener('click', async () => {
+      if (!armed) {
+        btn.textContent = t('chat.deleteConfirm');
+        btn.classList.add('armed');
+        armed = setTimeout(() => { armed = null; btn.textContent = '×'; btn.classList.remove('armed'); }, 3000);
+        return;
+      }
+      clearTimeout(armed);
+      btn.disabled = true;
+      const err = await chat.deleteMessage(m.id);
+      if (err) { chat.say(err, 'err'); btn.disabled = false; }
+    });
+    return btn;
+  }
+
   function messageView(m, stick) {
     const mine = m.user === ctx.me.userName;
-    return h('div', { class: 'chat-msg' },
+    return h('div', { class: 'chat-msg', 'data-id': String(m.id) },
+      (mine || ctx.me.isAdmin) ? deleteButton(m) : '',
       h('span', { class: 'muted' }, `[${fmtTime(m.time)}] `),
       h('span', { class: mine ? 'ok' : 'who' }, `<${m.user}> `),
       messageText(m.text),
@@ -225,13 +331,18 @@ export async function mount(view, ctx) {
   }
 
   function addMessage(m) {
+    if (m.room !== state.room) { renderRooms(); return; } // other room: just the unread mark
     const stick = nearBottom();
     list.append(messageView(m, stick));
     if (stick) toBottom();
   }
 
+  function removeMessages(ids) {
+    for (const id of ids) list.querySelector(`.chat-msg[data-id="${id}"]`)?.remove();
+  }
+
   function renderAll() {
-    list.replaceChildren(...state.messages.map((m) => messageView(m, true)));
+    list.replaceChildren(...chat.messagesOf().map((m) => messageView(m, true)));
     toBottom();
   }
 
@@ -324,10 +435,13 @@ export async function mount(view, ctx) {
     else if (event === 'draft') renderDraft();
     else if (event === 'note') renderNote();
     else if (event === 'link') renderLink();
+    else if (event === 'rooms' || event === 'unread') renderRooms();
     else if (event?.type === 'message') addMessage(event.message);
+    else if (event?.type === 'deleted') removeMessages(event.ids);
   });
 
   chat.setViewing(true);
+  renderRooms();
   renderAll();
   renderDraft();
   renderNote();

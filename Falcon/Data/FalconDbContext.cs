@@ -14,6 +14,7 @@ public class FalconDbContext(DbContextOptions<FalconDbContext> options)
 {
     public DbSet<FileEntry> Files => Set<FileEntry>();
     public DbSet<ChatMessageEntity> ChatMessages => Set<ChatMessageEntity>();
+    public DbSet<ChatRoom> ChatRooms => Set<ChatRoom>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -44,6 +45,19 @@ public class FalconDbContext(DbContextOptions<FalconDbContext> options)
             m.Property(x => x.UserName).HasMaxLength(256);
             m.Property(x => x.Text).HasMaxLength(1000);
             m.Property(x => x.TimeUtc).HasConversion(UtcConverter);
+            m.Property(x => x.RoomId).HasDefaultValue(ChatRoom.Main); // existing messages -> main chat
+            m.HasOne<ChatRoom>().WithMany().HasForeignKey(x => x.RoomId).OnDelete(DeleteBehavior.Restrict);
+            m.HasIndex(x => new { x.RoomId, x.Id });
+            m.HasIndex(x => x.TimeUtc);
+        });
+
+        builder.Entity<ChatRoom>(r =>
+        {
+            r.Property(x => x.Id).ValueGeneratedNever();
+            r.Property(x => x.Name).HasMaxLength(32);
+            r.HasData(
+                new ChatRoom { Id = ChatRoom.Main, Name = "main" },
+                new ChatRoom { Id = ChatRoom.Private, Name = "private", KeepCount = 50, KeepMinutes = 24 * 60 });
         });
     }
 

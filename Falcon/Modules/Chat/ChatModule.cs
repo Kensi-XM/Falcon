@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Threading.RateLimiting;
 using Falcon.Data;
+using Falcon.Infrastructure.Auth;
 using Falcon.Infrastructure.Modules;
 using Falcon.Infrastructure.Storage;
 using Microsoft.AspNetCore.SignalR;
@@ -14,24 +15,35 @@ public record AttachmentDto(Guid Id, string Name, long Size, string ContentType,
         new(f.Id, f.FileName, f.Size, f.ContentType, FileStorage.KindOf(f.ContentType));
 }
 
-public record ChatMessageDto(long Id, string User, string Text, DateTime Time, AttachmentDto[] Attachments)
+public record ChatMessageDto(long Id, int Room, string User, string Text, DateTime Time, AttachmentDto[] Attachments)
 {
     public static ChatMessageDto From(ChatMessageEntity m) => new(
-        m.Id, m.UserName, m.Text, m.TimeUtc,
+        m.Id, m.RoomId, m.UserName, m.Text, m.TimeUtc,
         m.Attachments.OrderBy(a => a.FileName).Select(AttachmentDto.From).ToArray());
 }
 
+public record ChatRoomDto(int Id, string Name, int? KeepCount, int? KeepMinutes)
+{
+    public static ChatRoomDto From(ChatRoom r) => new(r.Id, r.Name, r.KeepCount, r.KeepMinutes);
+}
+
+public record ChatHistoryDto(ChatRoomDto[] Rooms, ChatMessageDto[] Messages);
+
 /// <summary>
-/// Two-way SignalR hub. The browser calls Send("text", [attachment ids]),
+/// Two-way SignalR hub. The browser calls Send(room, "text", [attachment ids]),
 /// the server saves the message and broadcasts a "message" event to everyone connected.
 /// The author comes from the auth cookie (Context.User), so the name cannot be spoofed.
 /// Attachments are uploaded beforehand via /api/uploads (scope "chat").
+///
+/// Other events: "deleted" (message ids that are gone) and "room" (changed auto-delete rules).
 /// </summary>
 [FalconHub("chat")]
-public sealed class ChatHub(FalconDbContext db) : Hub
+public sealed class ChatHub(FalconDbContext db, FileStorage storage) : Hub
 {
     public const int MaxLength = 10000; // room for PGP messages; same as MAX_LENGTH in chat.js
     public const int MaxAttachments = 10;
+    public const int MaxKeepCount = 10000;
+    public const int MaxKeepMinutes = 366 * 24 * 60; // a year
 
     // Flood protection per user: a burst of 10 messages, then 1 per second.
     private static readonly PartitionedRateLimiter<string> SendLimiter =
@@ -44,7 +56,9 @@ public sealed class ChatHub(FalconDbContext db) : Hub
                 QueueLimit = 0,
             }));
 
-    public async Task Send(string? text, Guid[]? attachments)
+    private string Me => Context.User?.UserId() ?? throw new HubException("AccessDenied");
+
+    public async Task Send(int room, string? text, Guid[]? attachments)
     {
         using (var lease = SendLimiter.AttemptAcquire(Context.User?.UserId() ?? Context.ConnectionId))
         {
@@ -60,8 +74,10 @@ public sealed class ChatHub(FalconDbContext db) : Hub
             throw new HubException("MessageLength");
         if (attachments.Length > MaxAttachments)
             throw new HubException("TooManyAttachments");
+        if (!await db.ChatRooms.AnyAsync(r => r.Id == room))
+            throw new HubException("NotFound");
 
-        var userId = Context.User?.UserId() ?? throw new HubException("AccessDenied");
+        var userId = Me;
 
         // Only the sender's own, finished, not-yet-sent chat uploads may be attached.
         var files = attachments.Length == 0
@@ -75,6 +91,7 @@ public sealed class ChatHub(FalconDbContext db) : Hub
 
         var message = new ChatMessageEntity
         {
+            RoomId = room,
             UserId = userId,
             UserName = Context.User?.Identity?.Name ?? "unknown",
             Text = text,
@@ -85,6 +102,114 @@ public sealed class ChatHub(FalconDbContext db) : Hub
         await db.SaveChangesAsync();
 
         await Clients.All.SendAsync("message", ChatMessageDto.From(message));
+
+        // "Keep the last N": the new message may push the oldest one out.
+        var gone = await ChatRetention.PurgeAsync(db, storage, room);
+        if (gone.Length > 0) await Clients.All.SendAsync("deleted", gone);
+    }
+
+    /// <summary>Deletes a message (with its attachments). Authors delete their own, admins any.</summary>
+    public async Task Delete(long id)
+    {
+        var message = await db.ChatMessages.FirstOrDefaultAsync(m => m.Id == id)
+            ?? throw new HubException("NotFound");
+        if (message.UserId != Me && Context.User?.IsInRole(FalconRoles.Admin) != true)
+            throw new HubException("AccessDenied");
+
+        await ChatRetention.DeleteAsync(db, storage, [message]);
+        await Clients.All.SendAsync("deleted", new[] { id });
+    }
+
+    /// <summary>
+    /// Auto-delete rules of a room; null switches a rule off. Any chat member may change them
+    /// (everyone sees the change in the room header).
+    /// </summary>
+    public async Task SetRetention(int room, int? keepCount, int? keepMinutes)
+    {
+        if (keepCount is < 1 or > MaxKeepCount || keepMinutes is < 1 or > MaxKeepMinutes)
+            throw new HubException("RetentionInvalid");
+        var r = await db.ChatRooms.FindAsync(room) ?? throw new HubException("NotFound");
+
+        r.KeepCount = keepCount;
+        r.KeepMinutes = keepMinutes;
+        await db.SaveChangesAsync();
+        await Clients.All.SendAsync("room", ChatRoomDto.From(r));
+
+        var gone = await ChatRetention.PurgeAsync(db, storage, room);
+        if (gone.Length > 0) await Clients.All.SendAsync("deleted", gone);
+    }
+}
+
+/// <summary>Removes messages (and their attachment files) by the rooms' auto-delete rules.</summary>
+public static class ChatRetention
+{
+    /// <summary>Applies the rules of one room (or all) and returns the ids of deleted messages.</summary>
+    public static async Task<long[]> PurgeAsync(FalconDbContext db, FileStorage storage, int? roomId = null,
+        CancellationToken ct = default)
+    {
+        var rooms = await db.ChatRooms
+            .Where(r => (roomId == null || r.Id == roomId) && (r.KeepCount != null || r.KeepMinutes != null))
+            .ToListAsync(ct);
+        var doomed = new List<ChatMessageEntity>();
+
+        foreach (var r in rooms)
+        {
+            var query = db.ChatMessages.Where(m => m.RoomId == r.Id);
+            if (r.KeepMinutes is int minutes)
+            {
+                var cutoff = DateTime.UtcNow.AddMinutes(-minutes);
+                doomed.AddRange(await query.Where(m => m.TimeUtc < cutoff).ToListAsync(ct));
+            }
+            if (r.KeepCount is int count)
+                doomed.AddRange(await query.OrderByDescending(m => m.Id).Skip(count).ToListAsync(ct));
+        }
+
+        doomed = doomed.DistinctBy(m => m.Id).ToList();
+        if (doomed.Count > 0) await DeleteAsync(db, storage, doomed, ct);
+        return doomed.Select(m => m.Id).ToArray();
+    }
+
+    public static async Task DeleteAsync(FalconDbContext db, FileStorage storage, List<ChatMessageEntity> messages,
+        CancellationToken ct = default)
+    {
+        var ids = messages.Select(m => m.Id).ToList();
+        var files = await db.Files.Where(f => f.ChatMessageId != null && ids.Contains(f.ChatMessageId.Value)).ToListAsync(ct);
+        db.Files.RemoveRange(files);
+        db.ChatMessages.RemoveRange(messages);
+        await db.SaveChangesAsync(ct);
+        foreach (var f in files) storage.DeleteData(f.Id);
+    }
+}
+
+/// <summary>Every minute: deletes messages that got too old (the count rule runs on every send).</summary>
+public sealed class ChatRetentionService(IServiceScopeFactory scopes, FileStorage storage,
+    IHubContext<ChatHub> hub, ILogger<ChatRetentionService> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
+        try
+        {
+            do
+            {
+                try
+                {
+                    using var scope = scopes.CreateScope();
+                    var db = scope.ServiceProvider.GetRequiredService<FalconDbContext>();
+                    var gone = await ChatRetention.PurgeAsync(db, storage, null, stoppingToken);
+                    if (gone.Length > 0) await hub.Clients.All.SendAsync("deleted", gone, stoppingToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "Chat auto-delete failed");
+                }
+            }
+            while (await timer.WaitForNextTickAsync(stoppingToken));
+        }
+        catch (OperationCanceledException)
+        {
+            // Normal shutdown.
+        }
     }
 }
 
@@ -94,17 +219,30 @@ public sealed class ChatModule : IFalconModule
     public string Title => "CHAT";
     public ModuleAccess Access => ModuleAccess.Granted;
 
+    public void AddServices(IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddHostedService<ChatRetentionService>();
+    }
+
     public void MapEndpoints(RouteGroupBuilder api)
     {
-        // GET /api/chat/history - the last 100 messages (stored in the database).
+        // GET /api/chat/history - the rooms and the last 100 messages of each (one request: Tor is slow).
         api.MapGet("/history", async (FalconDbContext db) =>
         {
-            var messages = await db.ChatMessages
-                .Include(m => m.Attachments)
-                .OrderByDescending(m => m.Id)
-                .Take(100)
-                .ToListAsync();
-            return messages.OrderBy(m => m.Id).Select(ChatMessageDto.From);
+            var rooms = await db.ChatRooms.OrderBy(r => r.Id).ToListAsync();
+            var messages = new List<ChatMessageEntity>();
+            foreach (var r in rooms)
+            {
+                messages.AddRange(await db.ChatMessages
+                    .Where(m => m.RoomId == r.Id)
+                    .Include(m => m.Attachments)
+                    .OrderByDescending(m => m.Id)
+                    .Take(100)
+                    .ToListAsync());
+            }
+            return new ChatHistoryDto(
+                rooms.Select(ChatRoomDto.From).ToArray(),
+                messages.OrderBy(m => m.Id).Select(ChatMessageDto.From).ToArray());
         });
 
         // GET /api/chat/files/{id}/content[?download=true] - an attachment.

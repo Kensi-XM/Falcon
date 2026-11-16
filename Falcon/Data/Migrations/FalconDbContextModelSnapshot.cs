@@ -23,6 +23,11 @@ namespace Falcon.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("RoomId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(1);
+
                     b.Property<string>("Text")
                         .IsRequired()
                         .HasMaxLength(1000)
@@ -42,7 +47,46 @@ namespace Falcon.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("TimeUtc");
+
+                    b.HasIndex("RoomId", "Id");
+
                     b.ToTable("ChatMessages");
+                });
+
+            modelBuilder.Entity("Falcon.Data.ChatRoom", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("KeepCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("KeepMinutes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("ChatRooms");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Name = "main"
+                        },
+                        new
+                        {
+                            Id = 2,
+                            KeepCount = 50,
+                            KeepMinutes = 1440,
+                            Name = "private"
+                        });
                 });
 
             modelBuilder.Entity("Falcon.Data.FalconUser", b =>
@@ -299,6 +343,15 @@ namespace Falcon.Data.Migrations
                     b.HasKey("UserId", "LoginProvider", "Name");
 
                     b.ToTable("AspNetUserTokens", (string)null);
+                });
+
+            modelBuilder.Entity("Falcon.Data.ChatMessageEntity", b =>
+                {
+                    b.HasOne("Falcon.Data.ChatRoom", null)
+                        .WithMany()
+                        .HasForeignKey("RoomId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Falcon.Data.FileEntry", b =>

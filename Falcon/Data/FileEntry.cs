@@ -53,6 +53,7 @@ public class FileEntry
 public class ChatMessageEntity
 {
     public long Id { get; set; }
+    public int RoomId { get; set; } = ChatRoom.Main;
     public string UserId { get; set; } = "";
     public string UserName { get; set; } = "";
     public string Text { get; set; } = "";
