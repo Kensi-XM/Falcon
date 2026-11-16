@@ -331,6 +331,9 @@ body { background: var(--background-color); }
 .msg-act.err { color: var(--err); }
 .msg-act.err:hover { border-color: var(--err); color: var(--err); }
 .msg-act.muted { border-color: transparent; color: var(--secondary-color); }
+.msg-act .k { margin-left: 6px; font-size: .8em; opacity: .5; }
+.msg-act:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+@media (hover: none) { .msg-act .k { display: none; } }   /* no keyboard hints on phones */
 @media (hover: none) { .msg-act { padding: 4px 14px; } }   /* bigger tap targets on phones */
 /* Reply quote above a message, "(edited)" mark, jump highlight. */
 .msg-reply { font-size: .85em; color: var(--secondary-color); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }

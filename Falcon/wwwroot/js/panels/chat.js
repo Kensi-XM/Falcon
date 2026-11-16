@@ -92,6 +92,13 @@ export async function mount(view, ctx) {
       if (editing) stopEdit(); else chat.setReply(null);
       return;
     }
+    // Ctrl+↑ (or Alt+↑): leave the input and walk through the messages (R/E/C/Del act on them).
+    if (e.key === 'ArrowUp' && (e.ctrlKey || e.altKey) && !editing) {
+      e.preventDefault();
+      input.blur();
+      moveSelection(-1);
+      return;
+    }
     // Arrow Up in an empty box: edit the last own message (like in most messengers).
     if (e.key === 'ArrowUp' && !editing && input.value === '' && !e.shiftKey) {
       const m = chat.lastOwnMessage();
@@ -289,7 +296,7 @@ export async function mount(view, ctx) {
   window.visualViewport?.addEventListener('resize', onViewport);
   const onEsc = (e) => {
     if (e.key !== 'Escape' || e.defaultPrevented) return;
-    if (selected) deselect();
+    if (selected) { deselect(); input.focus(); } // back to typing
     else if (!rules.hidden) toggleRules(false);
   };
   document.addEventListener('keydown', onEsc);
@@ -298,21 +305,32 @@ export async function mount(view, ctx) {
   // selected one. Inside the input: ↑ in an empty box edits the last own message.
   ctx.hotkeys([
     { code: 'Enter', label: 'Enter', desc: t('chat.keyWrite'), run: () => input.focus() },
+    { code: 'ArrowUp', label: 'Ctrl+↑', desc: t('chat.keyToMessages'), run: () => moveSelection(-1) },
     { code: 'ArrowUp', label: '↑ ↓', desc: t('chat.keySelect'), run: () => moveSelection(-1) },
     { code: 'ArrowDown', label: '', desc: '', run: () => moveSelection(1) },
-    { code: 'KeyR', label: 'R', desc: t('chat.keyReply'), run: () => selected?.actions.reply() },
-    { code: 'KeyE', label: 'E', desc: t('chat.keyEdit'), run: () => selected?.actions.edit?.() },
-    { code: 'Delete', label: 'Del', desc: t('chat.keyDelete'), run: () => selected?.actions.remove?.() },
+    { code: 'ArrowLeft', label: '← → Tab', desc: t('chat.keyActions'), run: () => {} },
+    { code: 'KeyR', label: 'R', desc: t('chat.keyReply'), run: () => press('reply') },
+    { code: 'KeyE', label: 'E', desc: t('chat.keyEdit'), run: () => press('edit') },
+    { code: 'KeyC', label: 'C', desc: t('chat.keyCopy'), run: () => press('copy') },
+    { code: 'Delete', label: 'Del', desc: t('chat.keyDelete'), run: () => press('delete') },
+    { code: 'KeyY', label: 'Y / N', desc: t('chat.keyConfirm'), run: () => press('yes') },
+    { code: 'KeyN', label: '', desc: '', run: () => press('no') },
     { code: 'KeyA', label: 'A', desc: t('chat.attach'), run: () => fileInput.click() },
     { code: 'KeyI', label: 'I', desc: t('chat.media.key'), run: toggleMedia },
   ]);
 
+  // ↑/↓ through the messages; ↓ past the newest one goes back to the input.
   function moveSelection(step) {
     const items = [...list.querySelectorAll('.chat-msg')];
-    if (!items.length) return;
+    if (!items.length) { input.focus(); return; }
     const i = selected ? items.indexOf(selected.el) : items.length;
+    if (step > 0 && (i === -1 || i >= items.length - 1)) {
+      deselect();
+      input.focus();
+      return;
+    }
     const next = items[Math.min(items.length - 1, Math.max(0, i + step))];
-    if (next && next !== selected?.el) next.dispatchEvent(new CustomEvent('falcon-select'));
+    if (next) next.dispatchEvent(new CustomEvent('falcon-select'));
   }
 
   // ---------- messages ----------
@@ -437,49 +455,76 @@ export async function mount(view, ctx) {
     selected = null;
   }
 
-  function select(el, m) {
-    if (selected?.el === el) { deselect(); return; }
+  // Keyboard: selecting with ↑/↓ puts the focus on the action line; ←/→ (or Tab) move between
+  // its buttons, Enter presses one. Letters work too: R reply, E edit, C copy, Del delete,
+  // then Y/Enter = yes, N = no. The letter is shown on each button (not on touch screens).
+  function select(el, m, { keyboard = false } = {}) {
+    if (selected?.el === el && !keyboard) { deselect(); return; }
     deselect();
     const mine = m.user === ctx.me.userName;
     const bar = h('div', { class: 'msg-actions' });
-    const act = (label, cls, fn) => h('button', { class: `msg-act ${cls}`, type: 'button', onclick: fn }, label);
+    const act = (key, label, hint, cls, fn) => h('button', {
+      class: `msg-act ${cls}`, type: 'button', 'data-act': key, onclick: fn,
+      'aria-keyshortcuts': hint || null,
+    }, label, hint ? h('span', { class: 'k' }, hint) : '');
 
     const editable = mine && Boolean(m.text);
     const deletable = canDelete(m);
-    const showMain = () => bar.replaceChildren(
-      h('span', { class: 'muted' }, '> '),
-      act(t('chat.replyBtn'), '', () => startReply(m)),
-      editable ? act(t('chat.editBtn'), '', () => startEdit(m)) : '',
-      m.text ? act(t('chat.copy'), '', async (e) => {
-        const ok = await copyText(m.text);
-        e.currentTarget.textContent = ok ? t('chat.copied') : t('chat.copyFailed');
-      }) : '',
-      deletable ? act(t('chat.deleteBtn'), 'err', showConfirm) : '',
-      act('×', 'muted', deselect));
+    const showMain = (focus) => {
+      bar.replaceChildren(
+        h('span', { class: 'muted' }, '> '),
+        act('reply', t('chat.replyBtn'), 'R', '', () => startReply(m)),
+        editable ? act('edit', t('chat.editBtn'), 'E', '', () => startEdit(m)) : '',
+        m.text ? act('copy', t('chat.copy'), 'C', '', async (e) => {
+          const btn = e.currentTarget;
+          const ok = await copyText(m.text);
+          btn.firstChild.textContent = ok ? t('chat.copied') : t('chat.copyFailed');
+        }) : '',
+        deletable ? act('delete', t('chat.deleteBtn'), 'Del', 'err', () => showConfirm(true)) : '',
+        act('close', '×', 'Esc', 'muted', () => { deselect(); input.focus(); }));
+      if (focus) bar.querySelector('.msg-act')?.focus({ preventScroll: true });
+    };
 
-    const showConfirm = () => bar.replaceChildren(
-      h('span', { class: 'err' }, `> ${t('chat.deleteConfirm')} `),
-      act(t('chat.yes'), 'err', async (e) => {
-        e.currentTarget.disabled = true;
-        const err = await chat.deleteMessage(m.id);
-        if (err) { chat.say(err, 'err'); deselect(); }
-        // On success the "deleted" event removes the message (and this bar) for everyone.
-      }),
-      act(t('chat.no'), '', showMain));
+    const showConfirm = (focus) => {
+      bar.replaceChildren(
+        h('span', { class: 'err' }, `> ${t('chat.deleteConfirm')} `),
+        act('yes', t('chat.yes'), 'Y', 'err', async (e) => {
+          e.currentTarget.disabled = true;
+          const err = await chat.deleteMessage(m.id);
+          if (err) { chat.say(err, 'err'); deselect(); }
+          // On success the "deleted" event removes the message (and this bar) for everyone;
+          // removeMessages() then moves the selection on, so ↑/↓ keep working.
+        }),
+        act('no', t('chat.no'), 'N', '', () => showMain(true)));
+      if (focus) bar.querySelector('[data-act="yes"]')?.focus({ preventScroll: true });
+    };
 
-    showMain();
+    // ←/→ between the buttons of the line (Tab / Shift+Tab work natively too).
+    bar.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      const buttons = [...bar.querySelectorAll('.msg-act')];
+      const i = buttons.indexOf(document.activeElement);
+      const next = buttons[(i + (e.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length];
+      e.preventDefault();
+      next?.focus();
+    });
+
+    // Attach first: focus() does nothing on an element that is not in the page yet.
     el.classList.add('selected');
     el.append(bar);
-    selected = {
-      el, bar,
-      actions: {
-        reply: () => startReply(m),
-        edit: editable ? () => startEdit(m) : null,
-        remove: deletable ? showConfirm : null,
-      },
-    };
-    // Keep the action line visible when the message is at the bottom of the list.
-    bar.scrollIntoView({ block: 'nearest' });
+    showMain(keyboard);
+    selected = { el, bar, m };
+    // Keep the message and its action line visible.
+    (keyboard ? el : bar).scrollIntoView({ block: 'nearest' });
+    if (keyboard) bar.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** Presses an action of the selected message by its key ("reply", "copy", "yes", ...). */
+  function press(key) {
+    const btn = selected?.bar.querySelector(`[data-act="${key}"]`);
+    if (!btn) return false;
+    btn.click();
+    return true;
   }
 
   function messageView(m, stick) {
@@ -498,7 +543,7 @@ export async function mount(view, ctx) {
       if (String(window.getSelection?.() ?? '').length) return; // the user is selecting text
       select(el, m);
     });
-    el.addEventListener('falcon-select', () => select(el, m)); // keyboard ↑/↓
+    el.addEventListener('falcon-select', () => select(el, m, { keyboard: true })); // keyboard ↑/↓
     return el;
   }
 
@@ -520,11 +565,17 @@ export async function mount(view, ctx) {
   }
 
   function removeMessages(ids) {
+    let neighbour = null;
     for (const id of ids) {
       const el = list.querySelector(`.chat-msg[data-id="${id}"]`);
-      if (el && selected?.el === el) selected = null;
+      if (el && selected?.el === el) {
+        // The selected message is gone: keep the keyboard flow on the one above (or below).
+        neighbour = el.previousElementSibling ?? el.nextElementSibling;
+        selected = null;
+      }
       el?.remove();
     }
+    if (neighbour?.isConnected) neighbour.dispatchEvent(new CustomEvent('falcon-select'));
   }
 
   function renderAll() {
