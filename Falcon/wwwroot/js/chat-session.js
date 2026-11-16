@@ -357,6 +357,7 @@ async function sendNow() {
     if (reply && d.replyTo === reply) d.replyTo = null;
     // Keep what was typed/attached after SEND was pressed (only while the message was queued).
     if (d.text.trim() === text) d.text = '';
+    emit({ type: 'sent', text }); // the panel clears the box (it may still show the queued text)
     d.attachments = d.attachments.filter((a) => !ready.includes(a) && a.state === 'uploading');
     say('');
   } catch (err) {

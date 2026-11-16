@@ -33,6 +33,29 @@ const INLINE_RE = /`([^`\n]+)`|\|\|([\s\S]+?)\|\||\*\*([\s\S]+?)\*\*|__([\s\S]+?
 const HLJS = '../vendor/hljs.js';
 let hljsLoading = null;
 
+// Text/code attachments shown inline in a small scrolling box (with highlighting).
+// File extension -> highlight.js language ('' = plain text, no colors).
+const TEXT_FILES = {
+  py: 'python', js: 'javascript', mjs: 'javascript', cjs: 'javascript', ts: 'typescript', jsx: 'javascript',
+  tsx: 'typescript', html: 'xml', htm: 'xml', xml: 'xml', svg: 'xml', php: 'php', cs: 'csharp', c: 'c', h: 'c',
+  cpp: 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp', java: 'java', kt: 'kotlin', go: 'go', rs: 'rust', rb: 'ruby',
+  lua: 'lua', pl: 'perl', r: 'r', swift: 'swift', vb: 'vbnet', sh: 'bash', bash: 'bash', zsh: 'bash',
+  ps1: 'powershell', psm1: 'powershell', psd1: 'powershell', sql: 'sql', json: 'json', yml: 'yaml', yaml: 'yaml',
+  toml: 'ini', ini: 'ini', cfg: 'ini', css: 'css', scss: 'scss', less: 'less', md: 'markdown', diff: 'diff',
+  patch: 'diff', csproj: 'xml', props: 'xml', gradle: '', bat: '', cmd: '', conf: '', env: '', txt: '', log: '',
+  csv: '', tsv: '', asc: '', pem: '', pub: '', gitignore: '', editorconfig: '',
+};
+const TEXT_NAMES = { dockerfile: 'dockerfile', makefile: 'makefile' };
+const PREVIEW_BYTES = 64 * 1024; // only the start of a big file is downloaded (Tor!)
+
+/** Highlight language for a text file name, or undefined when it is not a text file. */
+function textLanguage(name) {
+  const lower = name.toLowerCase();
+  if (lower in TEXT_NAMES) return TEXT_NAMES[lower];
+  const dot = lower.lastIndexOf('.');
+  return dot >= 0 ? TEXT_FILES[lower.slice(dot + 1)] : undefined;
+}
+
 // Minimum highlight.js "relevance" to trust auto-detection (a few keywords of one language);
 // below that a short snippet or plain text stays uncolored instead of getting wrong colors.
 const AUTO_MIN_RELEVANCE = 6;
@@ -524,7 +547,61 @@ export async function mount(view, ctx) {
     if (a.kind === 'audio') {
       return h('div', { class: 'chat-att' }, h('audio', { src: url, controls: true, preload: 'none' }), caption);
     }
+    const lang = textLanguage(a.name);
+    if (lang !== undefined && a.size > 0) {
+      const box = h('div', { class: 'chat-att' });
+      const show = () => { box.replaceChildren(textPreview(a, url, lang, box, caption), caption); };
+      // Same rule as photos: with autoload off (Tor) nothing is downloaded until pressed.
+      if (autoMedia || shownMedia.has(a.id)) show();
+      else {
+        box.append(h('button', {
+          class: 'btn btn-ghost att-load', type: 'button',
+          onclick: () => { shownMedia.add(a.id); show(); },
+        }, `▸ ${t('chat.media.showText')}`), caption);
+      }
+      return box;
+    }
     return h('div', { class: 'chat-att' }, caption);
+  }
+
+  // The first 64 KB of a text file in a scrolling box: "FILE.PY · PYTHON [COPY]".
+  function textPreview(a, url, lang, box, caption) {
+    const pre = h('pre', null, t('chat.media.loading'));
+    const label = h('span', { class: 'info' }, a.name);
+    const note = h('div', { class: 'muted att-note' });
+    const copyBtn = h('button', { class: 'btn btn-ghost armor-copy', type: 'button', disabled: true }, t('chat.copy'));
+    const view = h('div', { class: 'chat-armor chat-code chat-file' },
+      h('div', { class: 'armor-head' }, label, copyBtn), pre, note);
+
+    const retry = () => box.replaceChildren(textPreview(a, url, lang, box, caption), caption);
+    (async () => {
+      // Range: a 5 MB log costs 64 KB over Tor; the server answers 206 (or 200 for a small file).
+      const res = await fetch(url, { headers: { Range: `bytes=0-${PREVIEW_BYTES - 1}` } });
+      if (!res.ok) throw new Error(String(res.status));
+      const bytes = new Uint8Array(await res.arrayBuffer()).subarray(0, PREVIEW_BYTES);
+      // A NUL byte = not really text (an .exe renamed to .txt, a binary .dat...).
+      if (bytes.subarray(0, 8192).includes(0)) { box.replaceChildren(caption); return; }
+      let text = new TextDecoder().decode(bytes);
+      const cut = a.size > PREVIEW_BYTES;
+      if (cut) text = text.slice(0, Math.max(0, text.lastIndexOf('\n'))) || text; // no half line at the end
+      pre.textContent = text;
+      if (cut) note.textContent = t('chat.media.textCut', { shown: fmtBytes(PREVIEW_BYTES), total: fmtBytes(a.size) });
+      copyBtn.disabled = false;
+      copyBtn.addEventListener('click', async () => {
+        const ok = await copyText(text);
+        copyBtn.textContent = ok ? t('chat.copied') : t('chat.copyFailed');
+        setTimeout(() => { copyBtn.textContent = t('chat.copy'); }, 1500);
+      });
+      if (lang) {
+        highlight(pre, lang);
+        label.append(h('span', { class: 'muted' }, ` · ${lang.toUpperCase()}`));
+      }
+    })().catch(() => {
+      // A dropped Tor circuit: offer a retry instead of an endless "loading".
+      pre.replaceChildren(h('button', { class: 'btn btn-ghost att-load err', type: 'button', onclick: retry },
+        `✗ ${t('chat.media.retry')}`));
+    });
+    return view;
   }
 
   function mediaView(a, url, stick, box, caption) {
@@ -816,6 +893,12 @@ export async function mount(view, ctx) {
       removeMessages(event.ids);
     }
     else if (event?.type === 'edited' && event.message.room === state.room) replaceMessage(event.message);
+    // A queued message went out later: its text is still in the (focused) box - clear it,
+    // unless the user has typed something new meanwhile.
+    else if (event?.type === 'sent' && !editing && input.value.trim() === event.text) {
+      input.value = '';
+      fitInput();
+    }
   });
 
   chat.setViewing(true);

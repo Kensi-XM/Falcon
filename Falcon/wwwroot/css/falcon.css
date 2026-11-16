@@ -677,3 +677,24 @@ dialog.help table td:first-child { white-space: nowrap; }
 .hljs-deletion { color: var(--err); }
 .hljs-emphasis { font-style: italic; }
 .hljs-strong { font-weight: 700; }
+
+/* Text/code file preview in chat: a short scrolling box under the attachment. */
+.chat-file { margin-bottom: 2px; }
+.chat-file pre { max-height: 260px; }
+.chat-code pre { user-select: text; }          /* armor (PGP) keeps "select all", code does not */
+.chat-file .att-note { padding: 2px 8px 4px; font-size: .8em; border-top: 1px dashed var(--border); }
+.chat-file .att-note:empty { display: none; }
+
+/* Scrollbars: thin, theme-colored, no arrow buttons (whole app).
+   Chrome/Edge/Safari: the ::-webkit-* rules. They are IGNORED as soon as the standard
+   scrollbar-width/-color are set (and those keep the arrows on Windows), so the standard
+   properties go only to browsers without ::-webkit-scrollbar (Firefox). */
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--secondary-color) 60%, transparent) transparent; }
+}
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--secondary-color) 60%, transparent); border-radius: 4px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--accent); }
+::-webkit-scrollbar-button { display: none; }
+::-webkit-scrollbar-corner { background: transparent; }
