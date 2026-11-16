@@ -9,6 +9,7 @@
 import { h, panel, fmtTime, fmtBytes } from '../dom.js';
 import { uploadConfig, kindTag } from '../upload.js';
 import * as chat from '../chat-session.js';
+import { voiceSupport, startRecording, voiceSeconds, isVoice, fmtDuration, MAX_MS } from '../voice.js';
 
 const URL_RE = /(https?:\/\/[^\s<>"']+)/g;
 const LINK = { online: 'ok', connecting: 'info', reconnecting: 'warn', offline: 'err' };
@@ -181,6 +182,12 @@ export async function mount(view, ctx) {
       if (editing) stopEdit(); else chat.setReply(null);
       return;
     }
+    // Alt+V: record a voice message without leaving the keyboard.
+    if (e.altKey && e.code === 'KeyV' && !e.ctrlKey && !e.shiftKey) {
+      e.preventDefault();
+      startVoice();
+      return;
+    }
     // Ctrl+↑ (or Alt+↑): leave the input and walk through the messages (R/E/C/Del act on them).
     if (e.key === 'ArrowUp' && (e.ctrlKey || e.altKey) && !editing) {
       e.preventDefault();
@@ -242,10 +249,251 @@ export async function mount(view, ctx) {
     sendBtn.textContent = editing ? t('chat.save') : sendLabel();
   }
   const note = h('p', { class: 'chat-note muted', 'aria-live': 'polite' });
+
+  // ---------- voice messages ----------
+  // Mic button: a SHORT press starts recording - the bar shows "● 0:07 ▮▮▮ [LISTEN] [✕]", SEND sends.
+  // HOLDING it records while held and sends on release; moving away from the button cancels.
+  // Keyboard: V (Alt+V inside the input) starts. While recording: Enter = stop and send,
+  // Space = stop and listen first, Esc = cancel. While listening: Enter = send, Space = play/pause,
+  // Esc = throw away. Recording itself is in voice.js; uploading/sending in chat-session.js.
+  // (Declared before the form: micButton() below reads them while the form is built.)
+  const HOLD_MS = 350;         // pressed longer = hold-to-talk
+  const MIN_HOLD_MS = 600;     // a shorter hold recording is an accident - dropped
+  const support = voiceSupport();
+  let voice = { mode: 'idle' }; // idle | starting | stopping | rec | preview
+  let micPress = null;          // pointer held on the mic button: { held, away, timer }
+
   const form = h('form', { class: 'chat-form', onsubmit: onSubmit },
     h('button', { class: 'btn btn-ghost attach-btn', type: 'button', title: t('chat.attach'),
       'aria-label': t('chat.attach'), onclick: () => fileInput.click() }, '+'),
-    input, sendBtn);
+    input, voiceBar(), micButton(), sendBtn);
+
+  function voiceBar() {
+    return h('div', { class: 'voice-bar', hidden: true });
+  }
+
+  function micButton() {
+    const btn = h('button', {
+      class: `btn btn-ghost mic-btn${support === 'ok' ? '' : ' off'}`, type: 'button',
+      'aria-label': t('chat.voice.record'),
+      title: support === 'ok' ? t('chat.voice.hint') : t(`chat.voice.${support}`),
+    }, micIcon());
+    btn.addEventListener('contextmenu', (e) => e.preventDefault()); // long press on phones
+    btn.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || voice.mode !== 'idle') return;
+      e.preventDefault();
+      if (support !== 'ok') { chat.say(t(`chat.voice.${support}`), 'warn'); return; }
+      btn.setPointerCapture(e.pointerId);
+      micPress = { held: false, away: false };
+      micPress.timer = setTimeout(() => { if (micPress) { micPress.held = true; renderVoice(); } }, HOLD_MS);
+      startVoice();
+    });
+    btn.addEventListener('pointermove', (e) => {
+      if (!micPress?.held) return;
+      const r = btn.getBoundingClientRect();
+      const away = e.clientX < r.left - 60 || e.clientX > r.right + 60 || e.clientY < r.top - 60 || e.clientY > r.bottom + 60;
+      if (away !== micPress.away) { micPress.away = away; renderVoice(); }
+    });
+    const release = (cancel) => {
+      const p = micPress;
+      micPress = null;
+      if (!p) return;
+      clearTimeout(p.timer);
+      if (!p.held) { renderVoice(); return; } // short press: keep recording until ■ / SEND
+      if (cancel || p.away || (voice.ms ?? 0) < MIN_HOLD_MS) cancelVoice(); else stopAndSend();
+    };
+    btn.addEventListener('pointerup', () => release(false));
+    btn.addEventListener('pointercancel', () => release(true));
+    return btn;
+  }
+
+  function micIcon() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const d of ['M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z', 'M5 11a7 7 0 0 0 14 0', 'M12 18v3']) {
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', d);
+      svg.append(path);
+    }
+    return svg;
+  }
+
+  async function startVoice() {
+    if (voice.mode !== 'idle') return;
+    if (support !== 'ok') { chat.say(t(`chat.voice.${support}`), 'warn'); return; }
+    if (editing) stopEdit();
+    deselect();
+    input.blur();
+    const attempt = { mode: 'starting' };
+    voice = attempt;
+    renderVoice();
+    try {
+      const rec = await startRecording(onVoiceTick);
+      if (voice !== attempt) { rec.cancel(); return; } // cancelled while the browser asked for the mic
+      voice = { mode: 'rec', rec, ms: 0, level: 0 };
+      renderVoice();
+    } catch (err) {
+      if (voice === attempt) voice = { mode: 'idle' };
+      renderVoice();
+      const key = err?.name === 'NotAllowedError' ? 'denied' : err?.name === 'NotFoundError' ? 'noMic' : 'failed';
+      chat.say(t(`chat.voice.${key}`), 'err');
+    }
+  }
+
+  function onVoiceTick(ms, level) {
+    if (voice.mode !== 'rec') return;
+    voice.ms = ms;
+    voice.level = level;
+    const timeEl = form.querySelector('.voice-time');
+    const meter = form.querySelector('.voice-level i');
+    if (timeEl) timeEl.textContent = fmtDuration(ms / 1000);
+    if (meter) meter.style.width = `${Math.round(level * 100)}%`;
+    if (ms >= MAX_MS) stopToPreview(); // 10 minutes: stop and let the user decide
+  }
+
+  async function stopAndSend() {
+    if (voice.mode === 'starting') { cancelVoice(); return; } // nothing recorded yet
+    if (voice.mode === 'preview') { sendPreview(); return; }
+    if (voice.mode !== 'rec') return;
+    const { rec } = voice;
+    voice = { mode: 'idle' };
+    renderVoice();
+    const { file, url } = await rec.stop();
+    URL.revokeObjectURL(url);
+    chat.sendVoice(file);
+  }
+
+  async function stopToPreview() {
+    if (voice.mode !== 'rec') return;
+    const { rec } = voice;
+    const stopping = { mode: 'stopping' };
+    voice = stopping;
+    renderVoice();
+    const { file, url, ms } = await rec.stop();
+    if (voice !== stopping) { URL.revokeObjectURL(url); return; } // Esc while it was stopping
+    voice = { mode: 'preview', file, url, ms, player: voicePlayer(url, ms / 1000) };
+    renderVoice();
+  }
+
+  function sendPreview() {
+    if (voice.mode !== 'preview') return;
+    const { file, url, player } = voice;
+    player.stop();
+    URL.revokeObjectURL(url);
+    voice = { mode: 'idle' };
+    renderVoice();
+    chat.sendVoice(file);
+  }
+
+  function cancelVoice() {
+    if (voice.mode === 'rec') voice.rec.cancel();
+    if (voice.mode === 'preview') { voice.player.stop(); URL.revokeObjectURL(voice.url); }
+    voice = { mode: 'idle' }; // a pending "starting" sees this and drops the mic
+    renderVoice();
+  }
+
+  function renderVoice() {
+    const bar = form.querySelector('.voice-bar');
+    const active = voice.mode !== 'idle';
+    form.classList.toggle('voice-mode', active);
+    form.classList.toggle('holding', Boolean(micPress?.held));
+    bar.hidden = !active;
+    if (!active) { bar.replaceChildren(); return; }
+    const act = (label, cls, fn, title) => h('button', { class: `msg-act ${cls}`, type: 'button', title, onclick: fn }, label);
+    const cancelBtn = act('✕', 'muted', cancelVoice, `${t('chat.voice.cancel')} (Esc)`);
+
+    if (voice.mode === 'starting' || voice.mode === 'stopping') {
+      bar.replaceChildren(cancelBtn, h('span', { class: 'muted' }, t('chat.voice.starting')));
+    } else if (voice.mode === 'rec') {
+      const hint = micPress?.held
+        ? h('span', { class: micPress.away ? 'err voice-hint' : 'muted voice-hint' }, t(micPress.away ? 'chat.voice.holdCancel' : 'chat.voice.holdHint'))
+        : h('span', { class: 'muted voice-hint voice-keys' }, t('chat.voice.keys'));
+      bar.replaceChildren(
+        micPress?.held ? '' : cancelBtn,
+        h('span', { class: 'voice-dot', 'aria-hidden': 'true' }),
+        h('span', { class: 'voice-time' }, fmtDuration((voice.ms ?? 0) / 1000)),
+        h('span', { class: 'voice-level', 'aria-hidden': 'true' }, h('i')),
+        hint,
+        micPress?.held ? '' : act(t('chat.voice.listen'), '', stopToPreview, `${t('chat.voice.listen')} (Space)`));
+    } else if (voice.mode === 'preview') {
+      bar.replaceChildren(cancelBtn, voice.player.el, h('span', { class: 'muted voice-hint voice-keys' }, t('chat.voice.previewKeys')));
+    }
+    sendBtn.textContent = active ? t('chat.send') : sendLabel();
+  }
+
+  // While recording/listening, these keys belong to the voice bar (before anything else sees them).
+  const onVoiceKey = (e) => {
+    if (voice.mode === 'idle' || e.ctrlKey || e.metaKey) return;
+    if (e.key === 'Escape') cancelVoice();
+    else if (e.key === 'Enter') { if (voice.mode === 'preview') sendPreview(); else stopAndSend(); }
+    else if (e.code === 'Space' || e.code === 'KeyV') {
+      if (voice.mode === 'preview') voice.player.toggle(); else stopToPreview();
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  document.addEventListener('keydown', onVoiceKey, true);
+
+  // Compact player for voice messages (and for listening before sending):
+  //   [▶] ━━━━━━─────── 0:07 / 0:42 [1.5×]
+  // Nothing is downloaded until ▶ (preload none) - so a long history costs nothing on Tor.
+  const SPEEDS = [1, 1.5, 2];
+  const SPEED_KEY = 'falcon.chat.voiceSpeed';
+
+  function voicePlayer(src, seconds) {
+    let speed = 1;
+    try { speed = Number(localStorage.getItem(SPEED_KEY)) || 1; } catch { /* storage blocked */ }
+    const audio = h('audio', { src, preload: 'none', class: 'vp-audio' });
+    const playBtn = h('button', { class: 'vp-play', type: 'button', 'aria-label': t('chat.voice.play') }, '▶');
+    const fill = h('i');
+    const track = h('div', { class: 'vp-track' }, fill);
+    const time = h('span', { class: 'vp-time muted' }, fmtDuration(seconds ?? 0));
+    const speedBtn = h('button', { class: 'vp-speed', type: 'button', title: t('chat.voice.speed') }, `${speed}×`);
+    // Chrome's recordings have no duration in the header (Infinity) - the file name has it.
+    const total = () => (Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : seconds ?? 0);
+
+    const update = () => {
+      const all = total();
+      fill.style.width = all ? `${Math.min(100, (audio.currentTime / all) * 100)}%` : '0%';
+      const length = fmtDuration(Math.round(all)); // 1.9 s is "0:02", like in the file name
+      time.textContent = audio.currentTime > 0 ? `${fmtDuration(audio.currentTime)} / ${length}` : length;
+      playBtn.textContent = audio.paused ? '▶' : '❚❚';
+    };
+    const toggle = () => {
+      if (!audio.paused) { audio.pause(); return; }
+      document.querySelectorAll('audio.vp-audio').forEach((other) => { if (other !== audio) other.pause(); });
+      audio.play().catch(() => { time.textContent = `✗ ${t('chat.media.retry')}`; });
+    };
+    playBtn.addEventListener('click', toggle);
+    track.addEventListener('click', (e) => {
+      const all = total();
+      if (!all) return;
+      const r = track.getBoundingClientRect();
+      audio.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * all;
+      if (audio.paused) toggle();
+      update();
+    });
+    speedBtn.addEventListener('click', () => {
+      speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length];
+      try { localStorage.setItem(SPEED_KEY, String(speed)); } catch { /* storage blocked */ }
+      audio.playbackRate = speed;
+      speedBtn.textContent = `${speed}×`;
+    });
+    audio.addEventListener('play', () => { audio.playbackRate = speed; update(); });
+    audio.addEventListener('pause', update);
+    audio.addEventListener('timeupdate', update);
+    audio.addEventListener('loadedmetadata', update);
+    audio.addEventListener('ended', () => { audio.currentTime = 0; update(); });
+    audio.addEventListener('error', () => { time.textContent = `✗ ${t('chat.media.retry')}`; playBtn.textContent = '▶'; });
+
+    return {
+      el: h('div', { class: 'voice-player' }, playBtn, track, time, speedBtn, audio),
+      toggle,
+      stop: () => audio.pause(),
+    };
+  }
 
   // Full-height chat: messages scroll, the input stays at the bottom (above the keyboard on phones).
   const card = panel('CHAT', list, pendingBox, composeCtx, form, note, fileInput);
@@ -416,6 +664,7 @@ export async function mount(view, ctx) {
     { code: 'Delete', label: 'Del', desc: t('chat.keyDelete'), run: () => press('delete') },
     { code: 'KeyY', label: 'Y / N', desc: t('chat.keyConfirm'), run: () => press('yes') },
     { code: 'KeyN', label: '', desc: '', run: () => press('no') },
+    { code: 'KeyV', label: 'V / Alt+V', desc: t('chat.voice.keyHelp'), run: () => startVoice() },
     { code: 'KeyA', label: 'A', desc: t('chat.attach'), run: () => fileInput.click() },
     { code: 'KeyI', label: 'I', desc: t('chat.media.key'), run: toggleMedia },
   ]);
@@ -559,6 +808,12 @@ export async function mount(view, ctx) {
         }, `▸ ${t(a.kind === 'image' ? 'chat.media.showImage' : 'chat.media.showVideo')}`), caption);
       }
       return box;
+    }
+    if (a.kind === 'audio' && isVoice(a.name)) {
+      // A voice message: the compact player plus a small download link instead of the long name.
+      return h('div', { class: 'chat-att' }, voicePlayer(url, voiceSeconds(a.name)).el,
+        h('a', { class: 'att-caption voice-dl', href: url + '?download=true', download: a.name, title: a.name },
+          `⬇ ${fmtBytes(a.size)}`));
     }
     if (a.kind === 'audio') {
       return h('div', { class: 'chat-att' }, h('audio', { src: url, controls: true, preload: 'none' }), caption);
@@ -755,7 +1010,7 @@ export async function mount(view, ctx) {
       (m.attachments ?? []).map((a) => attachmentView(a, stick)));
     el.querySelector('.msg-reply')?.addEventListener('click', () => jumpTo(m.reply.id));
     el.addEventListener('click', (e) => {
-      if (e.target.closest('a, button, video, audio, img, pre, .msg-actions, .msg-reply')) return;
+      if (e.target.closest('a, button, video, audio, img, pre, .msg-actions, .msg-reply, .voice-player')) return;
       if (String(window.getSelection?.() ?? '').length) return; // the user is selecting text
       select(el, m);
     });
@@ -827,7 +1082,12 @@ export async function mount(view, ctx) {
   function renderDraft() {
     const items = state.draft.attachments;
     for (const item of chips.keys()) if (!items.includes(item)) chips.delete(item);
-    pendingBox.replaceChildren(...items.map(chipFor));
+    // Voice messages still uploading: "🎤 VOICE 0:07 42% ×" (they go out by themselves).
+    const voices = state.voices.filter((v) => v.room === state.room).map((v) => h('span', { class: 'chip voice-chip' },
+      `${t('chat.voice.sending')} ${fmtDuration(voiceSeconds(v.item.file.name) ?? 0)} `,
+      h('span', { class: 'muted' }, `${Math.round(v.item.progress * 100)}%`),
+      h('button', { type: 'button', class: 'chip-x', 'aria-label': t('upload.cancel'), onclick: () => chat.cancelVoice(v) }, '×')));
+    pendingBox.replaceChildren(...items.map(chipFor), ...voices);
     if (document.activeElement !== input && !editing) input.value = state.draft.text;
 
     const queued = state.draft.queued;
@@ -877,6 +1137,7 @@ export async function mount(view, ctx) {
   // ---------- send ----------
   async function onSubmit(e) {
     e.preventDefault();
+    if (voice.mode !== 'idle') { stopAndSend(); return; } // SEND while recording / listening
     if (editing) {
       const err = await chat.editMessage(editing.id, input.value);
       if (err) { chat.say(err, 'err'); return; }
@@ -930,6 +1191,9 @@ export async function mount(view, ctx) {
     window.visualViewport?.removeEventListener('resize', onViewport);
     window.removeEventListener('resize', fitRow);
     document.removeEventListener('keydown', onEsc);
+    document.removeEventListener('keydown', onVoiceKey, true);
+    // Leaving the chat while recording would keep the microphone on - drop the recording.
+    if (voice.mode !== 'idle') cancelVoice();
     // Uploads, the draft and the connection stay alive - see chat-session.js.
   };
 }

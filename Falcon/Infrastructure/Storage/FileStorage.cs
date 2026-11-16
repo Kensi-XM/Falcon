@@ -61,7 +61,12 @@ public static class ClaimsPrincipalExtensions
 /// </summary>
 public sealed class FileStorage
 {
-    private static readonly FileExtensionContentTypeProvider ContentTypes = new();
+    // + voice messages from the chat: Chrome/Edge record WebM audio (saved as .weba - plain .webm
+    // would be taken for a video), .opus is Opus in Ogg. Firefox records .oga, Safari .m4a (known).
+    private static readonly FileExtensionContentTypeProvider ContentTypes = new()
+    {
+        Mappings = { [".weba"] = "audio/webm", [".opus"] = "audio/ogg" },
+    };
 
     // Only these types are shown inside the browser. Everything else (HTML, SVG, scripts...)
     // is always downloaded, otherwise an uploaded HTML file could run JavaScript on our site.

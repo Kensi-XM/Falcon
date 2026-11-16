@@ -30,6 +30,7 @@ export const state = {
   unread: 0,                // all rooms together (menu badge)
   viewing: false,           // CHAT panel is open
   draft: { text: '', attachments: [], queued: false, room: null, replyTo: null }, // replyTo: { id, user, text, files, room }
+  voices: [],               // voice messages still uploading: { item, room, reply }
   note: { text: '', cls: 'muted' },
 };
 
@@ -300,7 +301,42 @@ export function detach(item) {
   trySendQueued();
 }
 
+// ---------- voice messages ----------
+// A recorded voice message uploads on its own and goes out as a separate message the moment
+// the upload finishes - wherever the user is by then. The typed draft is not touched; an
+// open reply goes with the voice message.
+
+export function sendVoice(file) {
+  const reply = state.draft.replyTo?.room === state.room ? state.draft.replyTo : null;
+  if (reply) state.draft.replyTo = null;
+  const voice = { item: transfers.start(file, 'chat'), room: state.room, reply };
+  state.voices.push(voice);
+  emit('draft');
+
+  voice.item.promise.then(async (uploaded) => {
+    try {
+      if (!uploaded) {
+        if (voice.item.state === 'error') say(`${t('chat.voice.failed')}: ${voice.item.error}`, 'err');
+        return;
+      }
+      if (hub?.state !== 'Connected') { say(t('chat.offline'), 'err'); return; }
+      await hub.invoke('Send', voice.room, '', [uploaded.id], voice.reply?.id ?? null);
+    } catch (err) {
+      say(hubErrorText(err), 'err');
+      log('err', `chat: ${hubErrorText(err)}`);
+    } finally {
+      state.voices = state.voices.filter((v) => v !== voice);
+      emit('draft');
+    }
+  });
+}
+
+export function cancelVoice(voice) {
+  transfers.cancel(voice.item);
+}
+
 function onTransfer(item) {
+  if (state.voices.some((v) => v.item === item)) { emit('draft'); return; }
   if (!state.draft.attachments.includes(item)) return;
   if (item.state === 'error') say(`${item.file.name}: ${item.error}`, 'err');
   emit('draft');

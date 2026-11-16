@@ -1,0 +1,121 @@
+// Voice messages: recording from the microphone with the browser's own MediaRecorder (no library).
+// Opus at 32 kbit/s: a minute of speech is ~240 KB - fine even over Tor.
+//
+//   if (voiceSupport() === 'ok') {
+//     const rec = await startRecording((ms, level) => ...);   // asks for the microphone
+//     const { file, ms } = await rec.stop();                    // or rec.cancel()
+//   }
+//
+// The file name carries the length ("voice-20261116-210512-42s.weba"): recordings from Chrome have
+// no duration in their header, and the player needs it before anything is downloaded.
+
+export const MAX_MS = 10 * 60 * 1000; // a recording stops by itself after 10 minutes
+
+// Preferred formats: Chrome/Edge -> WebM, Firefox -> Ogg, Safari -> MP4. The extensions are the
+// ones the server maps to audio/* (FileStorage.ContentTypes).
+const FORMATS = [
+  ['audio/webm;codecs=opus', 'weba'],
+  ['audio/ogg;codecs=opus', 'oga'],
+  ['audio/mp4', 'm4a'],
+  ['audio/webm', 'weba'],
+];
+
+/**
+ * 'ok' | 'insecure' (plain http: browsers give the microphone only to https / .onion) |
+ * 'unsupported' (no MediaRecorder, or the browser - e.g. Tor Browser - switched it off).
+ */
+export function voiceSupport() {
+  if (!window.isSecureContext) return 'insecure';
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return 'unsupported';
+  return 'ok';
+}
+
+/** "voice-20261116-210512-42s.weba" -> 42 (seconds), or null for other files. */
+export function voiceSeconds(name) {
+  const m = /^voice-.*-(\d+)s\.\w+$/.exec(name);
+  return m ? Number(m[1]) : null;
+}
+
+export const isVoice = (name) => /^voice-/.test(name);
+
+/** "0:07", "12:34". */
+export function fmtDuration(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/**
+ * Starts recording. onTick(ms, level 0..1) is called ~10 times a second; after MAX_MS it is
+ * called with ms >= MAX_MS once more and the caller should stop.
+ * Throws when the microphone is refused or missing (err.name: NotAllowedError, NotFoundError).
+ */
+export async function startRecording(onTick) {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+  });
+  const [mime, ext] = FORMATS.find(([m]) => MediaRecorder.isTypeSupported(m)) ?? ['', 'weba'];
+  let recorder;
+  try {
+    recorder = new MediaRecorder(stream, { ...(mime && { mimeType: mime }), audioBitsPerSecond: 32000 });
+  } catch (err) {
+    stream.getTracks().forEach((track) => track.stop());
+    throw err;
+  }
+
+  const chunks = [];
+  recorder.addEventListener('dataavailable', (e) => { if (e.data.size) chunks.push(e.data); });
+  const finished = new Promise((resolve) => recorder.addEventListener('stop', resolve, { once: true }));
+
+  // Loudness for the little level meter (optional: works without it).
+  let audio = null;
+  let analyser = null;
+  let samples = null;
+  try {
+    audio = new AudioContext();
+    analyser = audio.createAnalyser();
+    analyser.fftSize = 512;
+    audio.createMediaStreamSource(stream).connect(analyser);
+    samples = new Uint8Array(analyser.fftSize);
+  } catch { /* no meter */ }
+
+  const started = performance.now();
+  const timer = setInterval(() => {
+    let level = 0;
+    if (analyser) {
+      analyser.getByteTimeDomainData(samples);
+      let sum = 0;
+      for (const v of samples) sum += ((v - 128) / 128) ** 2;
+      level = Math.min(1, Math.sqrt(sum / samples.length) * 4);
+    }
+    onTick(performance.now() - started, level);
+  }, 100);
+
+  recorder.start(1000); // a chunk every second: little is lost if the tab dies
+
+  const release = () => {
+    clearInterval(timer);
+    stream.getTracks().forEach((track) => track.stop()); // the browser's "mic in use" mark goes away
+    audio?.close().catch(() => {});
+  };
+
+  return {
+    /** Stops and returns { file, ms, url } (url: for listening before sending; revoke it after). */
+    async stop() {
+      const ms = performance.now() - started;
+      if (recorder.state !== 'inactive') recorder.stop();
+      await finished;
+      release();
+      const blob = new Blob(chunks, { type: recorder.mimeType || mime || 'audio/webm' });
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+      const seconds = Math.max(1, Math.round(ms / 1000));
+      const file = new File([blob], `voice-${stamp}-${seconds}s.${ext}`, { type: blob.type });
+      return { file, ms, url: URL.createObjectURL(blob) };
+    },
+    /** Throws the recording away. */
+    cancel() {
+      if (recorder.state !== 'inactive') recorder.stop();
+      chunks.length = 0;
+      release();
+    },
+  };
+}

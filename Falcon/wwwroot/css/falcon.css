@@ -700,3 +700,35 @@ dialog.help table td:first-child { white-space: nowrap; }
 ::-webkit-scrollbar-thumb:hover { background-color: var(--accent); }
 ::-webkit-scrollbar-button { display: none; }
 ::-webkit-scrollbar-corner { background: transparent; }
+
+/* Voice messages: mic button, recording bar, compact player (chat.js "voice messages"). */
+.mic-btn { width: var(--row-h, auto); padding: 0 !important; touch-action: none; user-select: none; -webkit-user-select: none; }
+.mic-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.mic-btn.off { opacity: .4; }
+.chat-form.voice-mode .attach-btn, .chat-form.voice-mode textarea { display: none; }
+.chat-form.voice-mode:not(.holding) .mic-btn { display: none; }
+.chat-form.holding .mic-btn { color: var(--err); border-color: var(--err); animation: voice-pulse 1s ease-in-out infinite; }
+.voice-bar { flex: 1; min-width: 0; min-height: var(--row-h, auto); display: flex; align-items: center; gap: 8px; flex-wrap: nowrap;
+  padding: 2px 8px; border: 1px solid var(--border); background: var(--code-bg-color); }
+.voice-bar[hidden] { display: none; }
+.voice-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--err); animation: voice-blink 1s steps(2, start) infinite; }
+.voice-time { font-variant-numeric: tabular-nums; color: var(--font-color); }
+.voice-level { flex: 0 1 60px; min-width: 20px; height: 6px; background: var(--border); overflow: hidden; }
+.voice-bar > .msg-act:last-child { margin-left: auto; }   /* LISTEN on the right */
+.voice-level i { display: block; height: 100%; width: 0; background: var(--ok); transition: width .1s linear; }
+.voice-hint { font-size: .8em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@keyframes voice-blink { to { visibility: hidden; } }
+@keyframes voice-pulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--err) 30%, transparent); } }
+.voice-player { display: inline-flex; align-items: center; gap: 8px; padding: 3px 8px; border: 1px solid var(--border);
+  background: var(--code-bg-color); width: min(340px, 100%); }
+.voice-bar .voice-player { flex: 1; width: auto; min-width: 110px; border: none; padding: 0; background: none; }
+.vp-play, .vp-speed { background: none; border: 1px solid var(--border); color: var(--accent); font: inherit; cursor: pointer; padding: 0 8px; line-height: 1.6; }
+.vp-play { min-width: 2.4em; }
+.vp-play:hover, .vp-speed:hover, .vp-play:focus-visible, .vp-speed:focus-visible { border-color: var(--accent); }
+.vp-speed { font-size: .8em; color: var(--secondary-color); min-width: 3.4em; }
+.vp-track { flex: 1; height: 6px; background: var(--border); cursor: pointer; position: relative; }
+.vp-track i { display: block; height: 100%; width: 0; background: var(--accent); }
+.vp-time { font-size: .8em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.voice-dl { margin-left: 8px; font-size: .8em; }
+.chat-att .voice-player + .voice-dl { display: inline-block; vertical-align: middle; }
+@media (hover: none) { .voice-keys { display: none; } }   /* keyboard hints are useless on a phone */
