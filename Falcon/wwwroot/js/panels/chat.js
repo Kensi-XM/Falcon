@@ -26,20 +26,36 @@ const BASE64_LINE = /^[A-Za-z0-9+/=]+$/;
 const FENCE_RE = /```(?:([\w+#.-]{1,20})\n)?\n?([\s\S]*?)```/g;
 const INLINE_RE = /`([^`\n]+)`|\|\|([\s\S]+?)\|\||\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|~~([\s\S]+?)~~/g;
 
-// Syntax highlighting for ```lang blocks: highlight.js (js/vendor/hljs.js, ~45 KB gzip) is
-// imported only when such a block is on screen, once per page; afterwards the browser keeps it
+// Syntax highlighting for ``` blocks: highlight.js (js/vendor/hljs.js, ~45 KB gzip) is
+// imported only when a code block is on screen, once per page; afterwards the browser keeps it
 // in cache for good (fingerprinted, immutable) - no extra traffic on Tor. The path is in a
 // variable on purpose: PageShell preloads only literal import('...') paths.
 const HLJS = '../vendor/hljs.js';
 let hljsLoading = null;
 
-function highlight(pre, lang) {
+// Minimum highlight.js "relevance" to trust auto-detection (a few keywords of one language);
+// below that a short snippet or plain text stays uncolored instead of getting wrong colors.
+const AUTO_MIN_RELEVANCE = 6;
+
+/**
+ * Colors a code block. With a language (```c#) it is used as given (aliases: c#, c++, ps1, sh...).
+ * Without one the language is guessed; onDetected(name) lets the header show it ("CODE · C").
+ */
+function highlight(pre, lang, onDetected) {
   hljsLoading ??= import(HLJS).then((m) => m.default).catch(() => { hljsLoading = null; return null; });
   hljsLoading.then((hljs) => {
-    const language = hljs?.getLanguage(lang.toLowerCase()) ? lang.toLowerCase() : null; // aliases: c#, c++, ps1, sh...
-    if (!language || !pre.isConnected) return;
-    const { value } = hljs.highlight(pre.textContent, { language, ignoreIllegals: true });
-    pre.innerHTML = value; // highlight.js escapes the code itself; only its <span class="hljs-..."> are added
+    if (!hljs || !pre.isConnected) return;
+    const code = pre.textContent;
+    let result;
+    if (lang) {
+      if (!hljs.getLanguage(lang.toLowerCase())) return;
+      result = hljs.highlight(code, { language: lang.toLowerCase(), ignoreIllegals: true });
+    } else {
+      result = hljs.highlightAuto(code);
+      if (!result.language || result.relevance < AUTO_MIN_RELEVANCE) return;
+      onDetected?.(result.language);
+    }
+    pre.innerHTML = result.value; // highlight.js escapes the code itself; only its <span class="hljs-..."> are added
     pre.classList.add('hljs');
   });
 }
@@ -48,6 +64,7 @@ function highlight(pre, lang) {
 function plainPreview(text) {
   return text
     .replace(FENCE_RE, '[code] ')
+    .replace(/```[\s\S]*$/, '[code]') // a block cut off by the 200-character quote limit
     .replace(/\|\|[\s\S]+?\|\|/g, '░░░')
     .replace(/\|\|[\s\S]*$/, '░░░') // a spoiler cut off by the 200-character quote limit
     .replace(/`([^`\n]+)`/g, '$1')
@@ -452,10 +469,11 @@ export async function mount(view, ctx) {
       setTimeout(() => { copyBtn.textContent = t('chat.copy'); }, 1500);
     });
     const pre = h('pre', null, code); // plain text at once, colors a moment later
+    const label = h('span', { class: 'info' }, lang ? lang.toUpperCase() : 'CODE');
     // isConnected is checked inside: wait a tick so the block is already in the list.
-    if (lang) queueMicrotask(() => highlight(pre, lang));
+    queueMicrotask(() => highlight(pre, lang, (name) => label.append(h('span', { class: 'muted' }, ` · ${name.toUpperCase()}`))));
     return h('div', { class: 'chat-armor chat-code' },
-      h('div', { class: 'armor-head' }, h('span', { class: 'info' }, lang ? lang.toUpperCase() : 'CODE'), copyBtn),
+      h('div', { class: 'armor-head' }, label, copyBtn),
       pre);
   }
 
