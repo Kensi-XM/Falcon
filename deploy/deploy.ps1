@@ -7,7 +7,8 @@
 #                                  a disk password - run it in your own terminal)
 #   .\deploy\unlock.ps1            after a reboot of an encrypted board: open the data
 #
-# Needs SSH key login to the board (run .\deploy\setup-ssh-key.ps1 once).
+# Needs SSH key login to the board. It connects only TWICE (upload + install), so with a
+# Windows Hello key you confirm two times per deploy.
 param(
     [string]$Target = 'root@192.168.2.106',
     [string]$Runtime = 'linux-arm64',   # 64-bit board (uname -m = aarch64); 32-bit: linux-arm
@@ -19,7 +20,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $root 'publish'
-$tar = Join-Path ([IO.Path]::GetTempPath()) 'falcon.tar.gz'
+$stage = Join-Path ([IO.Path]::GetTempPath()) 'falcon-deploy'
+$bundle = Join-Path ([IO.Path]::GetTempPath()) 'falcon-deploy.tar'
 
 function Invoke-Native([scriptblock]$cmd, [string]$what) {
     & $cmd
@@ -31,37 +33,44 @@ if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 Invoke-Native { dotnet publish (Join-Path $root 'Falcon\Falcon.csproj') -c Release -r $Runtime --self-contained -o $out -p:DebugType=none -v:q -nologo } 'Build'
 
 Write-Host '== Packing' -ForegroundColor Cyan
-if (Test-Path $tar) { Remove-Item $tar -Force }
-Invoke-Native { tar -czf $tar -C $out . } 'Packing'
-'{0:N1} MB' -f ((Get-Item $tar).Length / 1MB) | Write-Host
-
-Write-Host "== Uploading to $Target" -ForegroundColor Cyan
-Invoke-Native { ssh $Target 'rm -rf /tmp/falcon-deploy && mkdir -p /tmp/falcon-deploy' } 'Preparing upload folder'
-Invoke-Native { scp -q $tar (Join-Path $PSScriptRoot 'falcon.service') (Join-Path $PSScriptRoot 'setup-board.sh') (Join-Path $PSScriptRoot 'install-on-board.sh') (Join-Path $PSScriptRoot 'setup-https.sh') (Join-Path $PSScriptRoot 'setup-encryption.sh') "${Target}:/tmp/falcon-deploy/" } 'Upload'
+foreach ($p in @($stage, $bundle)) { if (Test-Path $p) { Remove-Item $p -Recurse -Force } }
+New-Item -ItemType Directory $stage | Out-Null
+Invoke-Native { tar -czf (Join-Path $stage 'falcon.tar.gz') -C $out . } 'Packing'
 # Scripts written on Windows may have CRLF line endings - bash needs LF.
-Invoke-Native { ssh $Target 'sed -i ''s/\r$//'' /tmp/falcon-deploy/*.sh /tmp/falcon-deploy/falcon.service' } 'Fixing line endings'
-
-if ($Setup) {
-    Write-Host '== First-time setup (answer the questions below)' -ForegroundColor Cyan
-    Invoke-Native { ssh -t $Target 'bash /tmp/falcon-deploy/setup-board.sh' } 'Setup'
+$utf8 = New-Object Text.UTF8Encoding($false)
+foreach ($f in 'falcon.service', 'setup-board.sh', 'install-on-board.sh', 'setup-https.sh', 'setup-encryption.sh') {
+    $text = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $f)) -replace "`r`n", "`n"
+    [IO.File]::WriteAllText((Join-Path $stage $f), $text, $utf8)
 }
+# One file = one upload = one confirmation.
+Invoke-Native { tar -cf $bundle -C $stage . } 'Bundling'
+'{0:N1} MB' -f ((Get-Item $bundle).Length / 1MB) | Write-Host
 
-if ($Https) {
-    Write-Host '== HTTPS for the home network' -ForegroundColor Cyan
-    Invoke-Native { ssh $Target 'bash /tmp/falcon-deploy/setup-https.sh' } 'HTTPS setup'
-}
+Write-Host "== Uploading to $Target (connection 1 of 2)" -ForegroundColor Cyan
+Invoke-Native { scp -q $bundle "${Target}:/tmp/falcon-deploy.tar" } 'Upload'
 
-Write-Host '== Installing' -ForegroundColor Cyan
-if ($Encrypt) {
-    # install-on-board.sh deletes the upload folder - keep the encryption script.
-    Invoke-Native { ssh $Target 'cp /tmp/falcon-deploy/setup-encryption.sh /root/falcon-setup-encryption.sh' } 'Saving encryption script'
-}
-Invoke-Native { ssh $Target 'bash /tmp/falcon-deploy/install-on-board.sh' } 'Install'
+# Everything on the board in ONE connection. No double quotes inside: Windows PowerShell 5.1
+# mangles them for native programs.
+$steps = @(
+    'set -e',
+    'rm -rf /tmp/falcon-deploy',
+    'mkdir /tmp/falcon-deploy',
+    'tar -xf /tmp/falcon-deploy.tar -C /tmp/falcon-deploy --no-same-owner',
+    'rm -f /tmp/falcon-deploy.tar'
+)
+if ($Setup) { $steps += 'echo == First-time setup - answer the questions below', 'bash /tmp/falcon-deploy/setup-board.sh' }
+if ($Https) { $steps += 'echo == HTTPS for the home network', 'bash /tmp/falcon-deploy/setup-https.sh' }
+# install-on-board.sh deletes the upload folder - keep the encryption script.
+if ($Encrypt) { $steps += 'cp /tmp/falcon-deploy/setup-encryption.sh /root/falcon-setup-encryption.sh' }
+$steps += 'bash /tmp/falcon-deploy/install-on-board.sh'
+if ($Encrypt) { $steps += 'echo == Encrypting the data - answer the questions below', 'bash /root/falcon-setup-encryption.sh', 'rm -f /root/falcon-setup-encryption.sh' }
 
-if ($Encrypt) {
-    Write-Host '== Encrypting the data (answer the questions below)' -ForegroundColor Cyan
-    Invoke-Native { ssh -t $Target 'bash /root/falcon-setup-encryption.sh && rm -f /root/falcon-setup-encryption.sh' } 'Encryption'
-}
+Write-Host '== Installing (connection 2 of 2)' -ForegroundColor Cyan
+# -t (a terminal) only when the board asks questions.
+$sshArgs = @($Target)
+if ($Setup -or $Encrypt) { $sshArgs = @('-t') + $sshArgs }
+Invoke-Native { ssh @sshArgs ($steps -join '; ') } 'Install'
 
-Remove-Item $tar -Force -ErrorAction SilentlyContinue
+Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item $bundle -Force -ErrorAction SilentlyContinue
 Write-Host '== Done' -ForegroundColor Green

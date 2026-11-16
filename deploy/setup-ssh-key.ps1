@@ -1,5 +1,6 @@
 # Adds this computer's SSH public key to the board, so deploys work without a password.
-# Run once; you type the board password yourself:
+# Works only while the board still accepts password login (the Falcon board no longer does:
+# add new keys from a device that already has access). Run once; you type the board password:
 #   .\deploy\setup-ssh-key.ps1 root@192.168.2.106
 param(
     [Parameter(Mandatory = $true)][string]$Target
