@@ -26,6 +26,24 @@ const BASE64_LINE = /^[A-Za-z0-9+/=]+$/;
 const FENCE_RE = /```(?:([\w+#.-]{1,20})\n)?\n?([\s\S]*?)```/g;
 const INLINE_RE = /`([^`\n]+)`|\|\|([\s\S]+?)\|\||\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|~~([\s\S]+?)~~/g;
 
+// Syntax highlighting for ```lang blocks: highlight.js (js/vendor/hljs.js, ~45 KB gzip) is
+// imported only when such a block is on screen, once per page; afterwards the browser keeps it
+// in cache for good (fingerprinted, immutable) - no extra traffic on Tor. The path is in a
+// variable on purpose: PageShell preloads only literal import('...') paths.
+const HLJS = '../vendor/hljs.js';
+let hljsLoading = null;
+
+function highlight(pre, lang) {
+  hljsLoading ??= import(HLJS).then((m) => m.default).catch(() => { hljsLoading = null; return null; });
+  hljsLoading.then((hljs) => {
+    const language = hljs?.getLanguage(lang.toLowerCase()) ? lang.toLowerCase() : null; // aliases: c#, c++, ps1, sh...
+    if (!language || !pre.isConnected) return;
+    const { value } = hljs.highlight(pre.textContent, { language, ignoreIllegals: true });
+    pre.innerHTML = value; // highlight.js escapes the code itself; only its <span class="hljs-..."> are added
+    pre.classList.add('hljs');
+  });
+}
+
 /** Plain one-line text of a message for quotes: no markers, spoilers stay hidden. */
 function plainPreview(text) {
   return text
@@ -433,9 +451,12 @@ export async function mount(view, ctx) {
       copyBtn.textContent = ok ? t('chat.copied') : t('chat.copyFailed');
       setTimeout(() => { copyBtn.textContent = t('chat.copy'); }, 1500);
     });
+    const pre = h('pre', null, code); // plain text at once, colors a moment later
+    // isConnected is checked inside: wait a tick so the block is already in the list.
+    if (lang) queueMicrotask(() => highlight(pre, lang));
     return h('div', { class: 'chat-armor chat-code' },
       h('div', { class: 'armor-head' }, h('span', { class: 'info' }, lang ? lang.toUpperCase() : 'CODE'), copyBtn),
-      h('pre', null, code));
+      pre);
   }
 
   function armorView(m) {
