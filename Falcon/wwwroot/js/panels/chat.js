@@ -19,6 +19,23 @@ const MAX_LENGTH = 10000; // same as ChatHub.MaxLength on the server
 const ARMOR_RE = /-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)(?:(-----END \1-----)|$)/g;
 const BASE64_LINE = /^[A-Za-z0-9+/=]+$/;
 
+// Telegram-style formatting (the text is stored as typed; only the display changes):
+//   ```code```  or  ```lang \n code ```   a code block with COPY
+//   `code`   ||spoiler||   **bold**   __italic__   ~~strike~~
+// Single * and _ are left alone on purpose: they appear in plain text (snake_case, 2*3).
+const FENCE_RE = /```(?:([\w+#.-]{1,20})\n)?\n?([\s\S]*?)```/g;
+const INLINE_RE = /`([^`\n]+)`|\|\|([\s\S]+?)\|\||\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|~~([\s\S]+?)~~/g;
+
+/** Plain one-line text of a message for quotes: no markers, spoilers stay hidden. */
+function plainPreview(text) {
+  return text
+    .replace(FENCE_RE, '[code] ')
+    .replace(/\|\|[\s\S]+?\|\|/g, '░░░')
+    .replace(/\|\|[\s\S]*$/, '░░░') // a spoiler cut off by the 200-character quote limit
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|~~([\s\S]+?)~~/g, (_, a, b, c) => a ?? b ?? c);
+}
+
 /**
  * Messages sent before multi-line input existed have the armor squeezed into one line
  * (line breaks became spaces), and PGP tools reject that. Put the lines back.
@@ -236,7 +253,17 @@ export async function mount(view, ctx) {
       h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => toggleRules(false) }, t('chat.rule.cancel')),
       ruleNote),
     h('div', { class: 'set-head set-sep' }, `# ${t('chat.media.title')}`),
-    h('div', { class: 'set-media' }, mediaBtn, h('p', { class: 'muted set-hint' }, t('chat.media.hint'))));
+    h('div', { class: 'set-media' }, mediaBtn, h('p', { class: 'muted set-hint' }, t('chat.media.hint'))),
+    // Cheat sheet of the formatting (see INLINE_RE / FENCE_RE).
+    h('div', { class: 'set-head set-sep' }, `# ${t('chat.format.title')}`),
+    h('table', { class: 'md-help' }, h('tbody', null, [
+      ['```code```', t('chat.format.block')],
+      ['`code`', t('chat.format.code')],
+      ['||text||', t('chat.format.spoiler')],
+      ['**text**', t('chat.format.bold')],
+      ['__text__', t('chat.format.italic')],
+      ['~~text~~', t('chat.format.strike')],
+    ].map(([syntax, what]) => h('tr', null, h('td', null, h('code', { class: 'md-code' }, syntax)), h('td', { class: 'muted' }, what))))));
   countVal.addEventListener('input', () => { countOn.checked = true; });
   timeVal.addEventListener('input', () => { timeOn.checked = true; });
 
@@ -339,19 +366,76 @@ export async function mount(view, ctx) {
 
   // Message text: armored blocks (-----BEGIN PGP MESSAGE----- ... -----END ...-----) become
   // a monospace box with a COPY button, the rest keeps its line breaks and gets clickable links.
+  // Code blocks (```) are cut out first - a PGP block or ** inside them stays as typed.
   function messageText(text) {
     const parts = [];
-    const plain = (s) => { if (s) parts.push(h('span', { class: 'msg-text' }, linkify(s))); };
+    let last = 0;
+    for (const m of text.matchAll(FENCE_RE)) {
+      // A block is its own box - drop the line break right before/after it.
+      armorAndText(text.slice(last, m.index).replace(/\n$/, ''), parts);
+      parts.push(codeView(m[1], m[2].replace(/\n$/, '')));
+      last = m.index + m[0].length;
+      if (text[last] === '\n') last++;
+    }
+    armorAndText(text.slice(last), parts);
+    return parts;
+  }
+
+  function armorAndText(text, parts) {
+    const plain = (s) => { if (s) parts.push(h('span', { class: 'msg-text' }, inline(s))); };
     let last = 0;
     for (const m of text.matchAll(ARMOR_RE)) {
-      // The block is its own box - drop the line break right before/after it.
       plain(text.slice(last, m.index).replace(/\n$/, ''));
       parts.push(armorView(m));
       last = m.index + m[0].length;
       if (text[last] === '\n') last++;
     }
     plain(text.slice(last));
-    return parts;
+  }
+
+  // `code`, ||spoiler||, **bold**, __italic__, ~~strike~~ (nested ones work: ||**x**||).
+  function inline(text) {
+    const out = [];
+    let last = 0;
+    for (const m of text.matchAll(INLINE_RE)) {
+      out.push(...linkify(text.slice(last, m.index)));
+      const [, code, spoiler, bold, italic, strike] = m;
+      if (code !== undefined) out.push(h('code', { class: 'md-code' }, code));
+      else if (spoiler !== undefined) out.push(spoilerView(inline(spoiler)));
+      else if (bold !== undefined) out.push(h('strong', null, inline(bold)));
+      else if (italic !== undefined) out.push(h('em', null, inline(italic)));
+      else out.push(h('s', null, inline(strike)));
+      last = m.index + m[0].length;
+    }
+    out.push(...linkify(text.slice(last)));
+    return out;
+  }
+
+  // Hidden until pressed (mouse, tap, or Enter/Space on it). Pressing again hides it.
+  function spoilerView(children) {
+    const el = h('span', { class: 'spoiler', role: 'button', tabindex: '0', title: t('chat.spoiler'),
+      'aria-label': t('chat.spoiler'), 'aria-pressed': 'false' }, children);
+    const toggle = (e) => {
+      e.preventDefault();
+      e.stopPropagation(); // not a click on the message (that would select it)
+      const shown = el.classList.toggle('shown');
+      el.setAttribute('aria-pressed', String(shown));
+    };
+    el.addEventListener('click', toggle);
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') toggle(e); });
+    return el;
+  }
+
+  function codeView(lang, code) {
+    const copyBtn = h('button', { class: 'btn btn-ghost armor-copy', type: 'button' }, t('chat.copy'));
+    copyBtn.addEventListener('click', async () => {
+      const ok = await copyText(code);
+      copyBtn.textContent = ok ? t('chat.copied') : t('chat.copyFailed');
+      setTimeout(() => { copyBtn.textContent = t('chat.copy'); }, 1500);
+    });
+    return h('div', { class: 'chat-armor chat-code' },
+      h('div', { class: 'armor-head' }, h('span', { class: 'info' }, lang ? lang.toUpperCase() : 'CODE'), copyBtn),
+      h('pre', null, code));
   }
 
   function armorView(m) {
@@ -434,7 +518,7 @@ export async function mount(view, ctx) {
   // One-line preview of a message for quotes: "[PGP MESSAGE]" instead of a wall of base64.
   function preview(r) {
     const armor = /-----BEGIN ([A-Z0-9 ]+)-----/.exec(r.text);
-    const text = armor ? `[${armor[1]}]` : r.text.replace(/\s+/g, ' ').trim();
+    const text = armor ? `[${armor[1]}]` : plainPreview(r.text).replace(/\s+/g, ' ').trim();
     if (text) return text.length > 120 ? text.slice(0, 120) + '…' : text;
     return r.files ? `[${t('chat.files', { n: r.files })}]` : '';
   }

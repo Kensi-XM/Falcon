@@ -650,3 +650,17 @@ dialog.help table td:first-child { white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
   .sidebar, .scrim, .account summary .hk { transition: none; }
 }
+
+/* Chat formatting: `code`, ||spoiler||, ```code blocks``` (chat.js inline / codeView). */
+.chat-msg .md-code, .md-help .md-code { font-family: inherit; font-size: .92em; padding: 0 4px; background: var(--code-bg-color); border: 1px solid var(--border); color: var(--accent); }
+.chat-msg strong { color: var(--font-color); font-weight: 700; }
+.chat-msg em { font-style: italic; }
+.chat-msg s { opacity: .7; }
+.spoiler { background: var(--secondary-color); color: transparent; cursor: pointer; padding: 0 2px; user-select: none; transition: background .15s; }
+.spoiler:not(.shown) * { visibility: hidden; }   /* links, code inside stay hidden and unclickable */
+.spoiler:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.spoiler.shown { background: color-mix(in srgb, var(--secondary-color) 18%, transparent); color: inherit; user-select: text; }
+.chat-code .armor-head .info { letter-spacing: 1px; }
+.md-help { font-size: .85em; border-collapse: collapse; }
+.md-help td { padding: 2px 10px 2px 0; border: none; }
+.md-code::before, .md-code::after { content: none !important; }   /* Terminal.css adds backticks around <code> */
