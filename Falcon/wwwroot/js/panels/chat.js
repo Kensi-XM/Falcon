@@ -153,7 +153,18 @@ export async function mount(view, ctx) {
   });
   const fitInput = () => {
     input.style.height = 'auto';
-    input.style.height = `${Math.min(input.scrollHeight + 2, Math.round(window.innerHeight * 0.35))}px`;
+    const border = input.offsetHeight - input.clientHeight; // the real border, not a guess
+    input.style.height = `${Math.min(input.scrollHeight + border, Math.round(window.innerHeight * 0.35))}px`;
+  };
+  // "+" and SEND get exactly the height of a one-line input (its font differs from the buttons',
+  // so they never matched); when the input grows they stay at its bottom (align-items: flex-end).
+  const fitRow = () => {
+    const s = getComputedStyle(input);
+    const line = parseFloat(s.lineHeight) || parseFloat(s.fontSize) * 1.4;
+    const height = line + parseFloat(s.paddingTop) + parseFloat(s.paddingBottom) +
+      parseFloat(s.borderTopWidth) + parseFloat(s.borderBottomWidth);
+    form.style.setProperty('--row-h', `${Math.ceil(height)}px`);
+    fitInput();
   };
   input.value = state.draft.text;
   // While editing, the box holds the edited message - the draft is kept aside and comes back after.
@@ -376,6 +387,8 @@ export async function mount(view, ctx) {
   header.append(tabs, gearBtn);
   card.querySelector('.panel-body').prepend(rules, ruleLine);
   view.append(card);
+  fitRow(); // the phone layout uses a bigger font - measure again when the window changes
+  window.addEventListener('resize', fitRow);
 
   // When the keyboard opens the list gets shorter - keep the newest message in view.
   let keepBottom = false;
@@ -915,6 +928,7 @@ export async function mount(view, ctx) {
     off();
     chat.setViewing(false);
     window.visualViewport?.removeEventListener('resize', onViewport);
+    window.removeEventListener('resize', fitRow);
     document.removeEventListener('keydown', onEsc);
     // Uploads, the draft and the connection stay alive - see chat-session.js.
   };
