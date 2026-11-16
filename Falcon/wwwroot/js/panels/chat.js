@@ -338,8 +338,19 @@ export async function mount(view, ctx) {
     chat.sendVoice(await voiceFileFrom(file));
   });
 
+  // The "this browser can't record - opening the phone's recorder" note: only the first time on
+  // this device, and it goes away by itself after a few seconds.
+  const RECORDER_HINT_KEY = 'falcon.chat.recorderHintShown';
+
   function openRecorderApp() {
-    chat.say(t(`chat.voice.${support}`) + ' ' + t('chat.voice.useApp'), 'muted');
+    let shown = false;
+    try { shown = localStorage.getItem(RECORDER_HINT_KEY) === '1'; } catch { /* storage blocked */ }
+    if (!shown) {
+      const text = `${t(`chat.voice.${support}`)} ${t('chat.voice.useApp')}`;
+      chat.say(text, 'muted');
+      setTimeout(() => { if (state.note.text === text) chat.say(''); }, 6000);
+      try { localStorage.setItem(RECORDER_HINT_KEY, '1'); } catch { /* storage blocked */ }
+    }
     recorderInput.click();
   }
 
