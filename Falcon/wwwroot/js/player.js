@@ -5,10 +5,13 @@
 // - the "now playing" bar (app.js) and every audio card in the chat draw from this state;
 // - on phones the lock screen / headphone buttons control it (Media Session API).
 //
-//   player.play(src, { title, subtitle, seconds, section })  // same src again = pause/resume
-//   const off = player.subscribe(() => ...);                  // redraw on any change
+//   player.play(src, { title, subtitle, seconds, section, cover })  // same src again = pause/resume
+//   player.setQueue([{ src, meta }, ...], index)  // a playlist: plays on to the next track
+//   const off = player.subscribe(() => ...);       // redraw on any change
 
 const SPEED_KEY = 'falcon.chat.voiceSpeed';
+const VOLUME_KEY = 'falcon.player.volume';
+const SHUFFLE_KEY = 'falcon.player.shuffle';
 export const SPEEDS = [1, 1.5, 2];
 
 const audio = new Audio();
@@ -16,11 +19,30 @@ audio.preload = 'none';
 
 export const state = {
   src: null,        // what is loaded (null = nothing, the bar is hidden)
-  meta: null,       // { title, subtitle, seconds (known length), section (menu id) }
+  meta: null,       // { title, subtitle, seconds (known length), section (menu id), cover }
   playing: false,
   error: false,
   speed: loadSpeed(),
+  queue: [],        // [{ src, meta }] - one item when a single track was started
+  index: -1,        // position of the current track in the queue
+  shuffle: loadFlag(SHUFFLE_KEY),
+  volume: loadVolume(),
+  muted: false,
 };
+
+function loadFlag(key) {
+  try { return localStorage.getItem(key) === '1'; } catch { return false; }
+}
+
+function loadVolume() {
+  try {
+    const v = Number(localStorage.getItem(VOLUME_KEY));
+    return localStorage.getItem(VOLUME_KEY) !== null && v >= 0 && v <= 1 ? v : 1;
+  } catch { return 1; }
+}
+
+const applyVolume = () => { audio.volume = state.muted ? 0 : state.volume; };
+applyVolume();
 
 const listeners = new Set();
 let lastEmit = 0;
@@ -59,6 +81,73 @@ export function play(src, meta = {}, startAt = null) {
     if (startAt !== null) { seekFraction(startAt); if (audio.paused) start(); } else toggle();
     return;
   }
+  state.queue = [{ src, meta }];
+  state.index = 0;
+  load(src, meta, startAt);
+}
+
+/** Plays a playlist from the given track; the next ones follow by themselves. */
+export function setQueue(items, index = 0) {
+  if (!items.length) return;
+  const item = items[index];
+  if (state.src === item.src && !state.error) { state.queue = items; state.index = index; toggle(); return; }
+  state.queue = items;
+  state.index = index;
+  load(item.src, item.meta, null);
+}
+
+export const hasNext = () => state.queue.length > 1;
+
+/** Next track (random with shuffle on); false at the end of the playlist. */
+export function next() {
+  const n = state.queue.length;
+  if (n < 2) return false;
+  let i;
+  if (state.shuffle) {
+    do { i = Math.floor(Math.random() * n); } while (i === state.index);
+  } else if (state.index + 1 < n) {
+    i = state.index + 1;
+  } else {
+    return false;
+  }
+  state.index = i;
+  load(state.queue[i].src, state.queue[i].meta, null);
+  return true;
+}
+
+/** Previous track - or back to the start of this one when it has played for a few seconds. */
+export function prev() {
+  if (audio.currentTime > 3 || state.queue.length < 2 || state.index === 0) {
+    audio.currentTime = 0;
+    emit();
+    return;
+  }
+  state.index -= 1;
+  load(state.queue[state.index].src, state.queue[state.index].meta, null);
+}
+
+export function toggleShuffle() {
+  state.shuffle = !state.shuffle;
+  try { localStorage.setItem(SHUFFLE_KEY, state.shuffle ? '1' : '0'); } catch { /* storage blocked */ }
+  emit();
+}
+
+/** Volume 0..1 (remembered on this device). Setting it also unmutes. */
+export function setVolume(volume) {
+  state.volume = Math.max(0, Math.min(1, volume));
+  state.muted = false;
+  try { localStorage.setItem(VOLUME_KEY, String(state.volume)); } catch { /* storage blocked */ }
+  applyVolume();
+  emit();
+}
+
+export function toggleMute() {
+  state.muted = !state.muted;
+  applyVolume();
+  emit();
+}
+
+function load(src, meta, startAt) {
   audio.pause();
   state.src = src;
   state.meta = meta;
@@ -116,6 +205,8 @@ export function close(src) {
   state.meta = null;
   state.playing = false;
   state.error = false;
+  state.queue = [];
+  state.index = -1;
   if ('mediaSession' in navigator) navigator.mediaSession.metadata = null;
   emit();
 }
@@ -136,7 +227,13 @@ audio.addEventListener('loadedmetadata', () => {
   if (pendingSeek !== null) { const f = pendingSeek; pendingSeek = null; seekFraction(f); }
   emit();
 });
-audio.addEventListener('ended', () => { audio.currentTime = 0; state.playing = false; emit(); });
+// End of a track: a playlist goes on with the next one; a single track / the last one stops.
+audio.addEventListener('ended', () => {
+  if (next()) return;
+  audio.currentTime = 0;
+  state.playing = false;
+  emit();
+});
 audio.addEventListener('error', () => { if (state.src) { state.error = true; state.playing = false; emit(); } });
 
 // Lock screen / notification shade / headphone buttons on phones.
@@ -159,4 +256,6 @@ if ('mediaSession' in navigator) {
   on('seekbackward', () => seekBy(-10));
   on('seekforward', () => seekBy(10));
   on('seekto', (d) => { if (Number.isFinite(d.seekTime)) { audio.currentTime = d.seekTime; emit(); } });
+  on('nexttrack', () => next());
+  on('previoustrack', () => prev());
 }

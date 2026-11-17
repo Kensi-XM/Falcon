@@ -56,6 +56,9 @@ public static class ChatQueries
         .Include(m => m.ReplyTo).ThenInclude(r => r!.Attachments);
 }
 
+/// <summary>A track of the MUSIC tab: the file plus where and by whom it was sent.</summary>
+public record MusicTrackDto(AttachmentDto File, long Message, int Room, string User, DateTime Time);
+
 public record ChatRoomDto(int Id, string Name, int? KeepCount, int? KeepMinutes)
 {
     public static ChatRoomDto From(ChatRoom r) => new(r.Id, r.Name, r.KeepCount, r.KeepMinutes);
@@ -331,6 +334,21 @@ public sealed class ChatModule : IFalconModule
                 (entry.ChatMessageId is null && entry.OwnerId != me.UserId()))
                 return Results.NotFound();
             return storage.Serve(http, entry, download == true);
+        });
+
+        // GET /api/chat/music - every music file sent to the chat, newest first (the MUSIC tab:
+        // one playlist of everything, like the old VK). Voice messages are not music.
+        api.MapGet("/music", async (FalconDbContext db) =>
+        {
+            var files = await db.Files
+                .Where(f => f.Scope == FileScope.Chat && f.ChatMessageId != null && f.Status == FileStatus.Ready &&
+                            f.ContentType.StartsWith("audio/") && !f.FileName.StartsWith("voice-"))
+                .Include(f => f.ChatMessage)
+                .OrderByDescending(f => f.ChatMessageId)
+                .Take(1000)
+                .ToListAsync();
+            return files.Select(f => new MusicTrackDto(AttachmentDto.From(f), f.ChatMessage!.Id, f.ChatMessage.RoomId,
+                f.ChatMessage.UserName, f.ChatMessage.TimeUtc));
         });
 
         // GET /api/chat/files/{id}/cover - the cover picture of a music file (same access rule).

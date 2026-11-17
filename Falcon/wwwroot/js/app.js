@@ -161,9 +161,24 @@ function renderNowPlaying() {
     const close = h('button', { class: 'chip-x np-close', type: 'button', 'aria-label': t('player.close'), onclick: () => player.close() }, '×');
     const cover = h('img', { class: 'np-cover', alt: '', hidden: true });
     cover.addEventListener('error', () => { cover.hidden = true; });
-    bar.replaceChildren(play, cover, title, track, time, speed, close);
-    npParts = { play, cover, title, fill, time, speed };
+    // Playlist (MUSIC tab): previous / next track.
+    const prev = h('button', { class: 'vp-play np-skip', type: 'button', 'aria-label': t('player.prev'), onclick: () => player.prev() }, '⏮');
+    const next = h('button', { class: 'vp-play np-skip', type: 'button', 'aria-label': t('player.next'), onclick: () => player.next() }, '⏭');
+    // Volume: the speaker mutes, the slider sets it (remembered; phones use their own buttons).
+    const mute = h('button', { class: 'vp-speed np-mute', type: 'button', 'aria-label': t('player.mute'), onclick: () => player.toggleMute() });
+    const volume = h('input', { class: 'np-volume', type: 'range', min: '0', max: '100', step: '1', 'aria-label': t('player.volume') });
+    volume.addEventListener('input', () => player.setVolume(Number(volume.value) / 100));
+    bar.replaceChildren(prev, play, next, cover, title, track, time, speed, mute, volume, close);
+    npParts = { play, prev, next, cover, title, fill, time, speed, mute, volume };
   }
+
+  const many = player.hasNext();
+  npParts.prev.hidden = npParts.next.hidden = !many;
+  const level = s.muted ? 0 : s.volume;
+  npParts.mute.textContent = level === 0 ? '🔇' : level < 0.5 ? '🔉' : '🔊';
+  npParts.mute.title = t(s.muted ? 'player.unmute' : 'player.mute');
+  if (document.activeElement !== npParts.volume) npParts.volume.value = String(Math.round(level * 100));
+  npParts.volume.style.setProperty('--fill', `${Math.round(level * 100)}%`);
 
   // Cover of a music file (tags) - small, next to the title.
   const coverUrl = s.meta?.cover ?? null;
