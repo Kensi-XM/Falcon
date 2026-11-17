@@ -17,7 +17,7 @@
 import { h } from './dom.js';
 import { t, applyStatic } from './i18n.js';
 
-export function initKeyboard({ modules, navigate, panelHotkeys, nextTheme, toggleLanguage, helpButton }) {
+export function initKeyboard({ modules, navigate, panelHotkeys, globalHotkeys = () => [], nextTheme, toggleLanguage, helpButton }) {
   const help = document.getElementById('help');
   const menu = document.getElementById('menu');
 
@@ -69,6 +69,10 @@ export function initKeyboard({ modules, navigate, panelHotkeys, nextTheme, toggl
     if (e.code === 'KeyT') { e.preventDefault(); nextTheme(); return; }
     if (e.code === 'KeyL') { e.preventDefault(); toggleLanguage(); return; }
 
+    // Keys that work in every section (the music player: K, [ ], , . - = M).
+    const global = globalHotkeys().find((k) => k.code === e.code);
+    if (global) { e.preventDefault(); global.run(); return; }
+
     // Enter on a focused button/link must keep its normal meaning (click).
     if (e.code === 'Enter' && e.target.closest?.('a, button, summary, select, [role="button"]')) return;
 
@@ -107,9 +111,12 @@ export function initKeyboard({ modules, navigate, panelHotkeys, nextTheme, toggl
     ];
 
     const own = panelHotkeys();
+    const everywhere = globalHotkeys().filter((k) => k.label);
     const body = document.getElementById('help-body');
     body.replaceChildren(
       h('table', null, h('tbody', null, rows)),
+      everywhere.length ? h('p', { class: 'info' }, t('help.player')) : null,
+      everywhere.length ? h('table', null, h('tbody', null, everywhere.map((k) => row(k.label.split(' '), k.desc)))) : null,
       own.length ? h('p', { class: 'info' }, t('help.panel')) : null,
       own.length ? h('table', null, h('tbody', null, own.filter((k) => k.label).map((k) => row([k.label], k.desc)))) : null,
       h('p', { class: 'muted' }, t('help.layoutNote')),

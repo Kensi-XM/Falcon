@@ -335,6 +335,20 @@ async function boot() {
     modules: () => me.modules,
     navigate: ctx.navigate,
     panelHotkeys: () => panelHotkeys,
+    // Music player keys, in every section (when not typing). Physical keys, so the same in RU.
+    globalHotkeys: () => {
+      const volume = (step) => player.setVolume(Math.round((player.state.volume + step) * 10) / 10);
+      return [
+        { code: 'KeyK', label: 'K', desc: t('player.keyPlay'), run: () => player.toggle() },
+        { code: 'Comma', label: ', .', desc: t('player.keySeek'), run: () => player.seekBy(-10) },
+        { code: 'Period', label: '', desc: '', run: () => player.seekBy(10) },
+        { code: 'BracketLeft', label: '[ ]', desc: t('player.keyTrack'), run: () => player.prev() },
+        { code: 'BracketRight', label: '', desc: '', run: () => player.next() },
+        { code: 'Minus', label: '- =', desc: t('player.keyVolume'), run: () => volume(-0.1) },
+        { code: 'Equal', label: '', desc: '', run: () => volume(0.1) },
+        { code: 'KeyM', label: 'M', desc: t('player.keyMute'), run: () => player.toggleMute() },
+      ];
+    },
     nextTheme: () => { changeTheme(nextTheme()); refreshPrefControls(); },
     toggleLanguage: () => { const l = setLang(getLang() === 'ru' ? 'en' : 'ru'); changeLanguage(l); },
     helpButton: $('help-btn'),

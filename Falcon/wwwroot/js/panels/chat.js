@@ -627,6 +627,8 @@ export async function mount(view, ctx) {
   // When the keyboard opens the list gets shorter - keep the newest message in view.
   let keepBottom = false;
   input.addEventListener('focus', () => { keepBottom = nearBottom(); setTimeout(() => keepBottom && toBottom(), 350); });
+  // Typing again: the message selected before (its action line) is let go.
+  input.addEventListener('focus', () => deselect());
   const onViewport = () => { if (keepBottom) toBottom(); };
   window.visualViewport?.addEventListener('resize', onViewport);
   const onEsc = (e) => {
