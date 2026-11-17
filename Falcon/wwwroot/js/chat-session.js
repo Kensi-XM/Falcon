@@ -7,9 +7,11 @@
 // The CHAT panel only draws this state and subscribes to changes:
 //   const off = chat.subscribe((event) => ...);
 //   'reset' | 'draft' | 'link' | 'unread' | 'note' | 'rooms' | {type:'message'} | {type:'deleted'}
+//   | {type:'roomJoined', room} | {type:'roomGone', room}
 //
-// Rooms: 1 = main chat, 2 = private chat (auto-delete). All rooms arrive over one connection;
-// state.room is the one on screen.
+// Rooms: 1 = main chat, 2 = private chat (auto-delete), both open to every chat user; more
+// rooms are closed (members only, created by any chat user). The server sends only the rooms
+// one is in, all over one connection; state.room is the one on screen.
 
 import { api, createHub, hubErrorText } from './api.js';
 import { t } from './i18n.js';
@@ -23,7 +25,7 @@ const ROOM_KEY = 'falcon.chat.room';
 export const MAX_ATTACHMENTS = 10;
 
 export const state = {
-  rooms: [],                // [{ id, name, keepCount, keepMinutes }]
+  rooms: [],                // [{ id, name, keepCount, keepMinutes, open, owner, members: [userName] }]
   room: loadRoom(),         // room on screen
   byRoom: {},               // room id -> messages
   unreadByRoom: {},         // room id -> count
@@ -82,6 +84,7 @@ async function connect() {
   hub.on('deleted', onDeleted);
   hub.on('edited', onEdited);
   hub.on('room', onRoom);
+  hub.on('roomGone', onRoomGone);
   hub.on('person', onPerson);
   hub.onreconnecting(() => { setLink('reconnecting'); log('warn', t('hub.reconnecting', { path: '/hubs/chat' })); });
   hub.onreconnected(() => {
@@ -149,7 +152,12 @@ async function loadHistory() {
     for (const m of history.messages) (fresh[m.room] ??= []).push(m);
     const newest = Math.max(0, ...history.messages.map((m) => m.id));
     const byRoom = {};
-    for (const room of new Set([...Object.keys(fresh), ...Object.keys(state.byRoom)])) {
+    // Only rooms I am still in (left / removed while offline: gone).
+    const mine = new Set(state.rooms.map((r) => String(r.id)));
+    for (const key of [...Object.keys(state.unreadByRoom), ...Object.keys(state.mentionByRoom)]) {
+      if (!mine.has(key)) { delete state.unreadByRoom[key]; delete state.mentionByRoom[key]; }
+    }
+    for (const room of new Set([...Object.keys(fresh), ...Object.keys(state.byRoom)].filter((r) => mine.has(r)))) {
       const page = fresh[room] ?? [];
       const known = state.byRoom[room] ?? [];
       const firstOfPage = page[0]?.id ?? Infinity;
@@ -161,6 +169,7 @@ async function loadHistory() {
       if (!older.length) state.moreByRoom[room] = page.length >= HISTORY_PAGE;
     }
     state.byRoom = byRoom;
+    countUnread();
     emit('rooms');
     emit('reset');
   } catch (err) {
@@ -291,11 +300,79 @@ export function setReply(m) {
   emit('draft');
 }
 
+// A room changed (rules, name, members) - or appeared: created, or someone invited me.
 function onRoom(room) {
   const i = state.rooms.findIndex((r) => r.id === room.id);
-  if (i >= 0) state.rooms[i] = room; else state.rooms.push(room);
+  if (i >= 0) state.rooms[i] = room;
+  else {
+    state.rooms.push(room);
+    state.rooms.sort((a, b) => a.id - b.id);
+    fetchRoom(room.id); // its history so far (nothing came with /history)
+    emit({ type: 'roomJoined', room: room.id });
+  }
   emit('rooms');
 }
+
+// Deleted, or I left / was taken out: the room and everything of it disappears here.
+function onRoomGone(id) {
+  if (!state.rooms.some((r) => r.id === id) && !state.byRoom[id]) return;
+  state.rooms = state.rooms.filter((r) => r.id !== id);
+  delete state.byRoom[id];
+  delete state.moreByRoom[id];
+  delete state.unreadByRoom[id];
+  delete state.mentionByRoom[id];
+  if (state.draft.replyTo?.room === id) state.draft.replyTo = null;
+  countUnread();
+  if (state.room === id) {
+    state.room = state.rooms[0]?.id ?? 1;
+    emit('reset');
+  }
+  emit('rooms');
+  emit({ type: 'roomGone', room: id });
+}
+
+async function fetchRoom(room) {
+  try {
+    const page = await api(`/api/chat/older?room=${room}&before=${Number.MAX_SAFE_INTEGER}`);
+    if (!state.rooms.some((r) => r.id === room)) return; // gone meanwhile
+    const current = state.byRoom[room] ?? [];
+    const known = new Set(current.map((m) => m.id));
+    state.byRoom[room] = [...page.messages.filter((m) => !known.has(m.id)), ...current].sort((a, b) => a.id - b.id);
+    state.moreByRoom[room] = page.more;
+    if (room === state.room) emit('reset');
+  } catch (err) {
+    log('err', `chat: ${err.message}`);
+  }
+}
+
+// ---------- closed rooms ----------
+// Each returns null, or the error text (err.* translated).
+
+async function call(method, ...args) {
+  try {
+    await hub.invoke(method, ...args);
+    return null;
+  } catch (err) {
+    return hubErrorText(err);
+  }
+}
+
+/** Creates a closed room (I am its owner) and switches to it. Returns { id } or { error }. */
+export async function createRoom(name, members = []) {
+  try {
+    const id = await hub.invoke('CreateRoom', name, members);
+    setRoom(id);
+    return { id };
+  } catch (err) {
+    return { error: hubErrorText(err) };
+  }
+}
+
+export const renameRoom = (room, name) => call('RenameRoom', room, name);
+export const addMembers = (room, userNames) => call('AddMembers', room, userNames);
+export const removeMember = (room, userName) => call('RemoveMember', room, userName);
+export const leaveRoom = (room) => call('LeaveRoom', room);
+export const deleteRoom = (room) => call('DeleteRoom', room);
 
 function countUnread() {
   state.unread = Object.values(state.unreadByRoom).reduce((a, b) => a + b, 0);

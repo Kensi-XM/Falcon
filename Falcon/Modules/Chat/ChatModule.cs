@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Claims;
 using System.Threading.RateLimiting;
 using Falcon.Data;
@@ -38,6 +39,36 @@ public record ChatMessageDto(long Id, int Room, string User, string Text, DateTi
         m.Attachments.OrderBy(a => a.FileName).Select(AttachmentDto.From).ToArray());
 }
 
+/// <summary>
+/// Who sees which room. Open rooms (1, 2) are for every chat user; closed rooms only for their
+/// members. Everything that shows a room's messages, files or music goes through these.
+/// </summary>
+public static class ChatAccess
+{
+    public static IQueryable<ChatRoom> VisibleRooms(this FalconDbContext db, string userId) =>
+        db.ChatRooms.Where(r => r.Open || db.ChatRoomMembers.Any(m => m.RoomId == r.Id && m.UserId == userId));
+
+    public static Task<bool> CanSeeRoomAsync(this FalconDbContext db, string userId, int room) =>
+        db.VisibleRooms(userId).AnyAsync(r => r.Id == room);
+
+    public static async Task<HashSet<int>> RoomIdsAsync(this FalconDbContext db, string userId,
+        CancellationToken ct = default) =>
+        (await db.VisibleRooms(userId).Select(r => r.Id).ToListAsync(ct)).ToHashSet();
+
+    /// <summary>
+    /// A chat attachment the user may download: a sent one from a room they see, or their own
+    /// upload that has not been sent yet. Null = 404 (no hint that the file exists).
+    /// </summary>
+    public static async Task<FileEntry?> VisibleFileAsync(this FalconDbContext db, Guid id, string? userId)
+    {
+        if (userId is null) return null;
+        var entry = await db.Files.Include(f => f.ChatMessage).FirstOrDefaultAsync(f => f.Id == id);
+        if (entry is null || entry.Scope != FileScope.Chat) return null;
+        if (entry.ChatMessage is null) return entry.OwnerId == userId ? entry : null;
+        return await db.CanSeeRoomAsync(userId, entry.ChatMessage.RoomId) ? entry : null;
+    }
+}
+
 public static class ChatQueries
 {
     /// <summary>Ids of all admins (one small query; admins are a handful of users).</summary>
@@ -47,20 +78,46 @@ public static class ChatQueries
                 where r.Name == FalconRoles.Admin
                 select ur.UserId).ToListAsync()).ToHashSet();
 
-    /// <summary>
-    /// Everyone with access to the chat (admins + the CHAT checkbox), for @mentions and name
-    /// colours. Comes with /history - one request less on Tor.
-    /// </summary>
-    public static async Task<ChatPersonDto[]> PeopleAsync(FalconDbContext db)
+    /// <summary>Ids of everyone with access to the chat (admins + the CHAT checkbox).</summary>
+    public static async Task<HashSet<string>> ChatUserIdsAsync(FalconDbContext db)
     {
         var admins = await AdminIdsAsync(db);
         var granted = await db.UserClaims
             .Where(c => c.ClaimType == FalconClaims.Module && c.ClaimValue == "chat")
             .Select(c => c.UserId)
             .ToListAsync();
-        var ids = admins.Concat(granted).ToHashSet();
+        return admins.Concat(granted).ToHashSet();
+    }
+
+    /// <summary>
+    /// Everyone with access to the chat, for @mentions, name colours and inviting to rooms.
+    /// Comes with /history - one request less on Tor.
+    /// </summary>
+    public static async Task<ChatPersonDto[]> PeopleAsync(FalconDbContext db)
+    {
+        var ids = await ChatUserIdsAsync(db);
         return (await db.Users.Where(u => ids.Contains(u.Id)).OrderBy(u => u.UserName).ToListAsync())
             .Select(u => new ChatPersonDto(u.UserName!, u.DisplayName, u.NickColor))
+            .ToArray();
+    }
+
+    /// <summary>Rooms as the client sees them: closed ones with their owner and members.</summary>
+    public static async Task<ChatRoomDto[]> RoomDtosAsync(FalconDbContext db, IReadOnlyCollection<ChatRoom> rooms)
+    {
+        var closed = rooms.Where(r => !r.Open).Select(r => r.Id).ToList();
+        var members = closed.Count == 0 ? [] : await (
+            from m in db.ChatRoomMembers
+            join u in db.Users on m.UserId equals u.Id
+            where closed.Contains(m.RoomId)
+            orderby m.AddedUtc, u.UserName
+            select new { m.RoomId, u.UserName }).ToListAsync();
+        var ownerIds = rooms.Where(r => r.OwnerId != null).Select(r => r.OwnerId!).Distinct().ToList();
+        var owners = ownerIds.Count == 0 ? [] : await db.Users
+            .Where(u => ownerIds.Contains(u.Id))
+            .ToDictionaryAsync(u => u.Id, u => u.UserName!);
+        return rooms.Select(r => new ChatRoomDto(r.Id, r.Name, r.KeepCount, r.KeepMinutes, r.Open,
+                r.OwnerId is null ? null : owners.GetValueOrDefault(r.OwnerId),
+                members.Where(m => m.RoomId == r.Id).Select(m => m.UserName!).ToArray()))
             .ToArray();
     }
 
@@ -79,32 +136,103 @@ public record ChatOlderDto(ChatMessageDto[] Messages, bool More);
 /// <summary>A track of the MUSIC tab: the file plus where and by whom it was sent.</summary>
 public record MusicTrackDto(AttachmentDto File, long Message, int Room, string User, DateTime Time);
 
-public record ChatRoomDto(int Id, string Name, int? KeepCount, int? KeepMinutes)
-{
-    public static ChatRoomDto From(ChatRoom r) => new(r.Id, r.Name, r.KeepCount, r.KeepMinutes);
-}
+/// <param name="Open">Open to every chat user (no member list).</param>
+/// <param name="Owner">User name of the creator of a closed room (null when gone).</param>
+/// <param name="Members">User names of the members of a closed room; empty for open rooms.</param>
+public record ChatRoomDto(int Id, string Name, int? KeepCount, int? KeepMinutes, bool Open, string? Owner,
+    string[] Members);
 
 /// <summary>Someone who can use the chat: for @mentions and the colour of their name.</summary>
 public record ChatPersonDto(string UserName, string? DisplayName, string? Color);
 
 public record ChatHistoryDto(ChatRoomDto[] Rooms, ChatMessageDto[] Messages, ChatPersonDto[] People);
 
+/// <summary>Messages deleted in one room (sent as "deleted" to that room's members only).</summary>
+public record ChatGone(int Room, long[] Ids);
+
+/// <summary>
+/// SignalR groups per room: every chat connection is in the group of each room it may see, and
+/// room events go to that group only, so a closed room's messages never reach non-members.
+/// The groups of a connection are tracked here (SignalR cannot list them); they are set when
+/// the connection opens, re-set at once when a user's rooms change, and re-checked against the
+/// database every minute (ChatRetentionService), the way HubAccessWatchdog re-checks access.
+/// </summary>
+public sealed class ChatGroups(IHubContext<ChatHub> hub)
+{
+    private sealed class Connection(string userId)
+    {
+        public string UserId { get; } = userId;
+        public HashSet<int> Rooms { get; set; } = [];
+    }
+
+    private readonly ConcurrentDictionary<string, Connection> _connections = new();
+
+    public static string Name(int room) => $"room:{room}";
+
+    public void Connected(string connectionId, string userId) => _connections[connectionId] = new Connection(userId);
+
+    public void Disconnected(string connectionId) => _connections.TryRemove(connectionId, out _);
+
+    /// <summary>Puts one connection into exactly these rooms' groups.</summary>
+    public async Task ApplyAsync(string connectionId, ISet<int> rooms)
+    {
+        if (!_connections.TryGetValue(connectionId, out var c)) return;
+        int[] add, remove;
+        lock (c)
+        {
+            add = rooms.Except(c.Rooms).ToArray();
+            remove = c.Rooms.Except(rooms).ToArray();
+            c.Rooms = [.. rooms];
+        }
+        foreach (var r in remove) await hub.Groups.RemoveFromGroupAsync(connectionId, Name(r));
+        foreach (var r in add) await hub.Groups.AddToGroupAsync(connectionId, Name(r));
+    }
+
+    /// <summary>The user's rooms changed: re-reads them and updates all their open connections.</summary>
+    public async Task SyncUserAsync(FalconDbContext db, string userId, CancellationToken ct = default)
+    {
+        var ids = _connections.Where(kv => kv.Value.UserId == userId).Select(kv => kv.Key).ToArray();
+        if (ids.Length == 0) return;
+        var rooms = await db.RoomIdsAsync(userId, ct);
+        foreach (var id in ids) await ApplyAsync(id, rooms);
+    }
+
+    public async Task SyncAllAsync(FalconDbContext db, CancellationToken ct = default)
+    {
+        foreach (var userId in _connections.Values.Select(c => c.UserId).Distinct().ToArray())
+            await SyncUserAsync(db, userId, ct);
+    }
+}
+
+public static class ChatHubClients
+{
+    public static async Task SendDeletedAsync(this IHubClients<IClientProxy> clients, IEnumerable<ChatGone> gone,
+        CancellationToken ct = default)
+    {
+        foreach (var g in gone)
+            await clients.Group(ChatGroups.Name(g.Room)).SendAsync("deleted", g.Ids, ct);
+    }
+}
+
 /// <summary>
 /// Two-way SignalR hub. The browser calls Send(room, "text", [attachment ids]),
-/// the server saves the message and broadcasts a "message" event to everyone connected.
+/// the server saves the message and broadcasts a "message" event to the room's group.
 /// The author comes from the auth cookie (Context.User), so the name cannot be spoofed.
 /// Attachments are uploaded beforehand via /api/uploads (scope "chat").
 ///
-/// Other events: "edited" (a changed message), "deleted" (message ids that are gone) and
-/// "room" (changed auto-delete rules).
+/// Other events (all to the room's members only): "edited" (a changed message), "deleted"
+/// (message ids that are gone), "room" (a room appeared or changed: rules, name, members) and
+/// "roomGone" (room id: deleted, or the user left / was removed).
 /// </summary>
 [FalconHub("chat")]
-public sealed class ChatHub(FalconDbContext db, FileStorage storage, UserManager<FalconUser> users) : Hub
+public sealed class ChatHub(FalconDbContext db, FileStorage storage, UserManager<FalconUser> users,
+    ChatGroups groups) : Hub
 {
     public const int MaxLength = 10000; // room for PGP messages; same as MAX_LENGTH in chat.js
     public const int MaxAttachments = 10;
     public const int MaxKeepCount = 10000;
     public const int MaxKeepMinutes = 366 * 24 * 60; // a year
+    public const int MaxOwnedRooms = 50;
 
     // Flood protection per user: a burst of 10 messages, then 1 per second.
     private static readonly PartitionedRateLimiter<string> SendLimiter =
@@ -120,6 +248,22 @@ public sealed class ChatHub(FalconDbContext db, FileStorage storage, UserManager
     private string Me => Context.User?.UserId() ?? throw new HubException("AccessDenied");
 
     private bool IsAdmin => Context.User?.IsInRole(FalconRoles.Admin) == true;
+
+    private IClientProxy Room(int room) => Clients.Group(ChatGroups.Name(room));
+
+    public override async Task OnConnectedAsync()
+    {
+        // Registered before the rooms are read: a membership change in between re-syncs it.
+        groups.Connected(Context.ConnectionId, Me);
+        await groups.ApplyAsync(Context.ConnectionId, await db.RoomIdsAsync(Me));
+        await base.OnConnectedAsync();
+    }
+
+    public override Task OnDisconnectedAsync(Exception? exception)
+    {
+        groups.Disconnected(Context.ConnectionId);
+        return base.OnDisconnectedAsync(exception);
+    }
 
     /// <param name="replyTo">Id of the message this one answers (same room), or null.</param>
     public async Task Send(int room, string? text, Guid[]? attachments, long? replyTo)
@@ -138,10 +282,10 @@ public sealed class ChatHub(FalconDbContext db, FileStorage storage, UserManager
             throw new HubException("MessageLength");
         if (attachments.Length > MaxAttachments)
             throw new HubException("TooManyAttachments");
-        if (!await db.ChatRooms.AnyAsync(r => r.Id == room))
-            throw new HubException("NotFound");
 
         var userId = Me;
+        if (!await db.CanSeeRoomAsync(userId, room))
+            throw new HubException("NotFound");
 
         // Only the sender's own, finished, not-yet-sent chat uploads may be attached.
         var files = attachments.Length == 0
@@ -172,19 +316,27 @@ public sealed class ChatHub(FalconDbContext db, FileStorage storage, UserManager
         db.ChatMessages.Add(message);
         await db.SaveChangesAsync();
 
-        await Clients.All.SendAsync("message", ChatMessageDto.From(message, await ChatQueries.AdminIdsAsync(db)));
+        await Room(room).SendAsync("message", ChatMessageDto.From(message, await ChatQueries.AdminIdsAsync(db)));
 
         // "Keep the last N": the new message may push the oldest one out.
-        var gone = await ChatRetention.PurgeAsync(db, storage, room);
-        if (gone.Length > 0) await Clients.All.SendAsync("deleted", gone);
+        await Clients.SendDeletedAsync(await ChatRetention.PurgeAsync(db, storage, room));
+    }
+
+    /// <summary>A message in a room the caller sees (others look like they do not exist).</summary>
+    private async Task<ChatMessageEntity> VisibleMessageAsync(long id, bool details)
+    {
+        var query = details ? db.ChatMessages.WithDetails() : db.ChatMessages;
+        var message = await query.FirstOrDefaultAsync(m => m.Id == id) ?? throw new HubException("NotFound");
+        if (!await db.CanSeeRoomAsync(Me, message.RoomId))
+            throw new HubException("NotFound");
+        return message;
     }
 
     /// <summary>Changes the text of one's own message (attachments stay as they are).</summary>
     public async Task Edit(long id, string? text)
     {
         text = text?.Trim() ?? "";
-        var message = await db.ChatMessages.WithDetails().FirstOrDefaultAsync(m => m.Id == id)
-            ?? throw new HubException("NotFound");
+        var message = await VisibleMessageAsync(id, details: true);
         if (message.UserId != Me)
             throw new HubException("AccessDenied");
         if (text.Length > MaxLength || (text.Length == 0 && message.Attachments.Count == 0))
@@ -194,58 +346,222 @@ public sealed class ChatHub(FalconDbContext db, FileStorage storage, UserManager
         message.Text = text;
         message.EditedUtc = DateTime.UtcNow;
         await db.SaveChangesAsync();
-        await Clients.All.SendAsync("edited", ChatMessageDto.From(message, await ChatQueries.AdminIdsAsync(db)));
+        await Room(message.RoomId).SendAsync("edited", ChatMessageDto.From(message, await ChatQueries.AdminIdsAsync(db)));
     }
 
     /// <summary>
-    /// Deletes a message (with its attachments).
+    /// The "chat.moderate" right (admins have it too). Read from the database, so taking it
+    /// away works at once.
+    /// </summary>
+    private async Task<bool> CanModerateAsync()
+    {
+        if (IsAdmin) return true;
+        var me = await users.FindByIdAsync(Me);
+        return me is not null && (await users.GetClaimsAsync(me))
+            .Any(c => c.Type == FalconClaims.Permission && c.Value == FalconPermissions.ChatModerate);
+    }
+
+    /// <summary>
+    /// Deletes a message (with its attachments), in rooms the caller sees:
     ///   - authors delete their own;
     ///   - admins delete any;
     ///   - users with the "chat.moderate" right delete any, except messages of admins.
-    /// The right is read from the database, so taking it away works at once.
     /// </summary>
     public async Task Delete(long id)
     {
-        var message = await db.ChatMessages.FirstOrDefaultAsync(m => m.Id == id)
-            ?? throw new HubException("NotFound");
+        var message = await VisibleMessageAsync(id, details: false);
         if (message.UserId != Me && !IsAdmin)
         {
-            var me = await users.FindByIdAsync(Me) ?? throw new HubException("AccessDenied");
-            var canModerate = (await users.GetClaimsAsync(me))
-                .Any(c => c.Type == FalconClaims.Permission && c.Value == FalconPermissions.ChatModerate);
-            if (!canModerate || (await ChatQueries.AdminIdsAsync(db)).Contains(message.UserId))
+            if (!await CanModerateAsync() || (await ChatQueries.AdminIdsAsync(db)).Contains(message.UserId))
                 throw new HubException("AccessDenied");
         }
 
         await ChatRetention.DeleteAsync(db, storage, [message]);
-        await Clients.All.SendAsync("deleted", new[] { id });
+        await Room(message.RoomId).SendAsync("deleted", new[] { id });
     }
 
     /// <summary>
-    /// Auto-delete rules of a room; null switches a rule off. Any chat member may change them
-    /// (everyone sees the change in the room header).
+    /// Auto-delete rules of a room; null switches a rule off. Anyone in the room may change
+    /// them (everyone in it sees the change in the room header).
     /// </summary>
     public async Task SetRetention(int room, int? keepCount, int? keepMinutes)
     {
         if (keepCount is < 1 or > MaxKeepCount || keepMinutes is < 1 or > MaxKeepMinutes)
             throw new HubException("RetentionInvalid");
-        var r = await db.ChatRooms.FindAsync(room) ?? throw new HubException("NotFound");
+        var r = await db.VisibleRooms(Me).FirstOrDefaultAsync(x => x.Id == room) ?? throw new HubException("NotFound");
 
         r.KeepCount = keepCount;
         r.KeepMinutes = keepMinutes;
         await db.SaveChangesAsync();
-        await Clients.All.SendAsync("room", ChatRoomDto.From(r));
+        await BroadcastRoomAsync(r);
 
-        var gone = await ChatRetention.PurgeAsync(db, storage, room);
-        if (gone.Length > 0) await Clients.All.SendAsync("deleted", gone);
+        await Clients.SendDeletedAsync(await ChatRetention.PurgeAsync(db, storage, room));
+    }
+
+    // ---------- closed rooms ----------
+
+    private static string CleanName(string? name)
+    {
+        name = string.Join(' ', (name ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (name.Length is 0 or > ChatRoom.MaxNameLength || name.Any(char.IsControl))
+            throw new HubException("RoomName");
+        return name;
+    }
+
+    /// <summary>Ids of these chat users (by user name); anyone without CHAT access is an error.</summary>
+    private async Task<HashSet<string>> ChatUsersAsync(IEnumerable<string>? userNames)
+    {
+        var names = (userNames ?? []).Where(n => !string.IsNullOrWhiteSpace(n))
+            .Select(n => users.NormalizeName(n.Trim())).Distinct().ToList();
+        if (names.Count == 0) return [];
+        var allowed = await ChatQueries.ChatUserIdsAsync(db);
+        var found = await db.Users.Where(u => names.Contains(u.NormalizedUserName!)).Select(u => u.Id).ToListAsync();
+        if (found.Count != names.Count || !found.All(allowed.Contains))
+            throw new HubException("UserNotFound");
+        return found.ToHashSet();
+    }
+
+    /// <summary>A closed room the caller is in and may manage (its owner, or a moderator).</summary>
+    private async Task<ChatRoom> ManagedRoomAsync(int room)
+    {
+        var r = await db.VisibleRooms(Me).FirstOrDefaultAsync(x => x.Id == room) ?? throw new HubException("NotFound");
+        if (r.Open) throw new HubException("RoomOpen");
+        if (r.OwnerId != Me && !await CanModerateAsync())
+            throw new HubException("AccessDenied");
+        return r;
+    }
+
+    private async Task BroadcastRoomAsync(ChatRoom r) =>
+        await Room(r.Id).SendAsync("room", (await ChatQueries.RoomDtosAsync(db, [r]))[0]);
+
+    private async Task SyncAsync(IEnumerable<string> userIds)
+    {
+        foreach (var id in userIds.Distinct()) await groups.SyncUserAsync(db, id);
+    }
+
+    /// <summary>Creates a closed room with the caller as owner and member. Returns its id.</summary>
+    public async Task<int> CreateRoom(string? name, string[]? members)
+    {
+        name = CleanName(name);
+        var me = Me;
+        if (await db.ChatRooms.CountAsync(r => r.OwnerId == me) >= MaxOwnedRooms)
+            throw new HubException("TooManyRooms");
+        var ids = await ChatUsersAsync(members);
+        ids.Add(me);
+
+        // Room ids are not auto-generated (1 and 2 are seeded): take the next free one;
+        // two rooms created at the same moment collide on the key - try again.
+        for (var attempt = 0; ; attempt++)
+        {
+            var id = (await db.ChatRooms.MaxAsync(r => (int?)r.Id) ?? 0) + 1;
+            var room = new ChatRoom { Id = id, Name = name, OwnerId = me };
+            var now = DateTime.UtcNow;
+            db.ChatRooms.Add(room);
+            db.ChatRoomMembers.AddRange(ids.Select(u => new ChatRoomMember { RoomId = id, UserId = u, AddedUtc = now }));
+            try
+            {
+                await db.SaveChangesAsync();
+            }
+            catch (DbUpdateException) when (attempt < 3)
+            {
+                db.ChangeTracker.Clear();
+                continue;
+            }
+            await SyncAsync(ids);
+            await BroadcastRoomAsync(room);
+            return id;
+        }
+    }
+
+    public async Task RenameRoom(int room, string? name)
+    {
+        var r = await ManagedRoomAsync(room);
+        r.Name = CleanName(name);
+        await db.SaveChangesAsync();
+        await BroadcastRoomAsync(r);
+    }
+
+    /// <summary>Invites chat users (by user name) into a closed room.</summary>
+    public async Task AddMembers(int room, string[]? userNames)
+    {
+        var r = await ManagedRoomAsync(room);
+        var ids = await ChatUsersAsync(userNames);
+        var present = await db.ChatRoomMembers.Where(m => m.RoomId == room).Select(m => m.UserId).ToListAsync();
+        var added = ids.Except(present).ToList();
+        if (added.Count == 0) return;
+        var now = DateTime.UtcNow;
+        db.ChatRoomMembers.AddRange(added.Select(u => new ChatRoomMember { RoomId = room, UserId = u, AddedUtc = now }));
+        await db.SaveChangesAsync();
+        await SyncAsync(added); // first into the group, then the event: the new members get the room too
+        await BroadcastRoomAsync(r);
+    }
+
+    /// <summary>Takes someone out of a closed room (oneself: same as LeaveRoom).</summary>
+    public async Task RemoveMember(int room, string? userName)
+    {
+        var target = await users.FindByNameAsync(userName?.Trim() ?? "");
+        if (target?.Id == Me)
+        {
+            await LeaveRoom(room);
+            return;
+        }
+        var r = await ManagedRoomAsync(room);
+        var member = target is null ? null
+            : await db.ChatRoomMembers.FirstOrDefaultAsync(m => m.RoomId == room && m.UserId == target.Id);
+        if (member is null) throw new HubException("UserNotFound");
+
+        db.ChatRoomMembers.Remove(member);
+        if (r.OwnerId == member.UserId) r.OwnerId = Me; // a moderator took the owner out
+        await db.SaveChangesAsync();
+        await SyncAsync([member.UserId]); // out of the group before anything else is said in the room
+        await Clients.User(member.UserId).SendAsync("roomGone", room);
+        await BroadcastRoomAsync(r);
+    }
+
+    /// <summary>
+    /// Leaves a closed room. The owner's role passes to the longest-standing member; the last
+    /// one out deletes the room with its history.
+    /// </summary>
+    public async Task LeaveRoom(int room)
+    {
+        var me = Me;
+        var r = await db.VisibleRooms(me).FirstOrDefaultAsync(x => x.Id == room) ?? throw new HubException("NotFound");
+        if (r.Open) throw new HubException("RoomOpen");
+        var member = await db.ChatRoomMembers.FirstAsync(m => m.RoomId == room && m.UserId == me);
+        var next = await db.ChatRoomMembers
+            .Where(m => m.RoomId == room && m.UserId != me)
+            .OrderBy(m => m.AddedUtc).ThenBy(m => m.UserId)
+            .FirstOrDefaultAsync();
+        if (next is null)
+        {
+            await DeleteRoomCoreAsync(r);
+            return;
+        }
+
+        db.ChatRoomMembers.Remove(member);
+        if (r.OwnerId == me || r.OwnerId is null) r.OwnerId = next.UserId;
+        await db.SaveChangesAsync();
+        await SyncAsync([me]);
+        await Clients.User(me).SendAsync("roomGone", room);
+        await BroadcastRoomAsync(r);
+    }
+
+    /// <summary>Deletes a closed room with all its messages and files (owner or moderator).</summary>
+    public async Task DeleteRoom(int room) => await DeleteRoomCoreAsync(await ManagedRoomAsync(room));
+
+    private async Task DeleteRoomCoreAsync(ChatRoom r)
+    {
+        var members = await ChatRetention.DeleteRoomAsync(db, storage, r);
+        await Room(r.Id).SendAsync("roomGone", r.Id);
+        await SyncAsync(members);
     }
 }
 
 /// <summary>Removes messages (and their attachment files) by the rooms' auto-delete rules.</summary>
 public static class ChatRetention
 {
-    /// <summary>Applies the rules of one room (or all) and returns the ids of deleted messages.</summary>
-    public static async Task<long[]> PurgeAsync(FalconDbContext db, FileStorage storage, int? roomId = null,
+    /// <summary>Applies the rules of one room (or all) and returns the deleted messages per room.</summary>
+    public static async Task<List<ChatGone>> PurgeAsync(FalconDbContext db, FileStorage storage, int? roomId = null,
         CancellationToken ct = default)
     {
         var rooms = await db.ChatRooms
@@ -267,7 +583,7 @@ public static class ChatRetention
 
         doomed = doomed.DistinctBy(m => m.Id).ToList();
         if (doomed.Count > 0) await DeleteAsync(db, storage, doomed, ct);
-        return doomed.Select(m => m.Id).ToArray();
+        return doomed.GroupBy(m => m.RoomId).Select(g => new ChatGone(g.Key, g.Select(m => m.Id).ToArray())).ToList();
     }
 
     public static async Task DeleteAsync(FalconDbContext db, FileStorage storage, List<ChatMessageEntity> messages,
@@ -280,10 +596,26 @@ public static class ChatRetention
         await db.SaveChangesAsync(ct);
         foreach (var f in files) storage.DeleteData(f.Id);
     }
+
+    /// <summary>Deletes a closed room, its messages and files. Returns the ids of its (former) members.</summary>
+    public static async Task<List<string>> DeleteRoomAsync(FalconDbContext db, FileStorage storage, ChatRoom room,
+        CancellationToken ct = default)
+    {
+        var members = await db.ChatRoomMembers.Where(m => m.RoomId == room.Id).Select(m => m.UserId).ToListAsync(ct);
+        var messages = await db.ChatMessages.Where(m => m.RoomId == room.Id).ToListAsync(ct);
+        if (messages.Count > 0) await DeleteAsync(db, storage, messages, ct);
+        db.ChatRooms.Remove(room); // members go with it (cascade)
+        await db.SaveChangesAsync(ct);
+        return members;
+    }
 }
 
-/// <summary>Every minute: deletes messages that got too old (the count rule runs on every send).</summary>
-public sealed class ChatRetentionService(IServiceScopeFactory scopes, FileStorage storage,
+/// <summary>
+/// Every minute: deletes messages that got too old (the count rule runs on every send),
+/// deletes closed rooms whose last member was deleted by the admin, and re-checks the room
+/// groups of every open connection.
+/// </summary>
+public sealed class ChatRetentionService(IServiceScopeFactory scopes, FileStorage storage, ChatGroups groups,
     IHubContext<ChatHub> hub, ILogger<ChatRetentionService> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -297,8 +629,14 @@ public sealed class ChatRetentionService(IServiceScopeFactory scopes, FileStorag
                 {
                     using var scope = scopes.CreateScope();
                     var db = scope.ServiceProvider.GetRequiredService<FalconDbContext>();
-                    var gone = await ChatRetention.PurgeAsync(db, storage, null, stoppingToken);
-                    if (gone.Length > 0) await hub.Clients.All.SendAsync("deleted", gone, stoppingToken);
+                    await hub.Clients.SendDeletedAsync(await ChatRetention.PurgeAsync(db, storage, null, stoppingToken), stoppingToken);
+
+                    var empty = await db.ChatRooms
+                        .Where(r => !r.Open && !db.ChatRoomMembers.Any(m => m.RoomId == r.Id))
+                        .ToListAsync(stoppingToken);
+                    foreach (var r in empty) await ChatRetention.DeleteRoomAsync(db, storage, r, stoppingToken);
+
+                    await groups.SyncAllAsync(db, stoppingToken);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -322,15 +660,17 @@ public sealed class ChatModule : IFalconModule
 
     public void AddServices(IServiceCollection services, IConfiguration configuration)
     {
+        services.AddSingleton<ChatGroups>();
         services.AddHostedService<ChatRetentionService>();
     }
 
     public void MapEndpoints(RouteGroupBuilder api)
     {
-        // GET /api/chat/history - the rooms and the last 100 messages of each (one request: Tor is slow).
-        api.MapGet("/history", async (FalconDbContext db) =>
+        // GET /api/chat/history - the caller's rooms and the last 100 messages of each, plus the
+        // chat's people (one request: Tor is slow).
+        api.MapGet("/history", async (ClaimsPrincipal me, FalconDbContext db) =>
         {
-            var rooms = await db.ChatRooms.OrderBy(r => r.Id).ToListAsync();
+            var rooms = await db.VisibleRooms(me.UserId()!).OrderBy(r => r.Id).ToListAsync();
             var messages = new List<ChatMessageEntity>();
             foreach (var r in rooms)
             {
@@ -343,27 +683,25 @@ public sealed class ChatModule : IFalconModule
             }
             var admins = await ChatQueries.AdminIdsAsync(db);
             return new ChatHistoryDto(
-                rooms.Select(ChatRoomDto.From).ToArray(),
+                await ChatQueries.RoomDtosAsync(db, rooms),
                 messages.OrderBy(m => m.Id).Select(m => ChatMessageDto.From(m, admins)).ToArray(),
                 await ChatQueries.PeopleAsync(db));
         });
 
         // GET /api/chat/files/{id}/content[?download=true] - an attachment.
-        // Visible to all chat users once sent; before that only to the uploader.
+        // Visible to the room's users once sent; before that only to the uploader.
         api.MapGet("/files/{id:guid}/content", async (Guid id, bool? download, HttpContext http,
             ClaimsPrincipal me, FalconDbContext db, FileStorage storage) =>
-        {
-            var entry = await db.Files.FindAsync(id);
-            if (entry is null || entry.Scope != FileScope.Chat ||
-                (entry.ChatMessageId is null && entry.OwnerId != me.UserId()))
-                return Results.NotFound();
-            return storage.Serve(http, entry, download == true);
-        });
+            await db.VisibleFileAsync(id, me.UserId()) is { } entry
+                ? storage.Serve(http, entry, download == true)
+                : Results.NotFound());
 
         // GET /api/chat/older?room=1&before=250 - the 100 messages of a room before that id
         // (scrolling up loads the history page by page; the first page comes with /history).
-        api.MapGet("/older", async (int room, long before, FalconDbContext db) =>
+        api.MapGet("/older", async (int room, long before, ClaimsPrincipal me, FalconDbContext db) =>
         {
+            if (!await db.CanSeeRoomAsync(me.UserId()!, room))
+                return Results.NotFound();
             const int page = 100;
             var older = await db.ChatMessages
                 .Where(m => m.RoomId == room && m.Id < before)
@@ -372,18 +710,20 @@ public sealed class ChatModule : IFalconModule
                 .Take(page + 1) // one extra = "there is more"
                 .ToListAsync();
             var admins = await ChatQueries.AdminIdsAsync(db);
-            return new ChatOlderDto(
+            return Results.Ok(new ChatOlderDto(
                 older.Take(page).OrderBy(m => m.Id).Select(m => ChatMessageDto.From(m, admins)).ToArray(),
-                older.Count > page);
+                older.Count > page));
         });
 
-        // GET /api/chat/music - every music file sent to the chat, newest first (the MUSIC tab:
-        // one playlist of everything, like the old VK). Voice messages are not music.
-        api.MapGet("/music", async (FalconDbContext db) =>
+        // GET /api/chat/music - every music file sent to the rooms the caller sees, newest first
+        // (the MUSIC tab: one playlist of everything, like the old VK). Voice messages are not music.
+        api.MapGet("/music", async (ClaimsPrincipal me, FalconDbContext db) =>
         {
+            var rooms = db.VisibleRooms(me.UserId()!).Select(r => r.Id);
             var files = await db.Files
                 .Where(f => f.Scope == FileScope.Chat && f.ChatMessageId != null && f.Status == FileStatus.Ready &&
-                            f.ContentType.StartsWith("audio/") && !f.FileName.StartsWith("voice-"))
+                            f.ContentType.StartsWith("audio/") && !f.FileName.StartsWith("voice-") &&
+                            rooms.Contains(f.ChatMessage!.RoomId))
                 .Include(f => f.ChatMessage)
                 .OrderByDescending(f => f.ChatMessageId)
                 .Take(1000)
@@ -395,13 +735,9 @@ public sealed class ChatModule : IFalconModule
         // GET /api/chat/files/{id}/cover - the cover picture of a music file (same access rule).
         api.MapGet("/files/{id:guid}/cover", async (Guid id, HttpContext http,
             ClaimsPrincipal me, FalconDbContext db, FileStorage storage) =>
-        {
-            var entry = await db.Files.FindAsync(id);
-            if (entry is null || entry.Scope != FileScope.Chat ||
-                (entry.ChatMessageId is null && entry.OwnerId != me.UserId()))
-                return Results.NotFound();
-            return storage.ServeCover(http, entry);
-        });
+            await db.VisibleFileAsync(id, me.UserId()) is { } entry
+                ? storage.ServeCover(http, entry)
+                : Results.NotFound());
     }
 
     public void MapHubs(IEndpointRouteBuilder app, string policy)

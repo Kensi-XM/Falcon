@@ -78,7 +78,15 @@ namespace Falcon.Data.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("Open")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("OwnerId")
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("OwnerId");
 
                     b.ToTable("ChatRooms");
 
@@ -86,15 +94,35 @@ namespace Falcon.Data.Migrations
                         new
                         {
                             Id = 1,
-                            Name = "main"
+                            Name = "main",
+                            Open = true
                         },
                         new
                         {
                             Id = 2,
                             KeepCount = 50,
                             KeepMinutes = 1440,
-                            Name = "private"
+                            Name = "private",
+                            Open = true
                         });
+                });
+
+            modelBuilder.Entity("Falcon.Data.ChatRoomMember", b =>
+                {
+                    b.Property<int>("RoomId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("AddedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("RoomId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("ChatRoomMembers");
                 });
 
             modelBuilder.Entity("Falcon.Data.FalconUser", b =>
@@ -374,6 +402,29 @@ namespace Falcon.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("ReplyTo");
+                });
+
+            modelBuilder.Entity("Falcon.Data.ChatRoom", b =>
+                {
+                    b.HasOne("Falcon.Data.FalconUser", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.SetNull);
+                });
+
+            modelBuilder.Entity("Falcon.Data.ChatRoomMember", b =>
+                {
+                    b.HasOne("Falcon.Data.ChatRoom", null)
+                        .WithMany()
+                        .HasForeignKey("RoomId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Falcon.Data.FalconUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Falcon.Data.FileEntry", b =>

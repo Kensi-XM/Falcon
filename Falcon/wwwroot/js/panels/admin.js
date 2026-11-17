@@ -5,7 +5,7 @@ import { h, panel } from '../dom.js';
 export async function mount(view, ctx) {
   const { t } = ctx;
   const modules = await ctx.api('/api/admin/modules'); // [{ id, title }]
-  // Extra rights inside sections, e.g. "CHAT: DELETE ANY" (other people's messages, never an admin's).
+  // Extra rights inside sections, e.g. "CHAT: MODERATE" (delete other people's messages, never an admin's; manage room members).
   const perms = await ctx.api('/api/admin/permissions'); // [{ id, title }]
   const tbody = h('tbody');
   const status = h('p', { class: 'muted', 'aria-live': 'polite' });

@@ -15,6 +15,7 @@ public class FalconDbContext(DbContextOptions<FalconDbContext> options)
     public DbSet<FileEntry> Files => Set<FileEntry>();
     public DbSet<ChatMessageEntity> ChatMessages => Set<ChatMessageEntity>();
     public DbSet<ChatRoom> ChatRooms => Set<ChatRoom>();
+    public DbSet<ChatRoomMember> ChatRoomMembers => Set<ChatRoomMember>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -58,9 +59,19 @@ public class FalconDbContext(DbContextOptions<FalconDbContext> options)
         {
             r.Property(x => x.Id).ValueGeneratedNever();
             r.Property(x => x.Name).HasMaxLength(32);
+            r.HasOne<FalconUser>().WithMany().HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.SetNull);
             r.HasData(
-                new ChatRoom { Id = ChatRoom.Main, Name = "main" },
-                new ChatRoom { Id = ChatRoom.Private, Name = "private", KeepCount = 50, KeepMinutes = 24 * 60 });
+                new ChatRoom { Id = ChatRoom.Main, Name = "main", Open = true },
+                new ChatRoom { Id = ChatRoom.Private, Name = "private", Open = true, KeepCount = 50, KeepMinutes = 24 * 60 });
+        });
+
+        builder.Entity<ChatRoomMember>(m =>
+        {
+            m.HasKey(x => new { x.RoomId, x.UserId });
+            m.HasIndex(x => x.UserId);
+            m.Property(x => x.AddedUtc).HasConversion(UtcConverter);
+            m.HasOne<ChatRoom>().WithMany().HasForeignKey(x => x.RoomId).OnDelete(DeleteBehavior.Cascade);
+            m.HasOne<FalconUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 

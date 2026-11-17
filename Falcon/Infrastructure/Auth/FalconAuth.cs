@@ -25,12 +25,12 @@ public static class FalconClaims
 /// </summary>
 public static class FalconPermissions
 {
-    /// <summary>Delete other people's chat messages (but never an admin's).</summary>
+    /// <summary>Delete other people's chat messages (but never an admin's) and manage the members of closed rooms one belongs to.</summary>
     public const string ChatModerate = "chat.moderate";
 
     public static readonly (string Id, string Title)[] All =
     [
-        (ChatModerate, "CHAT: DELETE ANY"),
+        (ChatModerate, "CHAT: MODERATE"),
     ];
 }
 

@@ -1,4 +1,4 @@
-// MUSIC: every music file ever sent to the chat in one playlist (like the old VK).
+// MUSIC: every music file sent to the chat rooms one is in, as one playlist (like the old VK).
 // Search, play all, shuffle. A click plays that track and the following ones go on by themselves
 // (player.js queue) - also in other sections, with the "now playing" bar on top.
 // Voice messages are not music. New music sent to the chat (or deleted) updates the list.
@@ -121,7 +121,7 @@ export async function mount(view, ctx) {
   };
   const offChat = chat.subscribe((event) => {
     if (event?.type === 'message' && event.message.attachments?.some((a) => a.kind === 'audio')) reloadSoon();
-    else if (event?.type === 'deleted') reloadSoon();
+    else if (event?.type === 'deleted' || event?.type === 'roomGone' || event?.type === 'roomJoined') reloadSoon();
   });
 
   ctx.hotkeys([

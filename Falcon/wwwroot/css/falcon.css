@@ -299,12 +299,15 @@ body { background: var(--background-color); }
 .chat-armor pre { margin: 0; padding: 6px 8px; max-height: 240px; overflow: auto; white-space: pre; font-size: .85em; line-height: 1.35; user-select: all; }
 .chat-att { margin: 4px 0 6px; }
 .chat-att .att-load { display: block; margin-bottom: 2px; padding: 2px 10px; }
-/* CHAT header: CHAT [MAIN] [PRIVATE] ........ [⚙] - one line, also on phones. */
+/* CHAT header: CHAT [MAIN] [PRIVATE] [~room] [+] ........ [⚙] - one line, also on phones. */
 .chat-card > header { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
 .chat-rooms { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .chat-room { padding: 0 8px; font-size: .85em; border: 1px solid transparent; white-space: nowrap; }
 .chat-room.active { border-color: var(--accent); color: var(--accent); }
 .chat-room .badge { margin-left: 6px; padding: 0 5px; background: var(--accent); color: var(--invert-font-color); font-size: .8em; }
+.chat-room.closed::before { content: "~"; opacity: .6; margin-right: 3px; }
+.chat-room-new { opacity: .7; }
+.chat-room-new:hover, .chat-room-new.active { opacity: 1; border-color: var(--accent); }
 .chat-gear { margin-left: auto; padding: 0 8px; border: 1px solid transparent; font-size: 1.05em; line-height: 1.4; }
 .chat-gear.active { border-color: var(--accent); color: var(--accent); }
 /* "> auto-delete: last 50 / 1 d" under the header (only when the room has rules). */
@@ -324,6 +327,12 @@ body { background: var(--background-color); }
 .chat-rules .num, .chat-rules select { width: auto; display: inline-block; margin: 0; padding: 2px 6px; }
 .chat-rules .num { width: 5.5em; }
 .chat-rules-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.chat-rules .set-members { display: flex; flex-direction: column; gap: 8px; border-bottom: 1px dashed var(--border); padding-bottom: 8px; }
+.chat-rules .set-members[hidden], .chat-rules-actions[hidden] { display: none; }
+.member-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.member-chip .chip-pad { width: 2px; }
+.chat-rules .room-name, .chat-new-room input { margin: 0; padding: 2px 6px; width: auto; flex: 1 1 10em; max-width: 22em; }
+.btn.danger { border-color: var(--err); color: var(--err); }
 /* Message actions: tap a message -> "> [COPY] [DELETE] [×]" under it. */
 .chat-msg { cursor: default; border-left: 2px solid transparent; padding-left: 6px; }
 .chat-msg.selected { border-left-color: var(--accent); background: var(--code-bg-color); }

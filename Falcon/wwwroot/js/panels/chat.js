@@ -557,9 +557,10 @@ export async function mount(view, ctx) {
   card.classList.add('chat-card');
 
   // ---------- rooms + settings ----------
-  // Header: CHAT [MAIN] [PRIVATE 3] ........ [⚙]
+  // Header: CHAT [MAIN] [PRIVATE 3] [friends] [+] ........ [⚙]   (+ = new closed room)
   // Under it, only when the room has rules: "> auto-delete: last 50 / 1 d" (tap = settings).
-  // ⚙ opens the settings box: this room's auto-delete rules + photo/video autoload.
+  // ⚙ opens the settings box: members of a closed room, this room's auto-delete rules,
+  // photo/video autoload.
   const tabs = h('div', { class: 'chat-rooms', role: 'tablist' });
   const gearBtn = h('button', {
     class: 'btn btn-ghost chat-gear', type: 'button', title: t('chat.settings'),
@@ -568,7 +569,50 @@ export async function mount(view, ctx) {
   const ruleLine = h('button', { class: 'chat-rule-line', type: 'button', hidden: true, onclick: () => toggleRules(true) });
   const rules = h('form', { class: 'chat-rules', hidden: true, onsubmit: saveRules });
   const roomOf = (id = state.room) => state.rooms.find((r) => r.id === id);
-  const roomName = (r) => t(`chat.room.${r.name}`) || r.name.toUpperCase();
+  // Open rooms have translated names; closed ones are named by their creator.
+  const roomName = (r) => (r.open === false ? r.name : t(`chat.room.${r.name}`));
+  // Members of a closed room are managed by its owner and by moderators (the server checks the same).
+  const canManage = (r) => r && !r.open && (r.owner === ctx.me.userName || ctx.me.isAdmin ||
+    (ctx.me.perms ?? []).includes('chat.moderate'));
+
+  // "+" after the tabs: a new closed room (name; members are invited in ⚙ afterwards).
+  const newRoomBtn = h('button', {
+    class: 'btn btn-ghost chat-room chat-room-new', type: 'button', title: t('chat.newRoom.title'),
+    'aria-label': t('chat.newRoom.title'), 'aria-expanded': 'false', onclick: () => toggleNewRoom(),
+  }, '+');
+  const newRoomName = h('input', { type: 'text', maxlength: '32', placeholder: t('chat.newRoom.name'),
+    'aria-label': t('chat.newRoom.name'), autocomplete: 'off', writingsuggestions: 'false' });
+  const newRoomNote = h('span', { class: 'muted' });
+  const newRoom = h('form', { class: 'chat-rules chat-new-room', hidden: true, onsubmit: createRoom },
+    h('div', { class: 'set-head' }, `# ${t('chat.newRoom.title')}`),
+    h('p', { class: 'muted set-hint' }, t('chat.newRoom.hint')),
+    newRoomName,
+    h('div', { class: 'chat-rules-actions' },
+      h('button', { class: 'btn btn-primary', type: 'submit' }, t('chat.newRoom.create')),
+      h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => toggleNewRoom(false) }, t('chat.rule.cancel')),
+      newRoomNote));
+
+  function toggleNewRoom(open = newRoom.hidden) {
+    newRoom.hidden = !open;
+    newRoomBtn.classList.toggle('active', open);
+    newRoomBtn.setAttribute('aria-expanded', String(open));
+    if (!open) return;
+    toggleRules(false);
+    newRoomName.value = '';
+    newRoomNote.textContent = '';
+    newRoomName.focus();
+  }
+
+  async function createRoom(e) {
+    e.preventDefault();
+    const name = newRoomName.value.trim();
+    if (!name) { newRoomName.focus(); return; }
+    const result = await chat.createRoom(name);
+    if (result.error) { newRoomNote.textContent = result.error; newRoomNote.className = 'err'; return; }
+    toggleNewRoom(false);
+    toggleRules(true); // straight to the members: invite people
+    memberPick.focus();
+  }
 
   function ruleText(r) {
     const parts = [];
@@ -588,11 +632,13 @@ export async function mount(view, ctx) {
       const unread = state.unreadByRoom[r.id] ?? 0;
       const active = r.id === state.room;
       return h('button', {
-        class: `btn btn-ghost chat-room${active ? ' active' : ''}`, type: 'button', role: 'tab',
-        'aria-selected': String(active), onclick: () => { toggleRules(false); chat.setRoom(r.id); },
+        class: `btn btn-ghost chat-room${active ? ' active' : ''}${r.open === false ? ' closed' : ''}`, type: 'button', role: 'tab',
+        'aria-selected': String(active), title: r.open === false ? `${r.name} — ${r.members.join(', ')}` : '',
+        onclick: () => { toggleRules(false); chat.setRoom(r.id); },
       }, roomName(r), unread ? h('span', { class: 'badge' }, `${state.mentionByRoom[r.id] ? '@' : ''}${unread > 99 ? '99+' : unread}`) : '');
-    }));
+    }), newRoomBtn);
     const r = roomOf();
+    if (!rules.hidden) renderMembers();
     const active = Boolean(r?.keepCount || r?.keepMinutes);
     ruleLine.hidden = !active || !rules.hidden;
     ruleLine.textContent = `> ${ruleText(r).toLowerCase()}`;
@@ -616,6 +662,74 @@ export async function mount(view, ctx) {
   // Photo/video autoload switch (remembered per device).
   let autoMedia = loadAutoMedia();
   const mediaBtn = h('button', { class: 'btn btn-ghost media-toggle', type: 'button', onclick: toggleMedia });
+  // Members of a closed room: chips (× = take out), invite from the chat's people, rename,
+  // leave, delete. Hidden for the open rooms.
+  const memberBox = h('div', { class: 'set-members', hidden: true });
+  const memberList = h('div', { class: 'member-list' });
+  const memberPick = h('select', { 'aria-label': t('chat.members.pick') });
+  const inviteBtn = h('button', { class: 'btn btn-ghost', type: 'button', onclick: invite }, t('chat.members.invite'));
+  const renameInput = h('input', { type: 'text', maxlength: '32', class: 'room-name', 'aria-label': t('chat.members.rename'),
+    autocomplete: 'off', writingsuggestions: 'false' });
+  const renameBtn = h('button', { class: 'btn btn-ghost', type: 'button', onclick: rename }, t('chat.members.rename'));
+  const leaveBtn = h('button', { class: 'btn btn-ghost', type: 'button', onclick: leave }, t('chat.members.leave'));
+  const dropBtn = h('button', { class: 'btn btn-ghost danger', type: 'button', onclick: drop }, t('chat.members.delete'));
+  const memberNote = h('span', { class: 'muted' });
+  const inviteRow = h('div', { class: 'chat-rules-actions' }, memberPick, inviteBtn);
+  const renameRow = h('div', { class: 'chat-rules-actions' }, renameInput, renameBtn);
+  memberBox.append(
+    h('div', { class: 'set-head' }, `# ${t('chat.members.title')}`),
+    memberList, inviteRow, renameRow,
+    h('div', { class: 'chat-rules-actions' }, leaveBtn, dropBtn, memberNote),
+    h('p', { class: 'muted set-hint' }, t('chat.members.hint')));
+  // Enter in the name box renames (instead of submitting the auto-delete rules).
+  renameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); rename(); } });
+
+  function renderMembers() {
+    const r = roomOf();
+    memberBox.hidden = !r || r.open !== false;
+    if (memberBox.hidden) return;
+    const manage = canManage(r);
+    memberList.replaceChildren(...r.members.map((name) => h('span', { class: 'chip member-chip' },
+      h('span', { class: nickClass(name), 'data-nick': name }, name),
+      name === r.owner ? h('span', { class: 'muted', title: t('chat.members.owner') }, '★') : '',
+      manage && name !== ctx.me.userName
+        ? h('button', { type: 'button', class: 'chip-x', 'aria-label': `${t('chat.members.remove')} ${name}`,
+          title: t('chat.members.remove'), onclick: () => remove(name) }, '×')
+        : h('span', { class: 'chip-pad' }))));
+    const others = Object.values(state.people)
+      .filter((p) => !r.members.includes(p.userName))
+      .sort((a, b) => a.userName.localeCompare(b.userName));
+    memberPick.replaceChildren(...others.map((p) => h('option', { value: p.userName },
+      p.displayName ? `${p.userName} (${p.displayName})` : p.userName)));
+    inviteRow.hidden = !manage || others.length === 0;
+    renameRow.hidden = !manage;
+    dropBtn.hidden = !manage;
+    if (document.activeElement !== renameInput) renameInput.value = r.name;
+  }
+
+  async function roomAction(run) {
+    memberNote.textContent = '';
+    const err = await run();
+    if (err) { memberNote.textContent = err; memberNote.className = 'err'; }
+    return !err;
+  }
+  function invite() {
+    if (memberPick.value) roomAction(() => chat.addMembers(state.room, [memberPick.value]));
+  }
+  function remove(name) { return roomAction(() => chat.removeMember(state.room, name)); }
+  function rename() { return roomAction(() => chat.renameRoom(state.room, renameInput.value.trim())); }
+  async function leave() {
+    const r = roomOf();
+    const last = r?.members.length === 1;
+    if (!confirm(t(last ? 'chat.members.leaveLast' : 'chat.members.leaveAsk', { room: r?.name ?? '' }))) return;
+    if (await roomAction(() => chat.leaveRoom(state.room))) toggleRules(false);
+  }
+  async function drop() {
+    const r = roomOf();
+    if (!confirm(t('chat.members.deleteAsk', { room: r?.name ?? '' }))) return;
+    if (await roomAction(() => chat.deleteRoom(state.room))) toggleRules(false);
+  }
+
   rules.append(
     h('div', { class: 'set-head' }, '# ', roomTitle, ' — ', ruleState),
     // Each rule: "[x] text" on top, the value under it - reads well on a narrow phone too.
@@ -642,11 +756,13 @@ export async function mount(view, ctx) {
       ['__text__', t('chat.format.italic')],
       ['~~text~~', t('chat.format.strike')],
     ].map(([syntax, what]) => h('tr', null, h('td', null, h('code', { class: 'md-code' }, syntax)), h('td', { class: 'muted' }, what))))));
+  rules.prepend(memberBox);
   countVal.addEventListener('input', () => { countOn.checked = true; });
   timeVal.addEventListener('input', () => { timeOn.checked = true; });
 
   function toggleRules(open = rules.hidden) {
     rules.hidden = !open;
+    if (open) toggleNewRoom(false);
     gearBtn.classList.toggle('active', open);
     gearBtn.setAttribute('aria-expanded', String(open));
     renderRooms();
@@ -691,7 +807,7 @@ export async function mount(view, ctx) {
   renderMediaBtn();
   const header = card.querySelector('header');
   header.append(tabs, gearBtn);
-  card.querySelector('.panel-body').prepend(rules, ruleLine);
+  card.querySelector('.panel-body').prepend(newRoom, rules, ruleLine);
   view.append(card);
   fitRow(); // the phone layout uses a bigger font - measure again when the window changes
   window.addEventListener('resize', fitRow);
@@ -707,6 +823,7 @@ export async function mount(view, ctx) {
     if (e.key !== 'Escape' || e.defaultPrevented) return;
     if (selected) { deselect(); input.focus(); } // back to typing
     else if (!rules.hidden) toggleRules(false);
+    else if (!newRoom.hidden) toggleNewRoom(false);
   };
   document.addEventListener('keydown', onEsc);
 
