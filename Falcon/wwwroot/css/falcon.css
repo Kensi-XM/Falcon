@@ -279,7 +279,7 @@ body { background: var(--background-color); }
 .log .t { color: var(--secondary-color); }
 
 /* ---------- chat ---------- */
-.chat-list { height: 50vh; overflow-y: auto; margin-bottom: 12px; }
+.chat-list { height: 50vh; overflow-y: auto; margin-bottom: 12px; overflow-anchor: none; } /* chat.js keeps the view itself when older messages go on top */
 .chat-list .who { color: var(--accent); }
 /* Full-height chat: the message list takes the free space, the input bar sits at the bottom. */
 .chat-card { display: flex; flex-direction: column; height: calc(100vh - 90px - var(--np-space, 0px)); min-height: 320px; }
@@ -999,3 +999,36 @@ dialog.img-viewer::backdrop { background: rgb(0 0 0 / .7); }
 
 /* Message width (chat settings, DISPLAY): long lines are easier to read in a narrower column. */
 .chat-card .chat-msg { max-width: var(--msg-width, none); }
+
+/* ---------- chat: hover, day lines, calendar (panels/chat.js, chat-calendar.js) ---------- */
+/* Highlight under the mouse (only devices with a real mouse; a setting). */
+@media (hover: hover) {
+  .chat-list.hover-on .chat-msg:hover { background: color-mix(in srgb, var(--font-color) 6%, transparent); }
+  .chat-list.hover-on .chat-msg.selected:hover { background: var(--code-bg-color); }
+}
+/* A day line sticks to the top of the list while its messages scroll by (no script on scroll). */
+.chat-day { position: sticky; top: 0; z-index: 2; display: flex; justify-content: center; padding: 6px 0;
+  background: var(--background-color); pointer-events: none; }
+.chat-day::before, .chat-day::after { content: ""; flex: 1; border-top: 1px dashed var(--border); align-self: center; margin: 0 10px; }
+.chat-day-label { pointer-events: auto; background: none; border: 1px solid var(--border); color: var(--secondary-color);
+  font: inherit; font-size: .8em; padding: 1px 12px; cursor: pointer; }
+.chat-day-label:hover, .chat-day-label:focus-visible { border-color: var(--accent); color: var(--accent); }
+
+.chat-card { position: relative; }
+.chat-cal { position: absolute; z-index: 20; top: 56px; left: 50%; transform: translateX(-50%); width: min(300px, calc(100% - 24px));
+  background: var(--block-background-color); border: 1px solid var(--accent); padding: 8px 10px 10px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / .4); }
+.chat-cal .cal-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.chat-cal .cal-title { flex: 1; text-align: center; color: var(--accent); text-transform: capitalize; }
+.chat-cal .cal-nav, .chat-cal .cal-close { padding: 0 8px; border: 1px solid transparent; line-height: 1.4; }
+.chat-cal .cal-nav:disabled { opacity: .3; }
+.chat-cal .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+.chat-cal .cal-wd { font-size: .75em; padding: 2px 0; text-transform: capitalize; }
+.chat-cal .cal-day { background: none; border: 1px solid transparent; color: var(--secondary-color); font: inherit; font-size: .9em;
+  padding: 3px 0; opacity: .45; cursor: default; }
+.chat-cal .cal-day.has { color: var(--font-color); font-weight: 700; opacity: 1; cursor: pointer; }
+.chat-cal .cal-day.has:hover, .chat-cal .cal-day.has:focus-visible { border-color: var(--accent); color: var(--accent); }
+.chat-cal .cal-day.today { border-color: var(--border); }
+.chat-cal .cal-day.current { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.chat-cal .cal-note { font-size: .8em; text-align: center; margin-top: 4px; }
+.chat-cal .cal-note:empty { display: none; }

@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.RateLimiting;
 using Falcon.Data;
+using Falcon.Infrastructure;
 using Falcon.Infrastructure.Auth;
 using Falcon.Infrastructure.Modules;
 using Falcon.Infrastructure.Storage;
@@ -133,6 +134,13 @@ public static class ChatQueries
 
 /// <summary>A page of older messages; More = there are even older ones.</summary>
 public record ChatOlderDto(ChatMessageDto[] Messages, bool More);
+
+/// <summary>A day with messages (the calendar): "yyyy-MM-dd" in the user's time zone.</summary>
+public sealed class ChatDayDto
+{
+    public string Day { get; set; } = "";
+    public int Count { get; set; }
+}
 
 /// <summary>A track of the MUSIC tab: the file plus where and by whom it was sent.</summary>
 public record MusicTrackDto(AttachmentDto File, long Message, int Room, string User, DateTime Time);
@@ -772,6 +780,47 @@ public sealed class ChatModule : IFalconModule
                 ? storage.Serve(http, entry, download == true)
                 : Results.NotFound());
 
+        // ---------- the calendar (chat.js: click a day separator) ----------
+
+        // GET /api/chat/days?room=1&tz=180 - the days with messages: [{ day: "2026-11-17", count: 34 }].
+        // tz = the browser's offset from UTC in minutes (east = +), so "a day" is the user's day.
+        // Counted by the database in one go - no messages are loaded for it.
+        api.MapGet("/days", async (int room, int tz, ClaimsPrincipal me, FalconDbContext db) =>
+        {
+            if (!await db.CanSeeRoomAsync(me.UserId()!, room))
+                return Results.NotFound();
+            var shift = DayShift(tz);
+            var days = await db.Database.SqlQuery<ChatDayDto>(
+                    $"SELECT strftime('%Y-%m-%d', TimeUtc, {shift}) AS Day, COUNT(*) AS Count FROM ChatMessages WHERE RoomId = {room} GROUP BY 1 ORDER BY 1")
+                .ToListAsync();
+            return Results.Ok(days);
+        });
+
+        // GET /api/chat/from?room=1&day=2026-10-03&tz=180&before=250 - every message of a room from
+        // that day up to (not including) message "before": the calendar jumps to an old day, and
+        // the list stays one piece (the page then has everything from that day on).
+        api.MapGet("/from", async (int room, string day, int tz, long before, ClaimsPrincipal me, FalconDbContext db) =>
+        {
+            if (!await db.CanSeeRoomAsync(me.UserId()!, room))
+                return Results.NotFound();
+            if (!DateOnly.TryParseExact(day, "yyyy-MM-dd", out var date))
+                return Results.BadRequest();
+            const int max = 3000;
+            var start = DateTime.SpecifyKind(date.ToDateTime(TimeOnly.MinValue), DateTimeKind.Utc).AddMinutes(-Math.Clamp(tz, -840, 840));
+            var messages = await db.ChatMessages
+                .Where(m => m.RoomId == room && m.Id < before && m.TimeUtc >= start)
+                .WithDetails()
+                .OrderBy(m => m.Id)
+                .Take(max + 1)
+                .ToListAsync();
+            if (messages.Count > max)
+                return ApiErrors.Problem("TooFar", "Too many messages since that day", StatusCodes.Status409Conflict);
+            var first = messages.Count > 0 ? messages[0].Id : before;
+            var more = await db.ChatMessages.AnyAsync(m => m.RoomId == room && m.Id < first);
+            var admins = await ChatQueries.AdminIdsAsync(db);
+            return Results.Ok(new ChatOlderDto(messages.Select(m => ChatMessageDto.From(m, admins)).ToArray(), more));
+        });
+
         // GET /api/chat/older?room=1&before=250 - the 100 messages of a room before that id
         // (scrolling up loads the history page by page; the first page comes with /history).
         api.MapGet("/older", async (int room, long before, ClaimsPrincipal me, FalconDbContext db) =>
@@ -867,6 +916,13 @@ public sealed class ChatModule : IFalconModule
             await db.VisibleFileAsync(id, me.UserId()) is { } entry
                 ? storage.ServeCover(http, entry)
                 : Results.NotFound());
+    }
+
+    /// <summary>SQLite strftime modifier for the user's time zone, e.g. "+180 minutes" (clamped to ±14 h).</summary>
+    private static string DayShift(int tz)
+    {
+        tz = Math.Clamp(tz, -840, 840);
+        return $"{(tz < 0 ? "-" : "+")}{Math.Abs(tz)} minutes";
     }
 
     /// <summary>A base64url key of the expected length (a device's push keys).</summary>

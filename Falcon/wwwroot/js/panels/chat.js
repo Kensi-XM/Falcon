@@ -13,6 +13,7 @@ import { voiceSupport, startRecording, voiceFileFrom, voiceSeconds, isVoice, fmt
 import * as audioPlayer from '../player.js';
 import { audioCard } from '../audio-card.js';
 import { viewImages, isPlainClick } from '../viewer.js';
+import { openCalendar, forgetDays } from '../chat-calendar.js';
 import * as notify from '../notify.js';
 
 const URL_RE = /(https?:\/\/[^\s<>"']+)/g;
@@ -156,10 +157,36 @@ function loadMsgWidth() {
   return 'full';
 }
 
+// Time and days (per device): "21:05", "21:05:33" or "17.11 21:05" before each message; a line
+// with the day ("Today", "15 November") where a new day starts; a highlight under the mouse.
+const TIME_KEY = 'falcon.chat.time';
+const TIME_FORMATS = ['hm', 'hms', 'dhm'];
+const DAYS_KEY = 'falcon.chat.days';
+const HOVER_KEY = 'falcon.chat.hover';
+
+function loadPref(key, values, fallback) {
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved && values.includes(saved)) return saved;
+  } catch { /* storage blocked */ }
+  return fallback;
+}
+const savePref = (key, value) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } };
+
+/** "YYYY-MM-DD" of a moment in the browser's time zone (the day a message belongs to). */
+export const dayKey = (time) => {
+  const d = new Date(time);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
 export async function mount(view, ctx) {
   const { t } = ctx;
   const { state } = chat;
   const list = h('div', { class: 'chat-list', role: 'log', 'aria-live': 'polite' });
+  // Display settings of this device (chat settings, DISPLAY): time format, day lines, hover highlight.
+  let timeFormat = loadPref(TIME_KEY, TIME_FORMATS, 'hm');
+  let showDays = loadPref(DAYS_KEY, ['on', 'off'], 'on') === 'on';
+  let hoverOn = loadPref(HOVER_KEY, ['on', 'off'], 'on') === 'on';
   // A textarea, not <input>: pasted text keeps its line breaks (PGP blocks, code, lists).
   // Enter sends, Shift+Enter starts a new line; the box grows up to a few lines.
   const input = h('textarea', {
@@ -1027,10 +1054,24 @@ export async function mount(view, ctx) {
     applyMsgWidth();
   });
   applyMsgWidth();
-  const displayHelp = helpBlock(t('chat.media.hint'), t('set.widthHint'));
+  const displayHelp = helpBlock(t('chat.media.hint'), t('set.widthHint'), t('set.daysHint'));
+  const timePick = pick(TIME_FORMATS.map((f) => [f, t(`set.time.${f}`)]), t('set.time'), timeFormat, (v) => {
+    timeFormat = v;
+    savePref(TIME_KEY, v);
+    renderAll();
+  });
+  const daysSwitch = onOff(t('set.days'), (on) => { showDays = on; savePref(DAYS_KEY, on ? 'on' : 'off'); renderAll(); });
+  setSwitch(daysSwitch, showDays);
+  const hoverSwitch = onOff(t('set.hover'), (on) => { hoverOn = on; savePref(HOVER_KEY, on ? 'on' : 'off'); applyHover(); });
+  setSwitch(hoverSwitch, hoverOn);
   const paneDisplay = h('div', { class: 'set-pane' },
     displayHelp.hint,
-    grid(row(t('chat.media.title'), mediaBtn), row(t('set.width'), widthPick)));
+    grid(
+      row(t('chat.media.title'), mediaBtn),
+      row(t('set.width'), widthPick),
+      row(t('set.time'), timePick),
+      row(t('set.days'), daysSwitch),
+      row(t('set.hover'), hoverSwitch)));
 
   // FORMATTING: cheat sheet (see INLINE_RE / FENCE_RE).
   const paneFormat = h('div', { class: 'set-pane' },
@@ -1592,12 +1633,104 @@ export async function mount(view, ctx) {
     return true;
   }
 
+  // ---------- time and day separators ----------
+  // Intl formatters are made once (making one is the slow part, using it is cheap).
+  const lang = document.documentElement.lang || undefined;
+  const fmtHM = new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const fmtHMS = new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+  const fmtDM = new Intl.DateTimeFormat(lang, { day: '2-digit', month: '2-digit' });
+  const fmtFull = new Intl.DateTimeFormat(lang, { dateStyle: 'full', timeStyle: 'medium' });
+  const fmtDay = new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'long', weekday: 'short' });
+  const fmtDayYear = new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'long', year: 'numeric' });
+
+  const timeText = (time) => {
+    const d = new Date(time);
+    return timeFormat === 'hms' ? fmtHMS.format(d) : timeFormat === 'dhm' ? `${fmtDM.format(d)} ${fmtHM.format(d)}` : fmtHM.format(d);
+  };
+
+  /** "Today", "Yesterday", "Mon, 15 November", or with the year for other years. */
+  function dayLabel(key) {
+    const now = new Date();
+    if (key === dayKey(now)) return t('chat.day.today');
+    if (key === dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))) return t('chat.day.yesterday');
+    const d = new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, Number(key.slice(8, 10)));
+    return (d.getFullYear() === now.getFullYear() ? fmtDay : fmtDayYear).format(d);
+  }
+
+  // The day line: sticks to the top of the list while its messages scroll by (CSS position:
+  // sticky - no script runs on scroll); a click opens the calendar.
+  const daySep = (key) => h('div', { class: 'chat-day', 'data-day': key, role: 'separator' },
+    h('button', { class: 'chat-day-label', type: 'button', title: t('chat.cal.open'), onclick: () => openCal(key) }, dayLabel(key)));
+
+  /** Message elements with a day line before the first message of each day (prevDay: the day above them). */
+  function withDays(messages, prevDay, stick) {
+    const out = [];
+    for (const m of messages) {
+      const key = dayKey(m.time);
+      if (showDays && key !== prevDay) out.push(daySep(key));
+      prevDay = key;
+      out.push(messageView(m, stick));
+    }
+    return out;
+  }
+
+  /**
+   * Day lines that are no longer needed go: without messages below (deleted), or with the same
+   * day above (older messages were put on top and end on that day).
+   */
+  function tidyDays() {
+    for (const sep of list.querySelectorAll('.chat-day')) {
+      const next = sep.nextElementSibling;
+      const prev = sep.previousElementSibling;
+      if (!next || !next.classList.contains('chat-msg') || next.dataset.day !== sep.dataset.day ||
+          (prev?.classList.contains('chat-msg') && prev.dataset.day === sep.dataset.day)) sep.remove();
+    }
+  }
+
+  // The full date and time of a message, on hovering its time (made only then: cheap).
+  list.addEventListener('mouseover', (e) => {
+    const el = e.target.closest?.('.msg-time');
+    if (el && !el.title) el.title = fmtFull.format(new Date(el.dataset.time));
+  });
+  const applyHover = () => list.classList.toggle('hover-on', hoverOn);
+  applyHover();
+
+  // ---------- the calendar (chat-calendar.js) ----------
+  let closeCal = null;
+  function openCal(key) {
+    closeCal?.();
+    closeCal = openCalendar({
+      host: card, room: state.room, day: key, today: dayKey(new Date()), t, lang,
+      load: (room) => chat.daysOf(room), onPick: jumpToDay, onClose: () => { closeCal = null; },
+    });
+  }
+
+  /** Shows the first message of that day (loads it first when it is older than what is loaded). */
+  async function jumpToDay(key) {
+    const first = () => [...list.querySelectorAll('.chat-msg')].find((el) => el.dataset.day >= key);
+    const oldest = chat.messagesOf()[0];
+    if (oldest && dayKey(oldest.time) > key) {
+      chat.say(t('chat.cal.loading'));
+      const err = await chat.loadFromDay(key);
+      chat.say(err ?? '', err ? 'err' : 'muted');
+      if (err) return;
+    }
+    const el = first();
+    if (!el) return;
+    // Measured on the message: a day line is sticky, its position is where it is stuck, not where it sits.
+    const sep = el.previousElementSibling?.classList.contains('chat-day') ? el.previousElementSibling : null;
+    list.scrollTop += el.getBoundingClientRect().top - list.getBoundingClientRect().top - (sep?.offsetHeight ?? 0);
+    el.classList.remove('flash');
+    void el.offsetWidth; // restart the animation
+    el.classList.add('flash');
+  }
+
   function messageView(m, stick) {
     const mine = m.user === ctx.me.userName;
-    const el = h('div', { class: `chat-msg${chat.mentionsMe(m) ? ' mentions-me' : ''}`, 'data-id': String(m.id) },
+    const el = h('div', { class: `chat-msg${chat.mentionsMe(m) ? ' mentions-me' : ''}`, 'data-id': String(m.id), 'data-day': dayKey(m.time) },
       m.reply ? h('div', { class: 'msg-reply', title: t('chat.jump') },
         '↳ ', nickView(m.reply.user), h('span', { class: 'quote' }, preview(m.reply))) : '',
-      h('span', { class: 'muted' }, `[${fmtTime(m.time)}] `),
+      h('span', { class: 'muted msg-time', 'data-time': m.time }, `[${timeText(m.time)}] `),
       nickView(m.user),
       messageText(m.text),
       m.edited ? h('span', { class: 'muted msg-edited', title: fmtTime(m.edited) }, ` (${t('chat.edited')})`) : '',
@@ -1625,7 +1758,8 @@ export async function mount(view, ctx) {
   function addMessage(m) {
     if (m.room !== state.room) { renderRooms(); return; } // other room: just the unread mark
     const stick = nearBottom();
-    list.append(messageView(m, stick));
+    forgetDays(m.room);
+    list.append(...withDays([m], list.lastElementChild?.dataset.day ?? null, stick));
     if (stick) toBottom();
   }
 
@@ -1635,17 +1769,21 @@ export async function mount(view, ctx) {
       const el = list.querySelector(`.chat-msg[data-id="${id}"]`);
       if (el && selected?.el === el) {
         // The selected message is gone: keep the keyboard flow on the one above (or below).
-        neighbour = el.previousElementSibling ?? el.nextElementSibling;
+        const items = [...list.querySelectorAll('.chat-msg')];
+        const i = items.indexOf(el);
+        neighbour = items[i - 1] ?? items[i + 1] ?? null;
         selected = null;
       }
       el?.remove();
     }
+    tidyDays();
     if (neighbour?.isConnected) neighbour.dispatchEvent(new CustomEvent('falcon-select'));
   }
 
   function renderAll() {
     selected = null;
-    list.replaceChildren(historyTop, ...chat.messagesOf().map((m) => messageView(m, true)));
+    closeCal?.();
+    list.replaceChildren(historyTop, ...withDays(chat.messagesOf(), null, true));
     renderHistoryTop();
     toBottom();
     fillUp();
@@ -1674,7 +1812,8 @@ export async function mount(view, ctx) {
   function prependOlder(messages) {
     if (messages.length) {
       const before = list.scrollHeight;
-      historyTop.after(...messages.map((m) => messageView(m, false)));
+      historyTop.after(...withDays(messages, null, false));
+      tidyDays(); // the old top day line goes when the new messages end on the same day
       list.scrollTop += list.scrollHeight - before;
     }
     renderHistoryTop();

@@ -214,6 +214,36 @@ export async function loadOlder(room = state.room) {
   }
 }
 
+// ---------- the calendar (panels/chat.js) ----------
+
+/** The browser's offset from UTC in minutes (east = +): "a day" on the server = the user's day. */
+const tzMinutes = () => -new Date().getTimezoneOffset();
+
+/** Days of a room that have messages: [{ day: 'YYYY-MM-DD', count }]. */
+export const daysOf = (room = state.room) => api(`/api/chat/days?room=${room}&tz=${tzMinutes()}`);
+
+/**
+ * Loads everything of a room from that day up to the oldest message loaded so far (the
+ * calendar jumped further back than scrolling did). Emits { type: 'older' } like loadOlder.
+ * Returns null, or the error text.
+ */
+export async function loadFromDay(day, room = state.room) {
+  const current = state.byRoom[room] ?? [];
+  const before = current[0]?.id ?? Number.MAX_SAFE_INTEGER;
+  try {
+    const page = await api(`/api/chat/from?room=${room}&day=${day}&tz=${tzMinutes()}&before=${before}`);
+    const now = state.byRoom[room] ?? [];
+    const known = new Set(now.map((m) => m.id));
+    const added = page.messages.filter((m) => !known.has(m.id));
+    state.byRoom[room] = [...added, ...now];
+    state.moreByRoom[room] = page.more;
+    emit({ type: 'older', room, messages: added });
+    return null;
+  } catch (err) {
+    return err.message; // already translated (err.* in i18n.js)
+  }
+}
+
 function onMessage(m) {
   const list = (state.byRoom[m.room] ??= []);
   if (list.some((x) => x.id === m.id)) return;
