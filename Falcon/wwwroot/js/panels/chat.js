@@ -143,6 +143,19 @@ function loadAutoMedia() {
   return !location.hostname.endsWith('.onion');
 }
 
+// Message width (per device): on a wide screen long lines are hard to read; a narrower column
+// (in characters of the chat's monospace font) is easier. "full" = the whole width, as before.
+const WIDTH_KEY = 'falcon.chat.msgWidth';
+const MSG_WIDTHS = { full: 'none', wide: '120ch', medium: '90ch', narrow: '70ch' };
+
+function loadMsgWidth() {
+  try {
+    const saved = localStorage.getItem(WIDTH_KEY);
+    if (saved && saved in MSG_WIDTHS) return saved;
+  } catch { /* storage blocked */ }
+  return 'full';
+}
+
 export async function mount(view, ctx) {
   const { t } = ctx;
   const { state } = chat;
@@ -1005,11 +1018,19 @@ export async function mount(view, ctx) {
     desktopGroup.hidden = !on;
   }
 
-  // DISPLAY: photo / video autoload (per device).
-  const displayHelp = helpBlock(t('chat.media.hint'));
+  // DISPLAY: photo / video autoload, message width (per device).
+  let msgWidth = loadMsgWidth();
+  const applyMsgWidth = () => card.style.setProperty('--msg-width', MSG_WIDTHS[msgWidth]);
+  const widthPick = pick(Object.keys(MSG_WIDTHS).map((w) => [w, t(`set.width.${w}`)]), t('set.width'), msgWidth, (v) => {
+    msgWidth = v;
+    try { localStorage.setItem(WIDTH_KEY, v); } catch { /* private mode: for this visit */ }
+    applyMsgWidth();
+  });
+  applyMsgWidth();
+  const displayHelp = helpBlock(t('chat.media.hint'), t('set.widthHint'));
   const paneDisplay = h('div', { class: 'set-pane' },
     displayHelp.hint,
-    grid(row(t('chat.media.title'), mediaBtn)));
+    grid(row(t('chat.media.title'), mediaBtn), row(t('set.width'), widthPick)));
 
   // FORMATTING: cheat sheet (see INLINE_RE / FENCE_RE).
   const paneFormat = h('div', { class: 'set-pane' },

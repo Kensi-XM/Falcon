@@ -982,3 +982,20 @@ dialog.img-viewer::backdrop { background: rgb(0 0 0 / .7); }
   .chat-rules .set-label { margin-top: 6px; font-size: .9em; }
   .chat-rules .set-sub { margin-top: 6px; }
 }
+
+/* ---------- the menu hidden on a computer (app.js: "☰" in the top bar, the \ key) ---------- */
+.side-btn { position: relative; background: none; border: 1px solid transparent; color: var(--secondary-color);
+  font: inherit; font-size: 1.1em; line-height: 1; padding: 3px 7px; margin: -3px 0; cursor: pointer; }
+.side-btn:hover, .side-btn:focus-visible { color: var(--accent); border-color: var(--border); }
+.side-btn.has-badge::after { content: ""; position: absolute; top: 1px; right: 1px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+@media (min-width: 761px) {
+  html[data-sidebar="hidden"] .layout { grid-template-columns: minmax(0, 1fr); }
+  html[data-sidebar="hidden"] .sidebar { display: none; }
+}
+
+/* A picture in the chat opens only when the picture itself is clicked, not the empty line next to it. */
+.chat-att a.att-img { pointer-events: none; }  /* the empty line next to it acts like the rest of the message */
+.chat-att a.att-img img { pointer-events: auto; }
+
+/* Message width (chat settings, DISPLAY): long lines are easier to read in a narrower column. */
+.chat-card .chat-msg { max-width: var(--msg-width, none); }

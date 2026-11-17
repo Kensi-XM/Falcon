@@ -7,6 +7,8 @@
     if (theme) document.documentElement.dataset.theme = theme;
     var lang = localStorage.getItem('falcon.lang');
     if (lang) document.documentElement.lang = lang;
+    // The menu hidden on a computer (app.js, button in the top bar): set before drawing, no flash.
+    if (localStorage.getItem('falcon.sidebar') === 'hidden') document.documentElement.dataset.sidebar = 'hidden';
   } catch (e) {
     // Storage blocked (e.g. strict privacy mode): the defaults are fine.
   }

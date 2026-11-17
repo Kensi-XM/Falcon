@@ -71,6 +71,30 @@ function trackViewportHeight() {
   (vv ?? window).addEventListener('resize', update);
 }
 
+// Computer: the "☰" in the top bar (or the \ key) hides the menu, so a section gets the whole
+// width. Remembered in this browser; boot-prefs.js applies it before the page is drawn.
+const sidebarHidden = () => document.documentElement.dataset.sidebar === 'hidden';
+
+function renderSidebarBtn() {
+  const hidden = sidebarHidden();
+  $('side-btn').setAttribute('aria-expanded', String(!hidden));
+  $('side-btn').title = `${t(hidden ? 'app.menuShow' : 'app.menuHide')} (\\)`;
+}
+
+function toggleSidebar() {
+  const hide = !sidebarHidden();
+  if (hide) document.documentElement.dataset.sidebar = 'hidden';
+  else delete document.documentElement.dataset.sidebar;
+  try { localStorage.setItem('falcon.sidebar', hide ? 'hidden' : 'shown'); } catch { /* private mode */ }
+  renderSidebarBtn();
+  window.dispatchEvent(new Event('resize')); // panels that measure themselves (the chat input row)
+}
+
+function initSidebarToggle() {
+  $('side-btn').addEventListener('click', toggleSidebar);
+  renderSidebarBtn();
+}
+
 function initMobileMenu() {
   $('menu-btn').addEventListener('click', () =>
     setMenuOpen(!document.body.classList.contains('menu-open')));
@@ -129,6 +153,7 @@ function renderMenuBadge() {
     } else badge?.remove();
   }
   $('menu-btn').classList.toggle('has-badge', chat.state.unread > 0);
+  $('side-btn').classList.toggle('has-badge', chat.state.unread > 0); // menu hidden: unread still shows
   renderTitle();
 }
 
@@ -307,6 +332,7 @@ async function boot() {
   startClock();
   renderLink();
   initMobileMenu();
+  initSidebarToggle();
   $('mobile-transfers').addEventListener('click', () => { setMenuOpen(true); $('transfers').open = true; });
   trackViewportHeight();
   $('logout').addEventListener('click', logout);
@@ -371,6 +397,8 @@ async function boot() {
         { code: 'Minus', label: '- =', desc: t('player.keyVolume'), run: () => volume(-0.1) },
         { code: 'Equal', label: '', desc: '', run: () => volume(0.1) },
         { code: 'KeyM', label: 'M', desc: t('player.keyMute'), run: () => player.toggleMute() },
+        // No label: listed with the general keys in the help (keyboard.js), not under music.
+        { code: 'Backslash', label: '', desc: '', run: toggleSidebar },
       ];
     },
     nextTheme: () => { changeTheme(nextTheme()); refreshPrefControls(); },

@@ -106,6 +106,7 @@ export function initKeyboard({ modules, navigate, panelHotkeys, globalHotkeys = 
       row(['/'], t('help.focus')),
       row(['T'], t('help.theme')),
       row(['L'], t('help.lang')),
+      row(['\\'], t('app.keyMenu')),
       row(['?'], t('help.help')),
       row(['Esc'], t('help.escape')),
     ];
