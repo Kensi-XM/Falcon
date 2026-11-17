@@ -265,13 +265,20 @@ const ctx = {
 
 // ---------- preferences (theme / language) ----------
 
+// One save at a time: two at once (theme + language on the first visit of a device) made the
+// server refuse the second with "ConcurrencyFailure" - both change the same user row.
+let prefsQueue = Promise.resolve();
+
 /** Saves the user's choice on the server so it follows them to other devices. */
-async function savePrefs(change) {
-  try {
-    await api('/api/auth/preferences', { method: 'PUT', body: change });
-  } catch (err) {
-    log('err', t('app.prefsFailed', { msg: err.message }));
-  }
+function savePrefs(change) {
+  prefsQueue = prefsQueue.then(async () => {
+    try {
+      await api('/api/auth/preferences', { method: 'PUT', body: change });
+    } catch (err) {
+      log('err', t('app.prefsFailed', { msg: err.message }));
+    }
+  });
+  return prefsQueue;
 }
 
 let refreshPrefControls = () => {};
