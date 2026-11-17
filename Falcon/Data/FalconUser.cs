@@ -18,4 +18,10 @@ public class FalconUser : IdentityUser
 
     /// <summary>UI language ("en" or "ru"). Null = detect from the browser.</summary>
     public string? Language { get; set; }
+
+    /// <summary>
+    /// Colour of the name in the chat: a palette id (AuthEndpoints.NickColors, e.g. "violet"),
+    /// not a free colour, so every theme can show it readably. Null = the default colour.
+    /// </summary>
+    public string? NickColor { get; set; }
 }

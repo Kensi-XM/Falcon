@@ -2,6 +2,8 @@ using System.Security.Claims;
 using System.Text.RegularExpressions;
 using Falcon.Data;
 using Falcon.Infrastructure.Modules;
+using Falcon.Modules.Chat;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.Identity;
 
 namespace Falcon.Infrastructure.Auth;
@@ -12,10 +14,10 @@ public record ModuleInfo(string Id, string Title);
 
 public record MeResponse(
     string UserName, string? DisplayName, bool IsAdmin, IEnumerable<ModuleInfo> Modules,
-    string? Theme, string? Language, string[] Perms);
+    string? Theme, string? Language, string[] Perms, string? NickColor);
 
 /// <summary>Personal UI settings. A null field means "leave unchanged".</summary>
-public record PreferencesRequest(string? Theme, string? Language);
+public record PreferencesRequest(string? Theme, string? Language, string? NickColor);
 
 /// <summary>
 /// Login, logout, "who am I" and personal preferences. Authentication uses a cookie:
@@ -26,6 +28,9 @@ public static partial class AuthEndpoints
     public const string LoginRateLimit = "login";
 
     public static readonly string[] Languages = ["en", "ru"];
+
+    /// <summary>Name colours a user can pick ("default" = none). Each theme defines --nick-{id} in falcon.css.</summary>
+    public static readonly string[] NickColors = ["default", "red", "orange", "yellow", "green", "teal", "cyan", "blue", "violet", "pink"];
 
     // Theme ids are defined in falcon.css; the server only checks the format.
     [GeneratedRegex("^[a-z0-9-]{1,32}$")]
@@ -54,7 +59,7 @@ public static partial class AuthEndpoints
 
         return new MeResponse(
             user.UserName!, user.DisplayName, principal.IsInRole(FalconRoles.Admin), modules,
-            user.Theme, user.Language, perms);
+            user.Theme, user.Language, perms, user.NickColor);
     }
 
     public static void MapAuthEndpoints(this WebApplication app)
@@ -120,7 +125,8 @@ public static partial class AuthEndpoints
 
         // PUT /api/auth/preferences  { "theme": "amber", "language": "ru" }
         // Available to every user, not only the admin.
-        auth.MapPut("/preferences", async (PreferencesRequest req, ClaimsPrincipal principal, UserManager<FalconUser> users) =>
+        auth.MapPut("/preferences", async (PreferencesRequest req, ClaimsPrincipal principal, UserManager<FalconUser> users,
+            IHubContext<ChatHub> chatHub) =>
         {
             var user = await users.GetUserAsync(principal);
             if (user is null)
@@ -140,8 +146,22 @@ public static partial class AuthEndpoints
                 user.Language = req.Language;
             }
 
+            var nickChanged = false;
+            if (req.NickColor is not null)
+            {
+                if (!NickColors.Contains(req.NickColor))
+                    return ApiErrors.Problem("InvalidColor", "Unknown colour", StatusCodes.Status400BadRequest);
+                var color = req.NickColor == "default" ? null : req.NickColor;
+                nickChanged = color != user.NickColor;
+                user.NickColor = color;
+            }
+
             var saved = await users.UpdateAsync(user);
-            return saved.Succeeded ? Results.NoContent() : ApiErrors.Identity(saved);
+            if (!saved.Succeeded) return ApiErrors.Identity(saved);
+            // Everyone in the chat sees the new colour at once.
+            if (nickChanged)
+                await chatHub.Clients.All.SendAsync("person", new ChatPersonDto(user.UserName!, user.DisplayName, user.NickColor));
+            return Results.NoContent();
         })
         .RequireAuthorization();
     }

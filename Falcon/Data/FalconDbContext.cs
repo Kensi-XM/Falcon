@@ -25,6 +25,7 @@ public class FalconDbContext(DbContextOptions<FalconDbContext> options)
             u.Property(x => x.DisplayName).HasMaxLength(64);
             u.Property(x => x.Theme).HasMaxLength(32);
             u.Property(x => x.Language).HasMaxLength(8);
+            u.Property(x => x.NickColor).HasMaxLength(16);
         });
 
         builder.Entity<FileEntry>(f =>

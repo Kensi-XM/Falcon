@@ -124,7 +124,7 @@ function renderMenuBadge() {
     let badge = chatLink.querySelector('.badge');
     if (chat.state.unread) {
       badge ??= chatLink.insertBefore(h('span', { class: 'badge' }), chatLink.querySelector('.hk'));
-      badge.textContent = chat.state.unread > 99 ? '99+' : String(chat.state.unread);
+      badge.textContent = `${chat.mentioned() ? '@' : ''}${chat.state.unread > 99 ? '99+' : chat.state.unread}`; // "@" = someone mentioned me
       badge.title = t('chat.unread', { n: chat.state.unread });
     } else badge?.remove();
   }
@@ -309,6 +309,10 @@ async function boot() {
   refreshPrefControls = mountPrefControls($('prefs'), (change) => {
     if (change.theme) changeTheme(change.theme);
     if (change.language) changeLanguage(change.language);
+    if (change.nickColor) { me.nickColor = change.nickColor === 'default' ? null : change.nickColor; savePrefs({ nickColor: change.nickColor }); }
+  }, {
+    nickColor: () => me.nickColor,
+    hasChat: () => me.modules.some((m) => m.id === 'chat'),
   });
 
   renderUser();

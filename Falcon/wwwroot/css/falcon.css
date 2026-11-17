@@ -828,3 +828,40 @@ body.np-on { --np-space: 44px; }
 .speed-opt:hover, .speed-opt:focus-visible { background: var(--code-bg-color); color: var(--accent); outline: none; }
 .speed-opt.on { color: var(--accent); font-weight: 700; }
 .speed-opt.on::before { content: '› '; }
+
+/* Chat name colours (account settings): bright on the dark themes, deeper on "paper". */
+:root {
+  --nick-red: #f87171; --nick-orange: #fb923c; --nick-yellow: #facc15; --nick-green: #4ade80; --nick-teal: #2dd4bf;
+  --nick-cyan: #22d3ee; --nick-blue: #60a5fa; --nick-violet: #a78bfa; --nick-pink: #f472b6;
+}
+[data-theme="paper"] {
+  --nick-red: #c62828; --nick-orange: #c2410c; --nick-yellow: #946200; --nick-green: #1a7f37; --nick-teal: #0f766e;
+  --nick-cyan: #0e7490; --nick-blue: #1d4ed8; --nick-violet: #6d28d9; --nick-pink: #be185d;
+}
+.nick-red { color: var(--nick-red); } .nick-orange { color: var(--nick-orange); } .nick-yellow { color: var(--nick-yellow); }
+.nick-green { color: var(--nick-green); } .nick-teal { color: var(--nick-teal); } .nick-cyan { color: var(--nick-cyan); }
+.nick-blue { color: var(--nick-blue); } .nick-violet { color: var(--nick-violet); } .nick-pink { color: var(--nick-pink); }
+
+/* Settings: a row of colour swatches. */
+.pref-nick { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+.swatches { display: flex; flex-wrap: wrap; gap: 5px; }
+.nick-swatch { width: 22px; height: 22px; padding: 0; border: 1px solid var(--border); cursor: pointer; font: inherit;
+  font-size: 12px; line-height: 1; color: var(--secondary-color); background: var(--code-bg-color); }
+.nick-swatch[aria-checked="true"] { outline: 2px solid var(--font-color); outline-offset: 1px; }
+.nick-bg-red { background: var(--nick-red); } .nick-bg-orange { background: var(--nick-orange); } .nick-bg-yellow { background: var(--nick-yellow); }
+.nick-bg-green { background: var(--nick-green); } .nick-bg-teal { background: var(--nick-teal); } .nick-bg-cyan { background: var(--nick-cyan); }
+.nick-bg-blue { background: var(--nick-blue); } .nick-bg-violet { background: var(--nick-violet); } .nick-bg-pink { background: var(--nick-pink); }
+
+/* @mentions: the name in the text, my own mention, the message that mentions me, the list. */
+.mention { font-weight: 700; }
+.mention:not(.nick) { color: var(--accent); }
+.mention-me { background: color-mix(in srgb, var(--warn) 22%, transparent); padding: 0 2px; }
+.chat-msg.mentions-me { border-left-color: var(--warn); background: color-mix(in srgb, var(--warn) 7%, transparent); }
+.chat-form { position: relative; }
+.mention-box { position: absolute; left: 48px; bottom: calc(100% + 4px); z-index: 40; display: flex; flex-direction: column;
+  min-width: 180px; max-width: 70%; padding: 3px; background: var(--block-background-color); border: 1px solid var(--accent);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .45); }
+.mention-box[hidden] { display: none; }
+.mention-opt { background: none; border: none; font: inherit; text-align: left; padding: 3px 8px; cursor: pointer; color: var(--font-color);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mention-opt.on, .mention-opt:hover { background: var(--code-bg-color); }

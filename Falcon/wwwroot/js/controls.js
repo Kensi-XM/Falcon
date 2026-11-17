@@ -11,7 +11,18 @@ import { uploadConfig, getChunkPref, setChunkPref, chunkSize, CHUNK_CHOICES_KB }
  * Returns a refresh() function that syncs the controls with the current state
  * (needed when the theme/language is changed by a hotkey).
  */
-export function mountPrefControls(container, onChange = () => {}) {
+// Name colours in the chat (the same ids as AuthEndpoints.NickColors; --nick-{id} in falcon.css).
+const NICK_COLORS = ['default', 'red', 'orange', 'yellow', 'green', 'teal', 'cyan', 'blue', 'violet', 'pink'];
+
+export function mountPrefControls(container, onChange = () => {}, { nickColor = () => null, hasChat = () => false } = {}) {
+  // Name colour: a row of swatches; the choice is saved on the server and everyone in the
+  // chat sees it at once. Only for users with the chat.
+  const nickLabel = h('span');
+  const swatches = NICK_COLORS.map((id) => h('button', {
+    type: 'button', class: `nick-swatch nick-bg-${id}`, 'data-color': id,
+    onclick: () => { onChange({ nickColor: id }); refresh(); },
+  }, id === 'default' ? '∅' : ''));
+  const nickRow = h('div', { class: 'pref-nick' }, nickLabel, h('div', { class: 'swatches', role: 'radiogroup' }, swatches));
   const select = h('select', {
     onchange: () => onChange({ theme: setTheme(select.value) }),
   });
@@ -45,6 +56,7 @@ export function mountPrefControls(container, onChange = () => {}) {
   container.replaceChildren(
     h('label', null, themeLabel, select),
     h('div', { class: 'pref-lang' }, langLabel, h('div', { class: 'seg', role: 'group' }, langButtons)),
+    hasChat() ? nickRow : '',
     h('label', null, chunkLabel, chunkSelect));
 
   const sizeText = (bytes) => bytes >= 1024 * 1024 ? `${bytes / 1024 / 1024} MB` : `${bytes / 1024} KB`;
@@ -71,6 +83,16 @@ export function mountPrefControls(container, onChange = () => {}) {
     select.replaceChildren(...THEMES.map((id) => h('option', { value: id }, t('theme.' + id))));
     select.value = getTheme();
     langButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.lang === getLang())));
+    nickLabel.textContent = t('app.nickColor');
+    nickLabel.className = 'muted';
+    const current = nickColor() ?? 'default';
+    for (const b of swatches) {
+      const id = b.dataset.color;
+      b.title = t(`color.${id}`);
+      b.setAttribute('aria-label', t(`color.${id}`));
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', String(id === current));
+    }
   }
 
   refresh();

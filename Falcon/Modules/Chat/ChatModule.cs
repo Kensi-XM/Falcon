@@ -47,6 +47,23 @@ public static class ChatQueries
                 where r.Name == FalconRoles.Admin
                 select ur.UserId).ToListAsync()).ToHashSet();
 
+    /// <summary>
+    /// Everyone with access to the chat (admins + the CHAT checkbox), for @mentions and name
+    /// colours. Comes with /history - one request less on Tor.
+    /// </summary>
+    public static async Task<ChatPersonDto[]> PeopleAsync(FalconDbContext db)
+    {
+        var admins = await AdminIdsAsync(db);
+        var granted = await db.UserClaims
+            .Where(c => c.ClaimType == FalconClaims.Module && c.ClaimValue == "chat")
+            .Select(c => c.UserId)
+            .ToListAsync();
+        var ids = admins.Concat(granted).ToHashSet();
+        return (await db.Users.Where(u => ids.Contains(u.Id)).OrderBy(u => u.UserName).ToListAsync())
+            .Select(u => new ChatPersonDto(u.UserName!, u.DisplayName, u.NickColor))
+            .ToArray();
+    }
+
     /// <summary>A message with everything its DTO needs.</summary>
     // AsSplitQuery: two collections (attachments of the message and of the quoted one) in one
     // JOIN would multiply rows; separate queries are faster and EF stops warning about it.
@@ -67,7 +84,10 @@ public record ChatRoomDto(int Id, string Name, int? KeepCount, int? KeepMinutes)
     public static ChatRoomDto From(ChatRoom r) => new(r.Id, r.Name, r.KeepCount, r.KeepMinutes);
 }
 
-public record ChatHistoryDto(ChatRoomDto[] Rooms, ChatMessageDto[] Messages);
+/// <summary>Someone who can use the chat: for @mentions and the colour of their name.</summary>
+public record ChatPersonDto(string UserName, string? DisplayName, string? Color);
+
+public record ChatHistoryDto(ChatRoomDto[] Rooms, ChatMessageDto[] Messages, ChatPersonDto[] People);
 
 /// <summary>
 /// Two-way SignalR hub. The browser calls Send(room, "text", [attachment ids]),
@@ -324,7 +344,8 @@ public sealed class ChatModule : IFalconModule
             var admins = await ChatQueries.AdminIdsAsync(db);
             return new ChatHistoryDto(
                 rooms.Select(ChatRoomDto.From).ToArray(),
-                messages.OrderBy(m => m.Id).Select(m => ChatMessageDto.From(m, admins)).ToArray());
+                messages.OrderBy(m => m.Id).Select(m => ChatMessageDto.From(m, admins)).ToArray(),
+                await ChatQueries.PeopleAsync(db));
         });
 
         // GET /api/chat/files/{id}/content[?download=true] - an attachment.

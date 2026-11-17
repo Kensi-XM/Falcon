@@ -171,8 +171,80 @@ export async function mount(view, ctx) {
   };
   input.value = state.draft.text;
   // While editing, the box holds the edited message - the draft is kept aside and comes back after.
-  input.addEventListener('input', () => { if (!editing) chat.setText(input.value); fitInput(); });
+  input.addEventListener('input', () => { if (!editing) chat.setText(input.value); fitInput(); updateMention(); });
+
+  // ---------- @mentions: typing "@" offers the chat's people ----------
+  // ↑/↓ choose, Tab or Enter put "@name " in, Esc closes; a click works too.
+  let mention = null; // { start, items, index }
+  const mentionBox = h('div', { class: 'mention-box', role: 'listbox', hidden: true });
+
+  function mentionToken() {
+    const pos = input.selectionStart;
+    if (pos !== input.selectionEnd) return null;
+    const m = /(^|[^\p{L}\p{N}_@])@([\p{L}\p{N}_.\-]*)$/u.exec(input.value.slice(0, pos));
+    return m ? { start: pos - m[2].length - 1, query: m[2].toLowerCase() } : null;
+  }
+
+  function updateMention() {
+    const token = mentionToken();
+    const items = token ? Object.values(state.people)
+      .filter((p) => p.userName !== ctx.me.userName &&
+        (p.userName.toLowerCase().startsWith(token.query) || (p.displayName ?? '').toLowerCase().startsWith(token.query)))
+      .slice(0, 8) : [];
+    if (!items.length) { closeMention(); return; }
+    mention = { start: token.start, items, index: 0 };
+    renderMention();
+  }
+
+  function renderMention() {
+    mentionBox.hidden = false;
+    mentionBox.replaceChildren(...mention.items.map((p, i) => h('button', {
+      type: 'button', class: `mention-opt${i === mention.index ? ' on' : ''}`, role: 'option',
+      'aria-selected': String(i === mention.index),
+      onmousedown: (e) => { e.preventDefault(); pickMention(i); }, // before the input loses focus
+    }, h('span', { class: nickClass(p.userName) }, `@${p.userName}`),
+    p.displayName && p.displayName !== p.userName ? h('span', { class: 'muted' }, ` ${p.displayName}`) : '')));
+  }
+
+  function closeMention() {
+    mention = null;
+    mentionBox.hidden = true;
+    mentionBox.replaceChildren();
+  }
+
+  function pickMention(i) {
+    const p = mention.items[i];
+    const end = input.selectionStart;
+    input.value = `${input.value.slice(0, mention.start)}@${p.userName} ${input.value.slice(end)}`;
+    const caret = mention.start + p.userName.length + 2;
+    input.setSelectionRange(caret, caret);
+    closeMention();
+    if (!editing) chat.setText(input.value);
+    fitInput();
+  }
+
+  // The list's keys come first (before Enter = send, Esc = leave the input).
+  function mentionKey(e) {
+    if (!mention) return false;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      mention.index = (mention.index + (e.key === 'ArrowDown' ? 1 : -1) + mention.items.length) % mention.items.length;
+      renderMention();
+    } else if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+      pickMention(mention.index);
+    } else if (e.key === 'Escape') {
+      closeMention();
+    } else {
+      return false;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  }
+  input.addEventListener('click', updateMention);
+  input.addEventListener('blur', () => setTimeout(closeMention, 150));
+
   input.addEventListener('keydown', (e) => {
+    if (mentionKey(e)) return;
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       form.requestSubmit();
@@ -244,7 +316,7 @@ export async function mount(view, ctx) {
       composeCtx.replaceChildren(h('span', { class: 'warn' }, `✎ ${t('chat.editing')}`),
         h('span', { class: 'muted' }, ` · Esc — ${t('chat.cancel')}`), close(stopEdit));
     } else if (reply) {
-      composeCtx.replaceChildren(h('span', { class: 'info' }, '↳ '), h('span', { class: 'who' }, `<${reply.user}> `),
+      composeCtx.replaceChildren(h('span', { class: 'info' }, '↳ '), nickView(reply.user),
         h('span', { class: 'muted quote' }, preview(reply)), close(() => chat.setReply(null)));
     }
     composeCtx.hidden = !editing && !reply;
@@ -268,7 +340,7 @@ export async function mount(view, ctx) {
   const form = h('form', { class: 'chat-form', onsubmit: onSubmit },
     h('button', { class: 'btn btn-ghost attach-btn', type: 'button', title: t('chat.attach'),
       'aria-label': t('chat.attach'), onclick: () => fileInput.click() }, '+'),
-    input, voiceBar(), micButton(), sendBtn);
+    input, voiceBar(), micButton(), sendBtn, mentionBox);
 
   function voiceBar() {
     return h('div', { class: 'voice-bar', hidden: true });
@@ -518,7 +590,7 @@ export async function mount(view, ctx) {
       return h('button', {
         class: `btn btn-ghost chat-room${active ? ' active' : ''}`, type: 'button', role: 'tab',
         'aria-selected': String(active), onclick: () => { toggleRules(false); chat.setRoom(r.id); },
-      }, roomName(r), unread ? h('span', { class: 'badge' }, unread > 99 ? '99+' : String(unread)) : '');
+      }, roomName(r), unread ? h('span', { class: 'badge' }, `${state.mentionByRoom[r.id] ? '@' : ''}${unread > 99 ? '99+' : unread}`) : '');
     }));
     const r = roomOf();
     const active = Boolean(r?.keepCount || r?.keepMinutes);
@@ -772,12 +844,52 @@ export async function mount(view, ctx) {
 
   // Plain text with http(s) links turned into <a>. Built with DOM nodes, never innerHTML.
   function linkify(text) {
-    return text.split(URL_RE).map((part, i) => {
-      if (i % 2 === 0) return part;
+    return text.split(URL_RE).flatMap((part, i) => {
+      if (i % 2 === 0) return mentionify(part);
       let url;
-      try { url = new URL(part); } catch { return part; }
-      return h('a', { href: url.href, target: '_blank', rel: 'noopener noreferrer nofollow' }, part);
+      try { url = new URL(part); } catch { return [part]; }
+      return [h('a', { href: url.href, target: '_blank', rel: 'noopener noreferrer nofollow' }, part)];
     });
+  }
+
+  // "@name" of a chat user -> a highlighted mention in their colour ("@me" stands out more).
+  // Unknown names stay plain text.
+  function mentionify(text) {
+    const out = [];
+    let last = 0;
+    for (const match of text.matchAll(chat.MENTION_RE)) {
+      const name = match[2].replace(/[.\-]+$/, ''); // "@kensi." - the dot ends the sentence
+      const person = chat.personNamed(name);
+      if (!person) continue;
+      const start = match.index + match[1].length;
+      out.push(text.slice(last, start));
+      out.push(h('span', {
+        class: `${nickClass(person.userName, 'mention')}${person.userName === ctx.me.userName ? ' mention-me' : ''}`,
+        'data-nick': person.userName, 'data-base': 'mention', title: person.displayName ?? person.userName,
+      }, `@${name}`));
+      last = start + 1 + name.length;
+    }
+    out.push(text.slice(last));
+    return out;
+  }
+
+  // A name in the chat: the colour its owner picked (account settings), else the default -
+  // green for me, the theme's accent for others.
+  function nickClass(user, base = '') {
+    const color = state.people[user]?.color;
+    const def = base ? base : user === ctx.me.userName ? 'ok' : 'who';
+    return color ? `${base} nick nick-${color}`.trim() : def;
+  }
+
+  const nickView = (user) => h('span', { class: nickClass(user), 'data-nick': user }, `<${user}> `);
+
+  // Someone changed their colour: repaint all their names on screen.
+  function recolor(user) {
+    for (const el of view.querySelectorAll('[data-nick]')) {
+      if (el.dataset.nick !== user) continue;
+      const mention = el.dataset.base === 'mention';
+      el.className = `${nickClass(user, mention ? 'mention' : '')}${mention && user === ctx.me.userName ? ' mention-me' : ''}`;
+    }
   }
 
   function attachmentView(a, stick, m) {
@@ -1031,11 +1143,11 @@ export async function mount(view, ctx) {
 
   function messageView(m, stick) {
     const mine = m.user === ctx.me.userName;
-    const el = h('div', { class: 'chat-msg', 'data-id': String(m.id) },
+    const el = h('div', { class: `chat-msg${chat.mentionsMe(m) ? ' mentions-me' : ''}`, 'data-id': String(m.id) },
       m.reply ? h('div', { class: 'msg-reply', title: t('chat.jump') },
-        '↳ ', h('span', { class: 'who' }, `<${m.reply.user}> `), h('span', { class: 'quote' }, preview(m.reply))) : '',
+        '↳ ', nickView(m.reply.user), h('span', { class: 'quote' }, preview(m.reply))) : '',
       h('span', { class: 'muted' }, `[${fmtTime(m.time)}] `),
-      h('span', { class: mine ? 'ok' : 'who' }, `<${m.user}> `),
+      nickView(m.user),
       messageText(m.text),
       m.edited ? h('span', { class: 'muted msg-edited', title: fmtTime(m.edited) }, ` (${t('chat.edited')})`) : '',
       (m.attachments ?? []).map((a) => attachmentView(a, stick, m)));
@@ -1237,6 +1349,7 @@ export async function mount(view, ctx) {
     else if (event?.type === 'edited' && event.message.room === state.room) replaceMessage(event.message);
     else if (event?.type === 'older-loading' && event.room === state.room) renderHistoryTop();
     else if (event?.type === 'older' && event.room === state.room) prependOlder(event.messages);
+    else if (event?.type === 'person') recolor(event.person.userName);
     // A queued message went out later: its text is still in the (focused) box - clear it,
     // unless the user has typed something new meanwhile.
     else if (event?.type === 'sent' && !editing && input.value.trim() === event.text) {

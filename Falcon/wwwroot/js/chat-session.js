@@ -28,6 +28,8 @@ export const state = {
   byRoom: {},               // room id -> messages
   unreadByRoom: {},         // room id -> count
   moreByRoom: {},           // room id -> true while older messages can still be loaded
+  people: {},               // userName -> { displayName, color } (who can use the chat)
+  mentionByRoom: {},        // room id -> true when an unread message there mentions me
   link: null,               // 'connecting' | 'online' | 'reconnecting' | 'offline'
   unread: 0,                // all rooms together (menu badge)
   viewing: false,           // CHAT panel is open
@@ -80,6 +82,7 @@ async function connect() {
   hub.on('deleted', onDeleted);
   hub.on('edited', onEdited);
   hub.on('room', onRoom);
+  hub.on('person', onPerson);
   hub.onreconnecting(() => { setLink('reconnecting'); log('warn', t('hub.reconnecting', { path: '/hubs/chat' })); });
   hub.onreconnected(() => {
     setLink('online');
@@ -137,6 +140,7 @@ async function loadHistory() {
   try {
     const history = await api('/api/chat/history');
     state.rooms = history.rooms;
+    state.people = Object.fromEntries((history.people ?? []).map((p) => [p.userName, p]));
     if (!state.rooms.some((r) => r.id === state.room)) state.room = state.rooms[0]?.id ?? 1;
     // The history brings the newest 100 messages of each room (older ones come page by page
     // when the user scrolls up - loadOlder). For that page the server's list is the truth:
@@ -200,9 +204,39 @@ function onMessage(m) {
   if (list.length > KEEP) list.shift();
   if (!(state.viewing && m.room === state.room) && m.user !== me.userName) {
     state.unreadByRoom[m.room] = (state.unreadByRoom[m.room] ?? 0) + 1;
+    if (mentionsMe(m)) state.mentionByRoom[m.room] = true; // the "@" mark on the room / menu
     countUnread();
   }
+  if (!state.people[m.user]) state.people[m.user] = { userName: m.user, displayName: null, color: null };
   emit({ type: 'message', message: m });
+}
+
+// ---------- people, @mentions ----------
+// "@name" in a message mentions that user (letters of any alphabet, digits, _ . -).
+export const MENTION_RE = /(^|[^\p{L}\p{N}_@])@([\p{L}\p{N}_.\-]+)/gu;
+
+/** True when a message (by someone else) mentions me. */
+export function mentionsMe(m) {
+  if (!me || m.user === me.userName || !m.text) return false;
+  const mine = me.userName.toLowerCase();
+  for (const match of m.text.matchAll(MENTION_RE)) {
+    if (match[2].replace(/[.\-]+$/, '').toLowerCase() === mine) return true;
+  }
+  return false;
+}
+
+/** The chat user with this name (case-insensitive), or undefined. */
+export function personNamed(name) {
+  const lower = name.toLowerCase();
+  return Object.values(state.people).find((p) => p.userName.toLowerCase() === lower);
+}
+
+export const myName = () => me?.userName ?? '';
+
+// Someone changed their name colour (preferences): every name of theirs gets the new one.
+function onPerson(p) {
+  state.people[p.userName] = p;
+  emit({ type: 'person', person: p });
 }
 
 function onDeleted(ids) {
@@ -271,9 +305,13 @@ function countUnread() {
 function markRead() {
   if (state.viewing && state.unreadByRoom[state.room]) {
     state.unreadByRoom[state.room] = 0;
+    state.mentionByRoom[state.room] = false;
     countUnread();
   }
 }
+
+/** Some unread message (any room) mentions me - the menu badge shows "@". */
+export const mentioned = () => Object.values(state.mentionByRoom).some(Boolean);
 
 /** The CHAT panel opened / closed. Opening marks the room on screen as read. */
 export function setViewing(viewing) {
