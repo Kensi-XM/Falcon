@@ -1,6 +1,7 @@
-// Service worker - lets the browser install Falcon as an app (Edge/Chrome "Install Falcon").
+// Service worker - lets the browser install Falcon as an app (Edge/Chrome "Install Falcon")
+// and shows chat notifications (notify.js).
 // It caches NOTHING on purpose: the data is private, and the app's files are already cached
-// by the browser (fingerprinted names). Its only job: when the board can't be reached, a page
+// by the browser (fingerprinted names). Besides that: when the board can't be reached, a page
 // load shows a short "no connection" screen instead of the browser's error page.
 // Not used over Tor (Tor Browser has no service workers) - Falcon works there as before.
 
@@ -14,6 +15,23 @@ font:16px ui-monospace,monospace}b{color:#22d3ee}button{margin-top:16px;backgrou
 color:#22d3ee;font:inherit;padding:6px 16px;cursor:pointer}</style></head><body><div>
 <b>FALCON_</b><p>&gt; no connection to the server / нет связи с сервером</p>
 <button onclick="location.reload()">RETRY / ПОВТОРИТЬ</button></div></body></html>`;
+
+// A click on a chat notification (js/notify.js shows them through this worker): bring Falcon
+// to the front and open that room; no Falcon window open: open one.
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const room = event.notification.data?.room;
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const client = windows.find((c) => c.focused) ?? windows[0];
+    if (client) {
+      await client.focus();
+      client.postMessage({ type: 'falcon-open-room', room });
+    } else {
+      await self.clients.openWindow('/#/chat');
+    }
+  })());
+});
 
 self.addEventListener('fetch', (event) => {
   // Only whole-page loads; everything else (API, files, hubs) goes to the network untouched.

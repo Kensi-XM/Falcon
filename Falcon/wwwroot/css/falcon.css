@@ -936,3 +936,10 @@ dialog.img-viewer::backdrop { background: rgb(0 0 0 / .7); }
 .people-row .people-status { margin-left: auto; font-size: .9em; }
 .people-row.p-offline > span:not(.presence-dot):not(.people-status) { opacity: .75; }
 .member-chip .presence-dot { margin-right: 4px; }
+
+/* ---------- chat notifications settings (panels/chat.js, notify.js) ---------- */
+.chat-rules .notify-sounds, .chat-rules .notify-desktop { display: flex; flex-direction: column; gap: 6px; padding-left: 24px; }
+.chat-rules .notify-sounds .set-row > span:first-child,
+.chat-rules .notify-desktop .set-row > span:first-child { min-width: 9ch; }
+.chat-rules .notify-volume { width: min(220px, 50vw); }
+.chat-rules .notify-sounds[hidden], .chat-rules .notify-desktop[hidden] { display: none; }

@@ -16,6 +16,7 @@
 import { api, createHub, hubErrorText } from './api.js';
 import { t } from './i18n.js';
 import * as transfers from './transfers.js';
+import * as notify from './notify.js';
 
 const KEEP = 20000;        // messages kept in memory per room (older pages loaded by scrolling up)
 const HISTORY_PAGE = 100;  // messages per page from the server (/history, /older)
@@ -217,14 +218,40 @@ function onMessage(m) {
   if (list.some((x) => x.id === m.id)) return;
   list.push(m);
   if (list.length > KEEP) list.shift();
-  if (!(state.viewing && m.room === state.room) && m.user !== me.userName) {
+  // Unread = not on screen: another room or section, or the whole tab hidden (the tab title
+  // shows the count, app.js). Coming back to the tab marks the room on screen as read.
+  const onScreen = state.viewing && m.room === state.room && document.visibilityState === 'visible';
+  const mine = m.user === me.userName;
+  const important = !mine && (mentionsMe(m) || m.reply?.user === me.userName);
+  if (!onScreen && !mine) {
     state.unreadByRoom[m.room] = (state.unreadByRoom[m.room] ?? 0) + 1;
-    if (mentionsMe(m)) state.mentionByRoom[m.room] = true; // the "@" mark on the room / menu
+    if (important) state.mentionByRoom[m.room] = true; // the "@" mark on the room / menu
     countUnread();
   }
   if (!state.people[m.user]) state.people[m.user] = { userName: m.user, displayName: null, color: null };
   emit({ type: 'message', message: m });
+
+  notify.onChatMessage(m, {
+    mine,
+    important,
+    busy: presenceOf(me.userName).mode === 'busy',
+    looking: onScreen && document.hasFocus(),
+    roomName: roomTitle(m.room),
+  });
 }
+
+/** A room's name as shown (open rooms have translated names). */
+export function roomTitle(id) {
+  const r = state.rooms.find((x) => x.id === id);
+  return !r ? '' : r.open === false ? r.name : t(`chat.room.${r.name}`);
+}
+
+// A click on a notification: that room, in CHAT.
+notify.onOpenRoom((room) => {
+  if (!state.rooms.some((r) => r.id === room)) return;
+  location.hash = '#/chat';
+  setRoom(room);
+});
 
 // ---------- people, @mentions ----------
 // "@name" in a message mentions that user (letters of any alphabet, digits, _ . -).
@@ -286,7 +313,10 @@ for (const type of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstar
   window.addEventListener(type, onInput, { passive: true, capture: true });
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') lastInput = Date.now(); // coming back counts as input
+  if (document.visibilityState === 'visible') {
+    lastInput = Date.now(); // coming back counts as input
+    markRead(); // the room on screen has been seen now
+  }
   reportActivity();
 });
 

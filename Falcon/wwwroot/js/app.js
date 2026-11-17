@@ -129,6 +129,15 @@ function renderMenuBadge() {
     } else badge?.remove();
   }
   $('menu-btn').classList.toggle('has-badge', chat.state.unread > 0);
+  renderTitle();
+}
+
+// Tab title: "(3) FALCON :: CHAT" - unread messages are visible from any other tab or window,
+// in every browser (Tor Browser too, where system notifications are off). "@" = mentioned.
+let baseTitle = document.title;
+function renderTitle() {
+  const n = chat.state.unread;
+  document.title = n ? `(${chat.mentioned() ? '@' : ''}${n > 99 ? '99+' : n}) ${baseTitle}` : baseTitle;
 }
 
 // ---------- now playing ----------
@@ -413,7 +422,8 @@ async function route() {
   });
   $('path').textContent = `~/${module.id}`;
   $('mobile-title').textContent = module.title;
-  document.title = `FALCON :: ${module.title}`;
+  baseTitle = `FALCON :: ${module.title}`;
+  renderTitle();
 
   const view = $('view');
   view.replaceChildren(h('p', { class: 'muted' }, t('app.loading')));

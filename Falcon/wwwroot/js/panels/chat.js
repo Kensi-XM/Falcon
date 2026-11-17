@@ -13,6 +13,7 @@ import { voiceSupport, startRecording, voiceFileFrom, voiceSeconds, isVoice, fmt
 import * as audioPlayer from '../player.js';
 import { audioCard } from '../audio-card.js';
 import { viewImages, isPlainClick } from '../viewer.js';
+import * as notify from '../notify.js';
 
 const URL_RE = /(https?:\/\/[^\s<>"']+)/g;
 const LINK = { online: 'ok', connecting: 'info', reconnecting: 'warn', offline: 'err' };
@@ -850,6 +851,66 @@ export async function mount(view, ctx) {
     if (await roomAction(() => chat.deleteRoom(state.room))) toggleRules(false);
   }
 
+  // ---------- notifications (notify.js): saved at once, per device ----------
+  const ns = () => notify.settings();
+  const pick = (values, label, current, onchange) => {
+    const el = h('select', { 'aria-label': label, onchange: () => onchange(el.value) },
+      values.map(([value, text]) => h('option', { value }, text)));
+    el.value = current;
+    return el;
+  };
+  const soundList = notify.SOUNDS.map((s) => [s, t(`notify.sound.${s}`)]);
+  const levelPick = pick(notify.LEVELS.map((l) => [l, t(`notify.level.${l}`)]), t('notify.room'), 'all',
+    (v) => notify.setRoomLevel(state.room, v));
+  const soundOn = h('input', { type: 'checkbox', onchange: () => { notify.save({ sound: soundOn.checked }); renderNotify(); } });
+  const soundPick = pick(soundList, t('notify.soundMessage'), ns().soundName, (v) => { notify.save({ soundName: v }); notify.playSound(v); });
+  const mentionPick = pick(soundList, t('notify.soundMention'), ns().mentionSound, (v) => { notify.save({ mentionSound: v }); notify.playSound(v); });
+  const tryBtn = (sel) => h('button', { class: 'btn btn-ghost', type: 'button', title: t('notify.try'),
+    'aria-label': t('notify.try'), onclick: () => notify.playSound(sel.value) }, '▶');
+  const volume = h('input', { type: 'range', min: '0', max: '100', step: '5', class: 'notify-volume', 'aria-label': t('notify.volume'),
+    onchange: () => { notify.save({ volume: Number(volume.value) / 100 }); notify.playSound(ns().soundName); } });
+  const desktopOn = h('input', { type: 'checkbox', onchange: toggleDesktop });
+  const desktopState = h('span', { class: 'muted' });
+  const previewPick = pick(['text', 'sender', 'none'].map((p) => [p, t(`notify.preview.${p}`)]), t('notify.preview'),
+    ns().preview, (v) => notify.save({ preview: v }));
+  const whenPick = pick(['away', 'always'].map((w) => [w, t(`notify.when.${w}`)]), t('notify.when'),
+    ns().when, (v) => notify.save({ when: v }));
+  const soundRows = h('div', { class: 'notify-sounds' },
+    h('label', { class: 'set-row' }, h('span', null, t('notify.soundMessage')), soundPick, tryBtn(soundPick)),
+    h('label', { class: 'set-row' }, h('span', null, t('notify.soundMention')), mentionPick, tryBtn(mentionPick)),
+    h('label', { class: 'set-row' }, h('span', null, t('notify.volume')), volume));
+  const desktopRows = h('div', { class: 'notify-desktop' },
+    h('label', { class: 'set-row' }, h('span', null, t('notify.preview')), previewPick));
+  const notifySection = [
+    h('div', { class: 'set-head set-sep' }, `# ${t('notify.title.settings')}`),
+    h('label', { class: 'set-row' }, h('span', null, `${t('notify.room')}:`), levelPick),
+    h('label', { class: 'set-row' }, h('span', null, `${t('notify.when')}:`), whenPick),
+    h('label', { class: 'set-row' }, soundOn, h('span', null, t('notify.sound'))),
+    soundRows,
+    h('label', { class: 'set-row' }, desktopOn, h('span', null, t('notify.desktop')), desktopState),
+    desktopRows,
+    h('p', { class: 'muted set-hint' }, t('notify.hint')),
+  ];
+
+  async function toggleDesktop() {
+    if (desktopOn.checked) await notify.enableDesktop();
+    else notify.save({ desktop: false });
+    renderNotify();
+  }
+
+  function renderNotify() {
+    const s = ns();
+    levelPick.value = notify.roomLevel(state.room);
+    soundOn.checked = s.sound;
+    soundRows.hidden = !s.sound;
+    volume.value = String(Math.round(s.volume * 100));
+    const support = notify.desktopSupport();
+    desktopOn.checked = s.desktop && support === 'granted';
+    desktopOn.disabled = support === 'unsupported' || support === 'insecure' || support === 'denied';
+    desktopState.textContent = support === 'granted' ? '' : `(${t(`notify.support.${support}`)})`;
+    desktopRows.hidden = !desktopOn.checked;
+  }
+
   // Rules delete history at once and for good, so only some may change them (the server
   // checks the same): moderators and admins; in a closed room also its owner.
   const canSetRules = (r) => Boolean(r) && (ctx.me.isAdmin || (ctx.me.perms ?? []).includes('chat.moderate') ||
@@ -872,6 +933,7 @@ export async function mount(view, ctx) {
       ruleSave,
       h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => toggleRules(false) }, t('chat.rule.cancel')),
       ruleNote),
+    ...notifySection,
     h('div', { class: 'set-head set-sep' }, `# ${t('chat.media.title')}`),
     h('div', { class: 'set-media' }, mediaBtn, h('p', { class: 'muted set-hint' }, t('chat.media.hint'))),
     // Cheat sheet of the formatting (see INLINE_RE / FENCE_RE).
@@ -909,6 +971,7 @@ export async function mount(view, ctx) {
     for (const el of [countOn, countVal, timeOn, timeVal, timeUnit]) el.disabled = !allowed;
     ruleSave.hidden = !allowed;
     ruleLocked.hidden = allowed;
+    renderNotify();
   }
 
   async function saveRules(e) {
