@@ -96,6 +96,9 @@ if [ ! -f "$env_file" ]; then
   install -m 600 /dev/null "$env_file"
   echo "# Falcon settings: KEY=value, one per line. After a change:  sudo systemctl restart falcon" >> "$env_file"
   echo "# \"__\" = a level in appsettings.json (Falcon__Modules__Chat = Falcon:Modules:Chat). See docs/configuration.md" >> "$env_file"
+else
+  # Put back if the new settings keep Falcon from starting (e.g. a port that is taken).
+  cp -p "$env_file" "$env_file.bak"
 fi
 
 get_env() { grep -m1 "^$1=" "$env_file" 2>/dev/null | cut -d= -f2- | sed 's/^"\(.*\)"$/\1/' || true; }
@@ -158,7 +161,14 @@ else
         wled)  q="LED_CONTROL - a WLED LED strip on your network";;
         air)   q="AIR_MONITOR - Qingping air sensor over Bluetooth";;
       esac
-      if confirm "  $q?" "$([ "${want[$m]}" = true ] && echo y || echo n)"; then want[$m]=true; else want[$m]=false; fi
+      if confirm "  $q?" "$([ "${want[$m]}" = true ] && echo y || echo n)"; then
+        want[$m]=true
+        # the device's address right away (empty = fill in later)
+        [ $m = wled ] && wled_host=$(ask_value "    WLED controller address (IP or name)" "${wled_host:-$(get_env Wled__Host)}")
+        [ $m = air ] && air_mac=$(ask_value "    sensor's Bluetooth address (bluetoothctl devices)" "${air_mac:-$(get_env Air__DeviceMac)}")
+      else
+        want[$m]=false
+      fi
     done
   fi
 fi
@@ -167,13 +177,13 @@ for m in $optional; do set_env "Falcon__Modules__${m^}" "${want[$m]}"; done
 
 if [ "${want[wled]}" = true ]; then
   [ -n "$wled_host" ] || wled_host=$(get_env Wled__Host)
-  if [ $ask = yes ]; then wled_host=$(ask_value "WLED controller address (IP or name)" "${wled_host:-192.168.1.50}"); fi
-  [ -n "$wled_host" ] && set_env Wled__Host "$wled_host"
+  if [ -n "$wled_host" ]; then set_env Wled__Host "$wled_host"
+  else echo "   note: LED_CONTROL needs the controller's address: Wled__Host=... in $env_file"; fi
 fi
 if [ "${want[air]}" = true ]; then
   [ -n "$air_mac" ] || air_mac=$(get_env Air__DeviceMac)
-  if [ $ask = yes ]; then air_mac=$(ask_value "Air sensor Bluetooth address (bluetoothctl devices)" "${air_mac:-}"); fi
-  [ -n "$air_mac" ] && set_env Air__DeviceMac "$air_mac"
+  if [ -n "$air_mac" ]; then set_env Air__DeviceMac "$air_mac"
+  else echo "   note: AIR_MONITOR needs the sensor's address: Air__DeviceMac=... in $env_file"; fi
   set_env Air__Mode Ble
 fi
 
@@ -297,6 +307,8 @@ systemctl stop falcon 2>/dev/null || true
 rm -rf "$app_dir.old"
 [ -d "$app_dir" ] && mv "$app_dir" "$app_dir.old"
 mv "$app_dir.new" "$app_dir"
+restarts() { systemctl show -p NRestarts --value falcon 2>/dev/null || echo 0; }
+restarts_before=$(restarts)
 systemctl start falcon || true
 
 echo "== Waiting for Falcon to answer"
@@ -310,20 +322,24 @@ code=000
 for _ in $(seq 1 120); do
   code=$(check)
   [ "$code" = 200 ] && break
+  # Crashed twice already (systemd restarts it): no point in waiting the full two minutes.
+  [ "$(restarts)" -ge $((restarts_before + 2)) ] && break
   sleep 1
 done
 if [ "$code" != 200 ]; then
   echo "!! Falcon did not start (HTTP $code). Last log lines:"
-  journalctl -u falcon -n 30 --no-pager || true
-  if [ -d "$app_dir.old" ]; then
-    echo "!! Going back to the previous version"
+  journalctl -u falcon -n 30 --no-pager | grep -vi "EntityFrameworkCore.Migrations" || true
+  if [ -d "$app_dir.old" ] || [ -f "$env_file.bak" ]; then
+    echo "!! Going back to the previous version and settings"
     systemctl stop falcon || true
-    rm -rf "$app_dir"; mv "$app_dir.old" "$app_dir"
+    if [ -d "$app_dir.old" ]; then rm -rf "$app_dir"; mv "$app_dir.old" "$app_dir"; fi
+    if [ -f "$env_file.bak" ]; then cat "$env_file.bak" > "$env_file"; rm -f "$env_file.bak"; fi
+    systemctl reset-failed falcon 2>/dev/null || true
     systemctl start falcon || true
   fi
   exit 1
 fi
-rm -rf "$app_dir.old"
+rm -rf "$app_dir.old" "$env_file.bak"
 
 # Falcon answers only after creating the administrator: the password is not needed in the
 # settings file any more (it is in the database, hashed). Change it later in USERS.
@@ -341,7 +357,9 @@ fi
 ip=$(hostname -I 2>/dev/null | awk '{print $1}')
 echo
 echo "== Falcon is running"
+https_port=$(get_env Falcon__Https__Port)
 if [ "$listen" = 127.0.0.1 ]; then echo "   http://127.0.0.1:$port   (this computer only)"
+elif [ -n "$https_port" ]; then echo "   https://${ip:-<this computer>}:$https_port   (http://...:$port redirects there)"
 else echo "   http://${ip:-<this computer>}:$port"; fi
 echo "   sections: $(for m in $optional; do [ "${want[$m]}" = true ] && printf '%s ' "$m"; done)"
 if [ -n "$generated" ]; then
