@@ -568,7 +568,7 @@ export async function mount(view, ctx) {
     class: 'btn btn-ghost chat-gear', type: 'button', title: t('chat.settings'),
     'aria-label': t('chat.settings'), 'aria-expanded': 'false', onclick: () => toggleRules(),
   }, '⚙');
-  const ruleLine = h('button', { class: 'chat-rule-line', type: 'button', hidden: true, onclick: () => toggleRules(true) });
+  const ruleLine = h('button', { class: 'chat-rule-line', type: 'button', hidden: true, onclick: () => toggleRules(true, 'room') });
   const rules = h('form', { class: 'chat-rules', hidden: true, onsubmit: saveRules });
   const roomOf = (id = state.room) => state.rooms.find((r) => r.id === id);
   // Open rooms have translated names; closed ones are named by their creator.
@@ -613,7 +613,7 @@ export async function mount(view, ctx) {
     const result = await chat.createRoom(name);
     if (result.error) { newRoomNote.textContent = result.error; newRoomNote.className = 'err'; return; }
     toggleNewRoom(false);
-    toggleRules(true); // straight to the members: invite people
+    toggleRules(true, 'room'); // straight to the members: invite people
     memberPick.focus();
   }
 
@@ -633,14 +633,17 @@ export async function mount(view, ctx) {
   const durationPick = h('select', { 'aria-label': t('chat.people.for') },
     [10, 30, 60, 240, 1440, 0].map((min) => h('option', { value: String(min) }, min ? fmtMinutes(min) : t('chat.people.untilChanged'))));
   const peopleNote = h('span', { class: 'muted' });
+  const peopleHelp = helpBlock(t('chat.people.hint'));
   const peopleBox = h('div', { class: 'chat-rules chat-people', hidden: true },
-    h('div', { class: 'set-head' }, '# ', peopleHead),
+    h('div', { class: 'set-top' }, h('div', { class: 'set-head' }, '# ', peopleHead), peopleHelp.btn,
+      h('button', { class: 'btn btn-ghost set-close', type: 'button', title: t('chat.rule.cancel'),
+        'aria-label': t('chat.rule.cancel'), onclick: () => togglePeople(false) }, '×')),
+    peopleHelp.hint,
     h('div', { class: 'people-me' },
       h('span', null, `${t('chat.people.my')}: `), myState, extendBtn),
     h('form', { class: 'people-set', onsubmit: (e) => { e.preventDefault(); applyMode(); } },
       modePick, durationPick,
       h('button', { class: 'btn btn-primary', type: 'submit' }, t('chat.people.set')), peopleNote),
-    h('p', { class: 'muted set-hint' }, t('chat.people.hint')),
     peopleList);
   // "online" by hand needs a time (it is for when the page cannot be watched); the rest may stay.
   modePick.addEventListener('change', () => {
@@ -781,7 +784,7 @@ export async function mount(view, ctx) {
   const roomTitle = h('span', { class: 'info' });
   // Photo/video autoload switch (remembered per device).
   let autoMedia = loadAutoMedia();
-  const mediaBtn = h('button', { class: 'btn btn-ghost media-toggle', type: 'button', onclick: toggleMedia });
+  const mediaBtn = h('button', { class: 'btn btn-ghost set-switch', type: 'button', onclick: toggleMedia });
   // Members of a closed room: chips (× = take out), invite from the chat's people, rename,
   // leave, delete. Hidden for the open rooms.
   const memberBox = h('div', { class: 'set-members', hidden: true });
@@ -796,11 +799,6 @@ export async function mount(view, ctx) {
   const memberNote = h('span', { class: 'muted' });
   const inviteRow = h('div', { class: 'chat-rules-actions' }, memberPick, inviteBtn);
   const renameRow = h('div', { class: 'chat-rules-actions' }, renameInput, renameBtn);
-  memberBox.append(
-    h('div', { class: 'set-head' }, `# ${t('chat.members.title')}`),
-    memberList, inviteRow, renameRow,
-    h('div', { class: 'chat-rules-actions' }, leaveBtn, dropBtn, memberNote),
-    h('p', { class: 'muted set-hint' }, t('chat.members.hint')));
   // Enter in the name box renames (instead of submitting the auto-delete rules).
   renameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); rename(); } });
 
@@ -851,7 +849,9 @@ export async function mount(view, ctx) {
     if (await roomAction(() => chat.deleteRoom(state.room))) toggleRules(false);
   }
 
-  // ---------- notifications (notify.js): saved at once, per device ----------
+  // ---------- the settings box (⚙) ----------
+  // Tabs ROOM / NOTIFICATIONS / DISPLAY / FORMATTING; inside each, rows "label | control" in a
+  // grid. Explanations sit behind a "?" per tab instead of filling the box with small print.
   const ns = () => notify.settings();
   const pick = (values, label, current, onchange) => {
     const el = h('select', { 'aria-label': label, onchange: () => onchange(el.value) },
@@ -859,41 +859,110 @@ export async function mount(view, ctx) {
     el.value = current;
     return el;
   };
+  const row = (label, ...controls) =>
+    [h('span', { class: 'set-label' }, label), h('div', { class: 'set-value' }, ...controls)];
+  const sub = (text) => h('div', { class: 'set-sub' }, text);
+  const group = (...rows) => h('div', { class: 'set-group' }, ...rows.flat()); // rows hidden together
+  const grid = (...rows) => h('div', { class: 'set-grid' }, ...rows.flat());
+
+  // An ON / OFF switch in the terminal style (texts: [on, off]).
+  function onOff(label, onchange, texts = [t('set.on'), t('set.off')]) {
+    const el = h('button', {
+      class: 'btn btn-ghost set-switch', type: 'button', 'aria-label': label,
+      onclick: () => { const on = el.getAttribute('aria-pressed') !== 'true'; setSwitch(el, on); onchange(on); },
+    });
+    el.dataset.on = texts[0];
+    el.dataset.off = texts[1];
+    return el;
+  }
+  function setSwitch(el, on) {
+    el.setAttribute('aria-pressed', String(on));
+    el.textContent = on ? el.dataset.on : el.dataset.off;
+  }
+
+  // "?" on a tab: shows / hides its explanation.
+  function helpBlock(...texts) {
+    const hint = h('div', { class: 'set-hint-box', hidden: true }, texts.map((x) => h('p', { class: 'muted set-hint' }, x)));
+    const btn = h('button', {
+      class: 'btn btn-ghost set-help', type: 'button', 'aria-expanded': 'false', title: t('set.help'), 'aria-label': t('set.help'),
+      onclick: () => { hint.hidden = !hint.hidden; btn.setAttribute('aria-expanded', String(!hint.hidden)); },
+    }, '?');
+    return { btn, hint };
+  }
+
+  // ROOM: members (closed rooms), auto-delete rules.
+  const roomHelp = helpBlock(t('chat.rule.explain'), t('chat.members.hint'));
+  memberBox.append(
+    sub(t('chat.members.title')),
+    memberList, inviteRow, renameRow,
+    h('div', { class: 'chat-rules-actions' }, leaveBtn, dropBtn, memberNote));
+  // Rules delete history at once and for good, so only some may change them (the server
+  // checks the same): moderators and admins; in a closed room also its owner.
+  const canSetRules = (r) => Boolean(r) && (ctx.me.isAdmin || (ctx.me.perms ?? []).includes('chat.moderate') ||
+    (r.open === false && r.owner === ctx.me.userName));
+  const ruleSave = h('button', { class: 'btn btn-primary', type: 'submit' }, t('chat.rule.save'));
+  const ruleLocked = h('p', { class: 'muted set-hint', hidden: true }, t('chat.rule.locked'));
+  const paneRoom = h('div', { class: 'set-pane' },
+    roomHelp.hint,
+    memberBox,
+    h('div', { class: 'set-sub' }, ruleState),
+    grid(
+      row(h('label', { class: 'set-check' }, countOn, t('chat.rule.keepLast')),
+        countVal, h('span', { class: 'muted' }, t('chat.rule.messages'))),
+      row(h('label', { class: 'set-check' }, timeOn, t('chat.rule.deleteAfter')), timeVal, timeUnit)),
+    ruleLocked,
+    h('div', { class: 'chat-rules-actions' },
+      ruleSave,
+      h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => toggleRules(false) }, t('chat.rule.cancel')),
+      ruleNote));
+  countVal.addEventListener('input', () => { countOn.checked = true; });
+  timeVal.addEventListener('input', () => { timeOn.checked = true; });
+
+  // NOTIFICATIONS (notify.js): saved at once, per device.
+  const notifyHelp = helpBlock(t('notify.hint'));
   const soundList = notify.SOUNDS.map((s) => [s, t(`notify.sound.${s}`)]);
   const levelPick = pick(notify.LEVELS.map((l) => [l, t(`notify.level.${l}`)]), t('notify.room'), 'all',
     (v) => notify.setRoomLevel(state.room, v));
-  const soundOn = h('input', { type: 'checkbox', onchange: () => { notify.save({ sound: soundOn.checked }); renderNotify(); } });
-  const soundPick = pick(soundList, t('notify.soundMessage'), ns().soundName, (v) => { notify.save({ soundName: v }); notify.playSound(v); });
-  const mentionPick = pick(soundList, t('notify.soundMention'), ns().mentionSound, (v) => { notify.save({ mentionSound: v }); notify.playSound(v); });
-  const tryBtn = (sel) => h('button', { class: 'btn btn-ghost', type: 'button', title: t('notify.try'),
-    'aria-label': t('notify.try'), onclick: () => notify.playSound(sel.value) }, '▶');
-  const volume = h('input', { type: 'range', min: '0', max: '100', step: '5', class: 'notify-volume', 'aria-label': t('notify.volume'),
-    onchange: () => { notify.save({ volume: Number(volume.value) / 100 }); notify.playSound(ns().soundName); } });
-  const desktopOn = h('input', { type: 'checkbox', onchange: toggleDesktop });
-  const desktopState = h('span', { class: 'muted' });
-  const previewPick = pick(['text', 'sender', 'none'].map((p) => [p, t(`notify.preview.${p}`)]), t('notify.preview'),
-    ns().preview, (v) => notify.save({ preview: v }));
   const whenPick = pick(['away', 'always'].map((w) => [w, t(`notify.when.${w}`)]), t('notify.when'),
     ns().when, (v) => notify.save({ when: v }));
-  const soundRows = h('div', { class: 'notify-sounds' },
-    h('label', { class: 'set-row' }, h('span', null, t('notify.soundMessage')), soundPick, tryBtn(soundPick)),
-    h('label', { class: 'set-row' }, h('span', null, t('notify.soundMention')), mentionPick, tryBtn(mentionPick)),
-    h('label', { class: 'set-row' }, h('span', null, t('notify.volume')), volume));
-  const desktopRows = h('div', { class: 'notify-desktop' },
-    h('label', { class: 'set-row' }, h('span', null, t('notify.preview')), previewPick));
-  const notifySection = [
-    h('div', { class: 'set-head set-sep' }, `# ${t('notify.title.settings')}`),
-    h('label', { class: 'set-row' }, h('span', null, `${t('notify.room')}:`), levelPick),
-    h('label', { class: 'set-row' }, h('span', null, `${t('notify.when')}:`), whenPick),
-    h('label', { class: 'set-row' }, soundOn, h('span', null, t('notify.sound'))),
-    soundRows,
-    h('label', { class: 'set-row' }, desktopOn, h('span', null, t('notify.desktop')), desktopState),
-    desktopRows,
-    h('p', { class: 'muted set-hint' }, t('notify.hint')),
-  ];
+  const soundSwitch = onOff(t('notify.sound'), (on) => {
+    notify.save({ sound: on });
+    renderNotify();
+    if (on) notify.playSound(ns().soundName);
+  });
+  const soundPick = pick(soundList, t('notify.soundMessage'), ns().soundName, (v) => { notify.save({ soundName: v }); notify.playSound(v); });
+  const mentionPick = pick(soundList, t('notify.soundMention'), ns().mentionSound, (v) => { notify.save({ mentionSound: v }); notify.playSound(v); });
+  const tryBtn = (sel) => h('button', {
+    class: 'btn btn-ghost set-try', type: 'button', title: t('notify.try'), 'aria-label': t('notify.try'),
+    onclick: () => notify.playSound(sel.value),
+  }, '▶');
+  const volume = h('input', {
+    type: 'range', min: '0', max: '100', step: '5', class: 'notify-volume', 'aria-label': t('notify.volume'),
+    onchange: () => { notify.save({ volume: Number(volume.value) / 100 }); notify.playSound(ns().soundName); },
+  });
+  const desktopSwitch = onOff(t('notify.desktop'), (on) => toggleDesktop(on));
+  const desktopState = h('span', { class: 'muted set-note' });
+  const previewPick = pick(['text', 'sender', 'none'].map((p) => [p, t(`notify.preview.${p}`)]), t('notify.preview'),
+    ns().preview, (v) => notify.save({ preview: v }));
+  const soundGroup = group(
+    row(t('notify.soundMessage'), soundPick, tryBtn(soundPick)),
+    row(t('notify.soundMention'), mentionPick, tryBtn(mentionPick)),
+    row(t('notify.volume'), volume));
+  const desktopGroup = group(row(t('notify.preview'), previewPick));
+  const paneNotify = h('div', { class: 'set-pane' },
+    notifyHelp.hint,
+    grid(
+      row(t('notify.room'), levelPick),
+      row(t('notify.when'), whenPick),
+      sub(''),
+      row(t('notify.sound'), soundSwitch),
+      soundGroup,
+      sub(''),
+      row(t('notify.desktop'), desktopSwitch, desktopState),
+      desktopGroup));
 
-  async function toggleDesktop() {
-    if (desktopOn.checked) await notify.enableDesktop();
+  async function toggleDesktop(on) {
+    if (on) await notify.enableDesktop();
     else notify.save({ desktop: false });
     renderNotify();
   }
@@ -901,43 +970,27 @@ export async function mount(view, ctx) {
   function renderNotify() {
     const s = ns();
     levelPick.value = notify.roomLevel(state.room);
-    soundOn.checked = s.sound;
-    soundRows.hidden = !s.sound;
+    setSwitch(soundSwitch, s.sound);
+    soundGroup.hidden = !s.sound;
+    soundPick.value = s.soundName;
+    mentionPick.value = s.mentionSound;
     volume.value = String(Math.round(s.volume * 100));
     const support = notify.desktopSupport();
-    desktopOn.checked = s.desktop && support === 'granted';
-    desktopOn.disabled = support === 'unsupported' || support === 'insecure' || support === 'denied';
-    desktopState.textContent = support === 'granted' ? '' : `(${t(`notify.support.${support}`)})`;
-    desktopRows.hidden = !desktopOn.checked;
+    const on = s.desktop && support === 'granted';
+    setSwitch(desktopSwitch, on);
+    desktopSwitch.disabled = support === 'unsupported' || support === 'insecure' || support === 'denied';
+    desktopState.textContent = support === 'granted' ? '' : t(`notify.support.${support}`);
+    desktopGroup.hidden = !on;
   }
 
-  // Rules delete history at once and for good, so only some may change them (the server
-  // checks the same): moderators and admins; in a closed room also its owner.
-  const canSetRules = (r) => Boolean(r) && (ctx.me.isAdmin || (ctx.me.perms ?? []).includes('chat.moderate') ||
-    (r.open === false && r.owner === ctx.me.userName));
-  const ruleSave = h('button', { class: 'btn btn-primary', type: 'submit' }, t('chat.rule.save'));
-  const ruleLocked = h('p', { class: 'muted set-hint', hidden: true }, t('chat.rule.locked'));
+  // DISPLAY: photo / video autoload (per device).
+  const displayHelp = helpBlock(t('chat.media.hint'));
+  const paneDisplay = h('div', { class: 'set-pane' },
+    displayHelp.hint,
+    grid(row(t('chat.media.title'), mediaBtn)));
 
-  rules.append(
-    h('div', { class: 'set-head' }, '# ', roomTitle, ' — ', ruleState),
-    // Each rule: "[x] text" on top, the value under it - reads well on a narrow phone too.
-    h('div', { class: 'set-rule' },
-      h('label', { class: 'set-row' }, countOn, h('span', null, t('chat.rule.keepLast'))),
-      h('div', { class: 'set-ctrl' }, countVal, h('span', { class: 'muted' }, t('chat.rule.messages')))),
-    h('div', { class: 'set-rule' },
-      h('label', { class: 'set-row' }, timeOn, h('span', null, t('chat.rule.deleteAfter'))),
-      h('div', { class: 'set-ctrl' }, timeVal, timeUnit)),
-    h('p', { class: 'muted set-hint' }, t('chat.rule.explain')),
-    ruleLocked,
-    h('div', { class: 'chat-rules-actions' },
-      ruleSave,
-      h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => toggleRules(false) }, t('chat.rule.cancel')),
-      ruleNote),
-    ...notifySection,
-    h('div', { class: 'set-head set-sep' }, `# ${t('chat.media.title')}`),
-    h('div', { class: 'set-media' }, mediaBtn, h('p', { class: 'muted set-hint' }, t('chat.media.hint'))),
-    // Cheat sheet of the formatting (see INLINE_RE / FENCE_RE).
-    h('div', { class: 'set-head set-sep' }, `# ${t('chat.format.title')}`),
+  // FORMATTING: cheat sheet (see INLINE_RE / FENCE_RE).
+  const paneFormat = h('div', { class: 'set-pane' },
     h('table', { class: 'md-help' }, h('tbody', null, [
       ['```code```', t('chat.format.block')],
       ['`code`', t('chat.format.code')],
@@ -946,12 +999,44 @@ export async function mount(view, ctx) {
       ['__text__', t('chat.format.italic')],
       ['~~text~~', t('chat.format.strike')],
     ].map(([syntax, what]) => h('tr', null, h('td', null, h('code', { class: 'md-code' }, syntax)), h('td', { class: 'muted' }, what))))));
-  rules.prepend(memberBox);
-  countVal.addEventListener('input', () => { countOn.checked = true; });
-  timeVal.addEventListener('input', () => { timeOn.checked = true; });
 
-  function toggleRules(open = rules.hidden) {
+  const setPanes = {
+    room: { pane: paneRoom, help: roomHelp },
+    notify: { pane: paneNotify, help: notifyHelp },
+    display: { pane: paneDisplay, help: displayHelp },
+    format: { pane: paneFormat, help: null },
+  };
+  let setTab = 'room';
+  const setTabBtns = Object.fromEntries(Object.keys(setPanes).map((id) => [id, h('button', {
+    class: 'btn btn-ghost chat-room', type: 'button', role: 'tab', onclick: () => showSetTab(id),
+  }, t(`set.tab.${id}`))]));
+  const helpSlot = h('span', { class: 'set-help-slot' });
+  const closeSet = h('button', {
+    class: 'btn btn-ghost set-close', type: 'button', title: t('chat.rule.cancel'), 'aria-label': t('chat.rule.cancel'),
+    onclick: () => toggleRules(false),
+  }, '×');
+
+  function showSetTab(id) {
+    setTab = id;
+    for (const [key, { pane }] of Object.entries(setPanes)) {
+      pane.hidden = key !== id;
+      setTabBtns[key].classList.toggle('active', key === id);
+      setTabBtns[key].setAttribute('aria-selected', String(key === id));
+    }
+    helpSlot.replaceChildren(setPanes[id].help?.btn ?? '');
+  }
+
+  rules.append(
+    h('div', { class: 'set-top' },
+      h('div', { class: 'set-tabs', role: 'tablist' }, Object.values(setTabBtns)),
+      helpSlot, closeSet),
+    h('div', { class: 'set-room-name' }, '# ', roomTitle),
+    paneRoom, paneNotify, paneDisplay, paneFormat);
+  showSetTab('room');
+
+  function toggleRules(open = rules.hidden, tab = null) {
     rules.hidden = !open;
+    if (open) showSetTab(tab ?? setTab);
     if (open) { toggleNewRoom(false); togglePeople(false); }
     gearBtn.classList.toggle('active', open);
     gearBtn.setAttribute('aria-expanded', String(open));
@@ -989,7 +1074,7 @@ export async function mount(view, ctx) {
   }
 
   const renderMediaBtn = () => {
-    mediaBtn.textContent = t(autoMedia ? 'chat.media.auto' : 'chat.media.manual');
+    mediaBtn.textContent = t(autoMedia ? 'set.media.auto' : 'set.media.tap');
     mediaBtn.setAttribute('aria-pressed', String(autoMedia));
     mediaBtn.title = t('chat.media.hint');
   };

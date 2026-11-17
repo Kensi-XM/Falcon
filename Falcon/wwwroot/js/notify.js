@@ -1,7 +1,7 @@
 // Chat notifications: a sound and a system notification when a message arrives.
 // Settings are per device (this browser): a phone and a PC usually want different things.
 //
-//   - sound: synthesized here (no audio files): works in every browser, Tor Browser too
+//   - sound: synthesized by sounds.js (no audio files): works in every browser, Tor Browser too
 //     (at its "Standard" security level; "Safer" makes all audio click-to-play);
 //   - system notification: normal browsers on https (Tor Browser has them switched off);
 //     through the service worker when there is one (Android allows no other way);
@@ -9,11 +9,12 @@
 //   - my status "do not disturb" silences everything (ChatPresence).
 // The unread count in the tab title is done by app.js and works everywhere.
 import { t } from './i18n.js';
+import { SOUND_NAMES, synth, wav } from './sounds.js';
 
 const KEY = 'falcon.notify';
 const LAST_KEY = 'falcon.notify.last'; // newest message id already announced (several tabs: one sound)
 
-export const SOUNDS = ['pilip', 'ping', 'blip', 'chime', 'pop', 'none'];
+export const SOUNDS = SOUND_NAMES;
 export const LEVELS = ['all', 'mentions', 'off'];
 
 const DEFAULTS = {
@@ -35,6 +36,9 @@ export function settings() {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(KEY) || '{}') ?? {}; } catch { /* private mode / broken */ }
   cached = { ...DEFAULTS, ...saved, rooms: { ...(saved.rooms ?? {}) } };
+  // A sound that no longer exists (renamed in an update): back to the default one.
+  if (!SOUNDS.includes(cached.soundName)) cached.soundName = DEFAULTS.soundName;
+  if (!SOUNDS.includes(cached.mentionSound)) cached.mentionSound = DEFAULTS.mentionSound;
   return cached;
 }
 
@@ -47,65 +51,10 @@ export function save(change) {
 export const roomLevel = (room) => settings().rooms[room] ?? 'all';
 export const setRoomLevel = (room, level) => save({ rooms: { ...settings().rooms, [room]: level } });
 
-// ---------- sounds ----------
-// Each sound is a few short tones added together; f2 = end frequency of a sweep,
-// beep = flat tone with soft edges (else it fades out like a bell).
+// ---------- sounds (made by sounds.js) ----------
 
-const RECIPES = {
-  // "pi-lip pi-lip": two quick rising pairs, like a pager
-  pilip: [
-    { f: 1318.5, at: 0.00, dur: 0.065, beep: true }, { f: 1760, at: 0.075, dur: 0.065, beep: true },
-    { f: 1318.5, at: 0.20, dur: 0.065, beep: true }, { f: 1760, at: 0.275, dur: 0.065, beep: true },
-  ],
-  ping: [{ f: 1046.5, at: 0, dur: 0.7 }, { f: 2093, at: 0, dur: 0.35, amp: 0.25 }],
-  // terminal-like: two square-ish beeps
-  blip: [{ f: 660, at: 0, dur: 0.06, beep: true, soft: true }, { f: 990, at: 0.07, dur: 0.08, beep: true, soft: true }],
-  // two bell notes (for mentions: stands out from the usual sound)
-  chime: [
-    { f: 1568, at: 0, dur: 0.9 }, { f: 1568 * 2.76, at: 0, dur: 0.3, amp: 0.15 },
-    { f: 1174.7, at: 0.13, dur: 1.0 }, { f: 1174.7 * 2.76, at: 0.13, dur: 0.3, amp: 0.15 },
-  ],
-  pop: [{ f: 320, f2: 920, at: 0, dur: 0.08 }],
-};
-
-function synth(name, rate) {
-  const notes = RECIPES[name] ?? [];
-  const length = Math.ceil(rate * Math.max(0, ...notes.map((n) => n.at + n.dur)) + rate * 0.02);
-  const data = new Float32Array(length);
-  for (const n of notes) {
-    const start = Math.floor(n.at * rate);
-    const count = Math.floor(n.dur * rate);
-    let phase = 0;
-    for (let i = 0; i < count && start + i < length; i++) {
-      const x = i / rate;
-      const f = n.f2 ? n.f + (n.f2 - n.f) * (i / count) : n.f;
-      phase += (2 * Math.PI * f) / rate;
-      const attack = Math.min(1, x / 0.004);
-      const env = n.beep
-        ? attack * Math.min(1, (n.dur - x) / 0.012)
-        : attack * Math.exp((-x * 5) / n.dur);
-      const wave = n.soft ? Math.sin(phase) + Math.sin(3 * phase) / 3 : Math.sin(phase);
-      data[start + i] += wave * env * (n.amp ?? 1);
-    }
-  }
-  const peak = data.reduce((m, v) => Math.max(m, Math.abs(v)), 0) || 1;
-  for (let i = 0; i < length; i++) data[i] = (data[i] / peak) * 0.9;
-  return data;
-}
-
-/** The same samples as a WAV file (for browsers without Web Audio). */
-function wavUrl(name) {
-  const rate = 22050;
-  const data = synth(name, rate);
-  const view = new DataView(new ArrayBuffer(44 + data.length * 2));
-  const text = (at, s) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
-  text(0, 'RIFF'); view.setUint32(4, 36 + data.length * 2, true); text(8, 'WAVE');
-  text(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
-  view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
-  text(36, 'data'); view.setUint32(40, data.length * 2, true);
-  data.forEach((v, i) => view.setInt16(44 + i * 2, Math.round(v * 32767), true));
-  return URL.createObjectURL(new Blob([view], { type: 'audio/wav' })); // CSP: media-src blob: is allowed
-}
+/** The sound as a WAV file (for browsers without Web Audio). */
+const wavUrl = (name) => URL.createObjectURL(new Blob([wav(synth(name, 22050), 22050)], { type: 'audio/wav' })); // CSP: media-src blob:
 
 let audio = null;
 const buffers = {};
@@ -126,7 +75,7 @@ for (const type of ['pointerdown', 'keydown']) {
 
 /** Plays one of SOUNDS at volume 0..1. */
 export async function playSound(name, volume = settings().volume) {
-  if (!RECIPES[name] || volume <= 0) return;
+  if (!SOUNDS.includes(name) || name === 'none' || volume <= 0) return;
   const ctx = audioContext();
   if (ctx) {
     if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
