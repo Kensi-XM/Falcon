@@ -16,6 +16,7 @@ import * as transfers from './transfers.js';
 import * as chat from './chat-session.js';
 import * as player from './player.js';
 import { fmtDuration } from './voice.js';
+import { speedButton } from './speed-menu.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -137,6 +138,22 @@ function renderMenuBadge() {
 
 let npParts = null;
 
+// A title longer than its place scrolls slowly to its end and back (a marquee); a short one
+// stands still. Measured again when the title or the window size changes.
+function fitMarquee() {
+  if (!npParts) return;
+  const { title, titleText } = npParts;
+  titleText.classList.remove('marquee');
+  const overflow = titleText.scrollWidth - title.clientWidth;
+  if (overflow <= 4) return;
+  titleText.style.setProperty('--shift', `-${overflow + 8}px`);
+  // ~35 px per second plus pauses at both ends, so long titles don't race.
+  titleText.style.setProperty('--marquee-time', `${Math.max(6, overflow / 35 + 4)}s`);
+  void titleText.offsetWidth; // restart the animation for the new title
+  titleText.classList.add('marquee');
+}
+window.addEventListener('resize', fitMarquee);
+
 function renderNowPlaying() {
   const bar = $('nowplaying');
   const s = player.state;
@@ -157,7 +174,7 @@ function renderNowPlaying() {
       player.seekFraction((e.clientX - r.left) / r.width);
     });
     const time = h('span', { class: 'vp-time muted' });
-    const speed = h('button', { class: 'vp-speed', type: 'button', title: t('player.speed'), onclick: () => player.cycleSpeed() });
+    const speed = speedButton(t);
     const close = h('button', { class: 'chip-x np-close', type: 'button', 'aria-label': t('player.close'), onclick: () => player.close() }, '×');
     const cover = h('img', { class: 'np-cover', alt: '', hidden: true });
     cover.addEventListener('error', () => { cover.hidden = true; });
@@ -168,8 +185,10 @@ function renderNowPlaying() {
     const mute = h('button', { class: 'vp-speed np-mute', type: 'button', 'aria-label': t('player.mute'), onclick: () => player.toggleMute() });
     const volume = h('input', { class: 'np-volume', type: 'range', min: '0', max: '100', step: '1', 'aria-label': t('player.volume') });
     volume.addEventListener('input', () => player.setVolume(Number(volume.value) / 100));
-    bar.replaceChildren(prev, play, next, cover, title, track, time, speed, mute, volume, close);
-    npParts = { play, prev, next, cover, title, fill, time, speed, mute, volume };
+    const titleText = h('span', { class: 'np-title-text' });
+    title.append(titleText);
+    bar.replaceChildren(prev, play, next, cover, title, track, time, speed.el, mute, volume, close);
+    npParts = { play, prev, next, cover, title, titleText, fill, time, speed, mute, volume };
   }
 
   const many = player.hasNext();
@@ -191,12 +210,15 @@ function renderNowPlaying() {
   const { time: at, duration } = player.position();
   npParts.play.textContent = s.playing ? '❚❚' : '▶';
   const label = [s.meta?.title, s.meta?.subtitle].filter(Boolean).join(' · ');
-  if (npParts.title.textContent !== label) npParts.title.textContent = label;
+  if (npParts.titleText.textContent !== label) {
+    npParts.titleText.textContent = label;
+    fitMarquee();
+  }
   npParts.title.title = s.meta?.section ? t('player.open') : '';
   npParts.fill.style.width = duration ? `${Math.min(100, (at / duration) * 100)}%` : '0%';
   npParts.time.textContent = s.error ? `✗ ${t('chat.media.retry')}`
     : `${fmtDuration(at)}${duration ? ` / ${fmtDuration(Math.round(duration))}` : ''}`;
-  npParts.speed.textContent = `${s.speed}×`;
+  npParts.speed.update();
 }
 
 // Context object handed to every panel.

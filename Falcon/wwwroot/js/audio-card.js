@@ -8,6 +8,7 @@
 import * as player from './player.js';
 import { h } from './dom.js';
 import { fmtDuration } from './voice.js';
+import { speedButton } from './speed-menu.js';
 
 const cards = new Set(); // cards on screen; the gone ones are dropped on the next update
 
@@ -27,8 +28,8 @@ export function audioCard(src, meta, t) {
   const fill = h('i');
   const track = h('div', { class: 'vp-track', role: 'slider', 'aria-label': t('player.seek') }, fill);
   const time = h('span', { class: 'vp-time muted' });
-  const speedBtn = h('button', { class: 'vp-speed', type: 'button', title: t('player.speed') });
-  const el = h('div', { class: 'voice-player' }, playBtn, track, time, speedBtn);
+  const speed = speedButton(t);
+  const el = h('div', { class: 'voice-player' }, playBtn, track, time, speed.el);
 
   const current = () => player.state.src === src;
   const length = (seconds) => (seconds ? fmtDuration(Math.round(seconds)) : '');
@@ -38,7 +39,7 @@ export function audioCard(src, meta, t) {
     const mine = current();
     el.classList.toggle('current', mine);
     playBtn.textContent = mine && player.state.playing ? '❚❚' : '▶';
-    speedBtn.textContent = `${player.state.speed}×`;
+    speed.update();
     if (!mine) {
       fill.style.width = '0%';
       time.textContent = length(meta.seconds);
@@ -57,7 +58,6 @@ export function audioCard(src, meta, t) {
     const fraction = (e.clientX - r.left) / r.width;
     if (current()) player.seekFraction(fraction); else player.play(src, meta, fraction);
   });
-  speedBtn.addEventListener('click', () => player.cycleSpeed());
 
   const card = { el, update, mounted: false };
   cards.add(card);

@@ -740,7 +740,7 @@ body.np-on { --np-space: 44px; }
   border: 1px solid var(--border); border-left: 2px solid var(--accent); background: var(--block-background-color); }
 .nowplaying[hidden] { display: none; }
 .nowplaying .np-title { background: none; border: none; color: var(--font-color); font: inherit; font-size: .9em; cursor: pointer;
-  padding: 0; min-width: 0; max-width: 40%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+  padding: 0; min-width: 0; max-width: 40%; white-space: nowrap; overflow: hidden; text-overflow: clip; text-align: left; }   /* long titles scroll (marquee) */
 .nowplaying .np-title:hover { color: var(--accent); }
 .nowplaying .vp-track { min-width: 40px; }
 .nowplaying .np-close { margin-left: 2px; }
@@ -809,3 +809,22 @@ body.np-on { --np-space: 44px; }
 @media (max-width: 760px) { .music-panel { height: calc(var(--app-h, 100dvh) - 72px - var(--np-space, 0px)); min-height: 200px; } }
 /* Top of the chat list: "scroll up for earlier messages" / "the beginning of the chat". */
 .chat-history-top { text-align: center; font-size: .8em; padding: 4px 0 8px; }
+
+/* Now-playing title as a marquee (app.js fitMarquee): only when it doesn't fit. */
+.nowplaying .np-title { display: block; }
+.np-title-text { display: inline-block; white-space: nowrap; }
+.np-title-text.marquee { animation: np-marquee var(--marquee-time, 8s) ease-in-out infinite alternate; }
+@keyframes np-marquee { 0%, 15% { transform: translateX(0); } 85%, 100% { transform: translateX(var(--shift, 0)); } }
+@media (prefers-reduced-motion: reduce) { .np-title-text.marquee { animation: none; } }
+
+/* Speed drop-down (speed-menu.js): 0.5x ... 2x, same look everywhere. */
+.speed-wrap { position: relative; display: inline-flex; }
+.speed-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 50; display: flex; flex-direction: column;
+  min-width: 4.8em; padding: 3px; background: var(--block-background-color); border: 1px solid var(--accent);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .45); }
+.speed-menu.up { top: auto; bottom: calc(100% + 4px); }
+.speed-opt { background: none; border: none; color: var(--font-color); font: inherit; font-size: .85em; text-align: right;
+  padding: 3px 10px; cursor: pointer; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.speed-opt:hover, .speed-opt:focus-visible { background: var(--code-bg-color); color: var(--accent); outline: none; }
+.speed-opt.on { color: var(--accent); font-weight: 700; }
+.speed-opt.on::before { content: '› '; }

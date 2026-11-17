@@ -12,7 +12,7 @@
 const SPEED_KEY = 'falcon.chat.voiceSpeed';
 const VOLUME_KEY = 'falcon.player.volume';
 const SHUFFLE_KEY = 'falcon.player.shuffle';
-export const SPEEDS = [1, 1.5, 2];
+export const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 
 const audio = new Audio();
 audio.preload = 'none';
@@ -60,7 +60,10 @@ export function subscribe(fn) {
 }
 
 function loadSpeed() {
-  try { return Number(localStorage.getItem(SPEED_KEY)) || 1; } catch { return 1; }
+  try {
+    const saved = Number(localStorage.getItem(SPEED_KEY));
+    return SPEEDS.includes(saved) ? saved : 1;
+  } catch { return 1; }
 }
 
 /** Current position and length in seconds (length: from the file, else the known one). */
@@ -188,8 +191,10 @@ export function seekBy(seconds) {
   emit();
 }
 
-export function cycleSpeed() {
-  state.speed = SPEEDS[(SPEEDS.indexOf(state.speed) + 1) % SPEEDS.length];
+/** Playback speed (one of SPEEDS), remembered on this device. */
+export function setSpeed(speed) {
+  if (!SPEEDS.includes(speed)) return;
+  state.speed = speed;
   try { localStorage.setItem(SPEED_KEY, String(state.speed)); } catch { /* storage blocked */ }
   audio.playbackRate = state.speed;
   emit();
