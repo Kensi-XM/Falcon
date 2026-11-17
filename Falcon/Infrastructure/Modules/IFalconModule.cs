@@ -14,9 +14,10 @@ public enum ModuleAccess
 /// <summary>
 /// Contract for a Falcon module (section). To add a new feature:
 ///   1. create a Modules/YourModule folder and a class implementing this interface;
-///   2. add it to the FalconModules.All list;
+///   2. add it to the FalconModules.Known list;
 ///   3. create wwwroot/js/panels/{Id}.js with the panel UI.
-/// Everything else (the /api/{Id} prefix, permission checks, the menu item) is wired automatically.
+/// Everything else (the /api/{Id} prefix, permission checks, the menu item, switching it off
+/// with Falcon:Modules:{Id}=false) is wired automatically. Step by step: docs/modules.md.
 /// </summary>
 public interface IFalconModule
 {
@@ -33,6 +34,12 @@ public interface IFalconModule
     /// is open to everyone who has CHAT. Null = its own access.
     /// </summary>
     string? SameAccessAs => null;
+
+    /// <summary>
+    /// Can be switched off in the settings (Falcon:Modules:{Id} = false). Only the parts the app
+    /// cannot work without (DASHBOARD, USERS) say false.
+    /// </summary>
+    bool CanDisable => true;
 
     /// <summary>Registers the module's services (HTTP clients, background jobs, options).</summary>
     void AddServices(IServiceCollection services, IConfiguration configuration) { }

@@ -1,0 +1,173 @@
+# Configuration
+
+All settings with their defaults and comments are in
+[`Falcon/appsettings.json`](../Falcon/appsettings.json). Do not edit that file on a server:
+an update replaces it. Set only what you change, in the place your install type uses:
+
+| Install | Where | After a change |
+|---|---|---|
+| Linux (`install.sh`) | `/etc/falcon/falcon.env`, one `KEY=value` per line | `sudo systemctl restart falcon` |
+| Windows (`install.ps1`) | `C:\Program Files\Falcon\appsettings.Production.json` (JSON) | `Restart-Service Falcon` |
+| Docker | `environment:` in `docker-compose.yml` | `docker compose up -d` |
+| Development | `Falcon/appsettings.Development.json` or command line | restart `dotnet run` |
+
+The same setting can be written three ways; levels are separated by `:` in JSON paths and on
+the command line, and by `__` (two underscores) in environment variables:
+
+```
+appsettings JSON      { "Falcon": { "Modules": { "Wled": false } } }
+environment variable  Falcon__Modules__Wled=false
+command line          ./Falcon --Falcon:Modules:Wled=false
+```
+
+Names are not case-sensitive. When the same setting is given in several places, the command
+line wins over environment variables, which win over `appsettings.Production.json`, which wins
+over `appsettings.json`.
+
+## Sections
+
+| Setting | Default | |
+|---|---|---|
+| `Falcon:Modules:Chat` | `true` | CHAT |
+| `Falcon:Modules:Music` | `true` | MUSIC (also off when CHAT is off) |
+| `Falcon:Modules:Files` | `true` | FILES |
+| `Falcon:Modules:Wled` | `true` | LED_CONTROL (needs `Wled:Host`) |
+| `Falcon:Modules:Air` | `true` | AIR_MONITOR (Linux with Bluetooth, needs `Air:DeviceMac`) |
+
+The installers and `docker-compose.yml` start with CHAT, MUSIC and FILES on and the two
+device sections off. DASHBOARD and USERS cannot be switched off.
+
+A section that is off disappears completely: no menu item, no API, no background work, no
+checkbox in USERS. Users keep their access to it, so switching it back on later restores
+everything. The log shows what is on at every start:
+
+```
+Modules on: dashboard, chat, music, files, admin; off: wled, air
+```
+
+## Network
+
+| Setting | Default | |
+|---|---|---|
+| `Kestrel:Endpoints:Http:Url` | `http://127.0.0.1:5080` | where Falcon listens. `0.0.0.0` = every network card, `127.0.0.1` = this computer only. The installers set it (Linux, Windows `http://0.0.0.0:5080`, Docker `http://0.0.0.0:8080`) |
+| `Kestrel:Endpoints:Tor:Url` | `http://127.0.0.1:5081` | a separate local port for a Tor onion service (see [Tor](#tor)); harmless if unused |
+
+More endpoints can be added the same way, e.g. HTTPS with your own certificate:
+
+```
+Kestrel__Endpoints__Https__Url=https://0.0.0.0:5443
+Kestrel__Endpoints__Https__Certificate__Path=/etc/falcon-tls/falcon.crt
+Kestrel__Endpoints__Https__Certificate__KeyPath=/etc/falcon-tls/falcon.key
+```
+
+### HTTPS on the home network
+
+Passwords should not travel over plain HTTP, and browsers allow voice messages (microphone)
+and the installable app only on HTTPS pages. Options:
+
+1. **Falcon's own certificate** (Linux): `sudo bash install.sh --https`, or later
+   `sudo bash setup-https.sh` from the release folder. It creates a small private
+   certificate authority (limited to private addresses), a certificate for this machine and
+   an HTTPS endpoint on port 5443; plain HTTP from other devices is then redirected to HTTPS.
+   Install the CA certificate once on each device: it is served at `/falcon-ca.crt`.
+   Settings it adds: `Falcon:Https:Port`, `Falcon:Https:CaCertPath`.
+2. **A reverse proxy** with a real certificate (Caddy, nginx, Traefik), see below.
+3. **A tunnel** (Cloudflare Tunnel, Tailscale), see below.
+
+### Behind a reverse proxy
+
+Let Falcon listen on `127.0.0.1` only (`install.sh --listen 127.0.0.1`), and the proxy
+forward to it. The proxy must pass WebSockets (chat, live sensor data) and allow request
+bodies of at least the upload chunk size (`Files:ChunkSizeMB`, 8 MB).
+
+Caddy (gets a certificate by itself):
+
+```
+falcon.example.com {
+    reverse_proxy 127.0.0.1:5080
+}
+```
+
+nginx:
+
+```nginx
+server {
+    server_name falcon.example.com;
+    # listen 443 ssl; ssl_certificate ...;
+
+    client_max_body_size 16m;
+
+    location / {
+        proxy_pass http://127.0.0.1:5080;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;  # map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 1h;   # chat connections stay open
+    }
+}
+```
+
+So that Falcon sees the visitors' real addresses (logs, login limits) and knows the page
+is HTTPS, tell it to trust the proxy:
+
+| Setting | Default | |
+|---|---|---|
+| `Falcon:Forwarded:Port` | `0` (off) | the local port the proxy connects to; only requests on that port may set `X-Forwarded-For` / `X-Forwarded-Proto` |
+| `Falcon:Forwarded:Networks` | empty | proxies that are not on this machine, e.g. another Docker container: `Falcon__Forwarded__Networks__0=172.16.0.0/12` |
+
+Never trust a port that anyone else can reach directly: they could fake their address and
+get around the login limits.
+
+### Tor
+
+Falcon works as a Tor onion service. Point the onion service at the separate Tor port, whose
+forwarded headers are never trusted:
+
+```
+# /etc/tor/torrc
+HiddenServiceDir /var/lib/tor/falcon/
+HiddenServicePort 80 127.0.0.1:5081
+```
+
+## Users and login
+
+| Setting | Default | |
+|---|---|---|
+| `Falcon:InitialAdmin:UserName` | `admin` | the first administrator, created only when the database has no users |
+| `Falcon:InitialAdmin:Password` | empty | at least 12 characters. Needed only for the first start; the installers remove it afterwards |
+
+Everything else about users is done in the USERS section: new accounts (there is no public
+sign-up), passwords, which sections each user may open, the chat moderator right.
+
+Failed logins are limited per device: 5 wrong passwords lock that device out for 15 minutes,
+without locking the real owner out from a browser that logged in before.
+
+## Data and files
+
+| Setting | Default | |
+|---|---|---|
+| `Falcon:DataDirectory` | `App_Data` next to the app; installers: `/var/lib/falcon`, `C:\ProgramData\Falcon`, Docker `/data` | database `falcon.db`, encryption keys, uploaded files. Back this folder up |
+| `Files:StoragePath` | `<DataDirectory>/files` | uploaded files elsewhere, e.g. an external disk `/mnt/usb/falcon-files` (Linux installer: run `install.sh` again after setting it, so the service may write there) |
+| `Files:MaxFileSizeMB` | `4096` | largest file |
+| `Files:ChunkSizeMB` | `8` | upload piece size; keep below 100 behind Cloudflare |
+| `Files:ReserveFreeSpaceMB` | `200` | uploads are refused when less space would remain |
+| `Files:UserQuotaMB` | `0` (no limit) | space per user (admins are not limited) |
+
+## Devices
+
+| Setting | Default | |
+|---|---|---|
+| `Wled:Host` | empty | IP or name of the WLED controller |
+| `Wled:TimeoutSeconds` | `3` | |
+| `Air:Mode` | `Ble` | `Ble` = real sensor over Bluetooth (Linux, BlueZ); `Demo` = random values for trying it out |
+| `Air:DeviceMac` | empty | the sensor's Bluetooth address (`bluetoothctl devices`) |
+| `Air:Adapter` | `hci0` | Bluetooth adapter |
+| `Air:StaleAfterSeconds` | `120` | shown as offline after this long without data |
+
+## Logging
+
+`Logging:LogLevel:Default` (`Information`). Where the log goes: Linux `journalctl -u falcon -f`,
+Windows Event Viewer (warnings and errors), Docker `docker compose logs -f`.

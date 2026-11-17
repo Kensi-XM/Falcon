@@ -94,6 +94,7 @@ fi
 ip=$(echo $ips | awk '{print $1}')
 echo
 echo "== HTTPS: https://$ip:$port"
-echo "   CA certificate to install on each device: http://$ip:5080/falcon-ca.crt"
+http_port=$(grep -m1 '^Kestrel__Endpoints__Http__Url=' "$env" | grep -oE '[0-9]+$' || echo 5080)
+echo "   CA certificate to install on each device: http://$ip:${http_port:-5080}/falcon-ca.crt"
 echo "   Check that the downloaded file has this SHA-256 fingerprint:"
 openssl x509 -in falcon-ca.crt -noout -fingerprint -sha256 | cut -d= -f2

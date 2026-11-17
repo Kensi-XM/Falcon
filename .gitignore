@@ -19,3 +19,6 @@ appsettings.Production.json
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Release packages (build/publish.sh)
+artifacts/

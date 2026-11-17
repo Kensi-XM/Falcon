@@ -13,7 +13,18 @@ using Microsoft.EntityFrameworkCore;
 // =====================================================================
 // 1. BUILDER: register services (what the app CAN do).
 // =====================================================================
-var builder = WebApplication.CreateBuilder(args);
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    // Settings (appsettings.json) and page templates are looked up in the current folder. Started
+    // from anywhere else - a Windows service starts in C:\Windows\System32, or "./opt/falcon/Falcon"
+    // from a home folder - they are next to the program instead. ("dotnet run" in the project
+    // folder and an explicit --contentRoot stay as they are.)
+    ContentRootPath = File.Exists(Path.Combine(Directory.GetCurrentDirectory(), "appsettings.json")) ||
+                      args.Any(a => a.StartsWith("--contentRoot", StringComparison.OrdinalIgnoreCase))
+        ? null
+        : AppContext.BaseDirectory,
+});
 
 // Stop quickly: by default the host waits 30 s for open connections (chat WebSockets never
 // close by themselves), while systemd on Armbian kills the process after 10 s - every update
@@ -26,8 +37,10 @@ var dataDir = Path.GetFullPath(Path.Combine(
     builder.Configuration["Falcon:DataDirectory"] ?? "App_Data"));
 Directory.CreateDirectory(dataDir);
 
-// Integrates with systemd on Linux (Type=notify, journal-friendly logs). No-op on Windows.
+// Runs as a system service: systemd on Linux (Type=notify, journal-friendly logs) or a Windows
+// service (deploy/windows/install.ps1). Each does nothing when started from a console.
 builder.Services.AddSystemd();
+builder.Services.AddWindowsService(o => o.ServiceName = "Falcon");
 
 // Uploaded files (FILES module and chat attachments). Location and limits: "Files" in appsettings.json.
 builder.Services.AddSingleton(new FalconPaths(dataDir));
@@ -115,6 +128,10 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
 {
     o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
     o.ForwardLimit = 1; // only the last address - the one Cloudflare added (KnownProxies: loopback)
+    // A proxy that is not on this machine (Docker: nginx / Caddy in another container) connects
+    // from its own address: Falcon:Forwarded:Networks = ["172.16.0.0/12"] trusts it as well.
+    foreach (var network in builder.Configuration.GetSection("Falcon:Forwarded:Networks").Get<string[]>() ?? [])
+        o.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));
 });
 
 // No "Server: Kestrel" in responses (nothing to tell scanners).

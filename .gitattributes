@@ -3,3 +3,5 @@
 *.sh text eol=lf
 *.service text eol=lf
 *.woff2 binary
+# Packages built on Windows (build/publish.ps1) are also run on Linux; the image is built there.
+Dockerfile text eol=lf

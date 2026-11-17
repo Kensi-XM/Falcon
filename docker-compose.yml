@@ -1,0 +1,39 @@
+# Falcon with Docker Compose. Usage: docs/docker.md
+#
+#   1. put the first administrator's password into a file .env next to this one:
+#        FALCON_ADMIN_PASSWORD=a-long-passphrase-of-12+-characters
+#   2. docker compose up -d
+#   3. open http://<this computer>:8080 and log in as "admin"
+#
+# Every setting from Falcon/appsettings.json can be set below as an environment variable:
+# "__" separates the levels (Falcon:Modules:Wled -> Falcon__Modules__Wled). docs/configuration.md
+services:
+  falcon:
+    image: ghcr.io/kensi-xm/falcon:latest
+    build: .            # "docker compose up --build" builds it from this folder instead
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - falcon-data:/data          # database, keys, uploaded files
+    environment:
+      Falcon__InitialAdmin__UserName: admin
+      # Used only on the very first start (no users yet); afterwards it can be removed.
+      Falcon__InitialAdmin__Password: ${FALCON_ADMIN_PASSWORD:-}
+      # Sections: true = on, false = off. DASHBOARD and USERS are always on; MUSIC needs CHAT.
+      Falcon__Modules__Chat: "true"
+      Falcon__Modules__Music: "true"
+      Falcon__Modules__Files: "true"
+      Falcon__Modules__Wled: "false"
+      # Wled__Host: 192.168.1.50   # with Falcon__Modules__Wled: "true"
+      Falcon__Modules__Air: "false" # Bluetooth sensor: needs the host's D-Bus, see docs/docker.md
+      # Files__MaxFileSizeMB: "4096"
+      # Files__UserQuotaMB: "0"
+      # Behind a reverse proxy (nginx, Caddy, Traefik) in another container that sets
+      # X-Forwarded-For / X-Forwarded-Proto: trust it (real visitor IPs in the logs and in
+      # the login limits). Port = this container's port, Networks = where the proxy connects from.
+      # Falcon__Forwarded__Port: "8080"
+      # Falcon__Forwarded__Networks__0: "172.16.0.0/12"
+
+volumes:
+  falcon-data:

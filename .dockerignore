@@ -1,0 +1,13 @@
+**/bin/
+**/obj/
+**/App_Data/
+**/appsettings.Development.json
+**/appsettings.Production.json
+**/*.user
+.git/
+.vs/
+.claude/
+artifacts/
+publish/
+deploy/
+docs/

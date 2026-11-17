@@ -1,53 +1,69 @@
 # Falcon
 
-A self-hosted home dashboard (ASP.NET Core, SignalR, SQLite) with a retro terminal look. Modules: resource monitor, WLED LED control, air sensor, chat with attachments, file sharing (personal + shared folders), and admin with per-user access. Runs on Armbian, reachable locally or via Tor.
+A small self-hosted home server with a retro terminal look: chat for family and friends,
+file sharing, a music playlist and control of home devices, all in the browser. One program,
+one SQLite database file, no cloud. It runs on a Raspberry Pi-class board, a Linux PC or
+server, Windows, or in Docker.
 
-## Quick start
+Built with ASP.NET Core (.NET 10), SignalR and vanilla JavaScript. Pages are small and
+cached, so Falcon stays usable even over Tor.
+
+## Sections
+
+| Section | What it does | Optional |
+|---|---|---|
+| DASHBOARD | CPU, memory, disk, uptime; quick actions; event log | always on |
+| CHAT | rooms (open and closed), replies, edits, @mentions, formatting and code highlighting, attachments, voice messages, auto-delete rules | yes |
+| MUSIC | one playlist of all music sent to the chat, with tags and covers | yes (needs CHAT) |
+| FILES | personal and shared folders; resumable uploads up to 4 GB | yes |
+| LED_CONTROL | a [WLED](https://kno.wled.ge/) LED strip: power, colours, effects, presets | yes |
+| AIR_MONITOR | a Qingping air sensor (CO2, PM2.5, temperature...) over Bluetooth, Linux only | yes |
+| USERS | accounts and which sections each user may open (admins) | always on |
+
+Turn sections on or off in the settings: [docs/configuration.md](docs/configuration.md#sections).
+
+Also: themes, English and Russian, keyboard shortcuts everywhere (`?` shows them),
+an installable app (PWA) on phones, login brute-force protection.
+
+## Install
+
+Pick one:
+
+| Where | How | Guide |
+|---|---|---|
+| Linux with Docker (any CPU) | `docker compose up -d` | [docs/docker.md](docs/docker.md) |
+| Linux, x64 or ARM64 (Debian, Ubuntu, Raspberry Pi OS, Armbian, Fedora...) | download a release, `sudo bash install.sh` | [docs/install-linux.md](docs/install-linux.md) |
+| Windows 10/11 | download a release, run `install.ps1` as administrator | [docs/install-windows.md](docs/install-windows.md) |
+| Any OS, for development | `dotnet run --project Falcon` | [docs/development.md](docs/development.md) |
+
+Ready-made packages are on the [Releases](../../releases) page; they include everything
+(.NET is not needed on the target machine).
+
+The installers ask a few questions (port, sections, administrator password) or take
+everything as command-line options, so they work in scripts too.
+
+## Documentation
+
+- [Configuration](docs/configuration.md): every setting, sections on/off, HTTPS, reverse proxies, Tor
+- [Linux install](docs/install-linux.md) · [Windows install](docs/install-windows.md) · [Docker](docs/docker.md)
+- [Adding a module](docs/modules.md): your own section, step by step
+- [Development](docs/development.md): run locally, database migrations, packages and releases
+- [The author's board](docs/armbian-board.md): Armbian with Tor, Cloudflare Tunnel, disk encryption
+
+## Project layout
 
 ```
-dotnet run --project Falcon
+Falcon/                 the app
+  Program.cs            startup: services, security headers, the request pipeline
+  appsettings.json      all settings with comments (defaults)
+  Data/                 database (EF Core + SQLite), migrations
+  Infrastructure/       auth, module registry, file storage and uploads, page shell
+  Modules/              one folder per section: Dashboard, Chat, Music, Files, Wled, Air, Admin
+  Shell/                index.html, login.html (filled in by Infrastructure/Web/PageShell.cs)
+  wwwroot/              browser side: css, js, js/panels/<module>.js, fonts, icons
+build/                  publish.sh / publish.ps1 - release packages for every platform
+deploy/linux/           install.sh - Linux installer (systemd service)
+deploy/windows/         install.ps1 - Windows installer (Windows service)
+deploy/                 the rest: the author's Armbian board scripts (docs/armbian-board.md)
+Dockerfile, docker-compose.yml
 ```
-
-Open `http://localhost:5080` and log in as `admin` with the password from `Falcon:InitialAdmin:Password` in `Falcon/appsettings.Development.json`.
-
-## Structure
-
-```
-Falcon/
-  Program.cs          entry point
-  Data/               database, migrations
-  Infrastructure/     auth, module registry, file storage + chunked uploads
-  Modules/            Dashboard, Wled, Air, Chat, Files, Admin
-  wwwroot/            SPA: html, css, js, panels
-deploy/               systemd unit, torrc, env example
-```
-
-## Deploy to the board
-
-One-time: let this computer log in with an SSH key (you type the board password once):
-
-```
-powershell -ExecutionPolicy Bypass -File .\deploy\setup-ssh-key.ps1 root@192.168.2.106
-```
-
-First install (creates the `falcon` service user, folders, asks for the admin password and an optional Tor address):
-
-```
-powershell -ExecutionPolicy Bypass -File .\deploy\deploy.ps1 -Setup
-```
-
-Every update afterwards — build for `linux-arm64`, upload, restart, health check, automatic rollback if the new version doesn't start:
-
-```
-powershell -ExecutionPolicy Bypass -File .\deploy\deploy.ps1
-```
-
-On the board: app in `/opt/falcon`, data in `/var/lib/falcon`, secrets in `/etc/falcon/falcon.env`,
-logs via `journalctl -u falcon -f`.
-
-## File storage
-
-Uploaded files (FILES and chat attachments) go to `Files:StoragePath` in `appsettings.json`
-(default `<DataDirectory>/files`). Max file size is `Files:MaxFileSizeMB` (4096 = 4 GB).
-Uploads are sent in 8 MB chunks and resume automatically after a dropped connection.
-On Armbian, a custom storage folder must also be added to `ReadWritePaths` in `deploy/falcon.service`.

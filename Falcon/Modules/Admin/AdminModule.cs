@@ -24,6 +24,7 @@ public sealed class AdminModule : IFalconModule
     public string Id => "admin";
     public string Title => "USERS";
     public ModuleAccess Access => ModuleAccess.AdminOnly;
+    public bool CanDisable => false; // without it nobody could manage users
 
     public void MapEndpoints(RouteGroupBuilder api)
     {
@@ -132,7 +133,9 @@ public sealed class AdminModule : IFalconModule
         var allowed = allowedValues.ToHashSet();
         var target = wanted.Where(allowed.Contains).ToHashSet();
 
-        var current = (await users.GetClaimsAsync(user)).Where(c => c.Type == type).ToList();
+        // Only the boxes shown are touched: access to a module that is switched off right now
+        // stays, so switching it back on later gives everyone their access back.
+        var current = (await users.GetClaimsAsync(user)).Where(c => c.Type == type && allowed.Contains(c.Value)).ToList();
 
         var toRemove = current.Where(c => !target.Contains(c.Value)).ToList();
         if (toRemove.Count > 0) await users.RemoveClaimsAsync(user, toRemove);

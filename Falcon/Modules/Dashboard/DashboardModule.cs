@@ -12,6 +12,7 @@ public sealed class DashboardModule : IFalconModule
     public string Id => "dashboard";
     public string Title => "DASHBOARD";
     public ModuleAccess Access => ModuleAccess.AnyUser;
+    public bool CanDisable => false; // the start page
 
     public void MapEndpoints(RouteGroupBuilder api)
     {

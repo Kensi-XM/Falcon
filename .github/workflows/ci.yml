@@ -1,0 +1,19 @@
+# Every push and pull request: does it still build (without warnings)?
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build Falcon/Falcon.csproj -c Release -warnaserror
+      - name: Installer scripts parse
+        run: bash -n deploy/linux/install.sh && bash -n build/publish.sh
