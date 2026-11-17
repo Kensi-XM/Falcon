@@ -906,6 +906,9 @@ public sealed class ChatModule : IFalconModule
         api.MapPost("/push/test", async (PushEndpointRequest req, ClaimsPrincipal me, FalconDbContext db, ChatPush push) =>
         {
             var userId = me.UserId();
+            // Each test makes the board call the push service: a few per minute are plenty.
+            using (var lease = PushTestLimiter.AttemptAcquire(userId ?? ""))
+                if (!lease.IsAcquired) return Results.StatusCode(StatusCodes.Status429TooManyRequests);
             var s = await db.PushSubscriptions.FirstOrDefaultAsync(x => x.Endpoint == req.Endpoint && x.UserId == userId);
             return s is null ? Results.NotFound() : Results.Ok(new { status = await push.TestAsync(s) });
         });
@@ -917,6 +920,10 @@ public sealed class ChatModule : IFalconModule
                 ? storage.ServeCover(http, entry)
                 : Results.NotFound());
     }
+
+    private static readonly PartitionedRateLimiter<string> PushTestLimiter =
+        PartitionedRateLimiter.Create<string, string>(id => RateLimitPartition.GetFixedWindowLimiter(id,
+            _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 
     /// <summary>SQLite strftime modifier for the user's time zone, e.g. "+180 minutes" (clamped to ±14 h).</summary>
     private static string DayShift(int tz)

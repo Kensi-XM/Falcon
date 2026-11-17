@@ -123,6 +123,15 @@ export async function enableDesktop() {
   return state;
 }
 
+/**
+ * Logging out: this device must stop getting pushes for this account (a shared computer or
+ * phone would otherwise keep showing the previous user's messages). The setting stays: whoever
+ * logs in next on this browser gets their own subscription on their first visit.
+ */
+export async function signOutDevice() {
+  await unsubscribePush();
+}
+
 /** Switches system notifications off (also the push subscription of this device). */
 export async function disableDesktop() {
   save({ desktop: false });

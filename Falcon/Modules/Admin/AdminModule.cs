@@ -78,7 +78,7 @@ public sealed class AdminModule : IFalconModule
             return Results.Ok(await ToDto(users, user));
         });
 
-        api.MapPut("/users/{id}/password", async (string id, SetPasswordRequest req, UserManager<FalconUser> users) =>
+        api.MapPut("/users/{id}/password", async (string id, SetPasswordRequest req, UserManager<FalconUser> users, FalconDbContext db) =>
         {
             var user = await users.FindByIdAsync(id);
             if (user is null) return Results.NotFound();
@@ -94,6 +94,9 @@ public sealed class AdminModule : IFalconModule
             await users.AddPasswordAsync(user, req.Password);
             await users.SetLockoutEndDateAsync(user, null);
             await users.ResetAccessFailedCountAsync(user);
+            // A new password closes every session; push notifications are a session too - whoever
+            // had this account on their device must not keep getting its messages.
+            await db.PushSubscriptions.Where(s => s.UserId == user.Id).ExecuteDeleteAsync();
             return Results.NoContent();
         });
 

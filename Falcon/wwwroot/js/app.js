@@ -14,6 +14,7 @@ import { mountPrefControls } from './controls.js';
 import { initKeyboard } from './keyboard.js';
 import * as transfers from './transfers.js';
 import * as chat from './chat-session.js';
+import * as notify from './notify.js';
 import * as player from './player.js';
 import { fmtDuration } from './voice.js';
 import { speedButton } from './speed-menu.js';
@@ -474,7 +475,11 @@ async function route() {
 }
 
 async function logout() {
-  try { await api('/api/auth/logout', { method: 'POST' }); } finally { location.href = '/login.html'; }
+  try {
+    // First, while still logged in: this device stops getting this account's chat pushes.
+    await Promise.race([notify.signOutDevice(), new Promise((r) => setTimeout(r, 3000))]).catch(() => {});
+    await api('/api/auth/logout', { method: 'POST' });
+  } finally { location.href = '/login.html'; }
 }
 
 function startClock() {
