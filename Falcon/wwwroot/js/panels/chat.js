@@ -481,117 +481,7 @@ export async function mount(view, ctx) {
   }
 
   // Full-height chat: messages scroll, the input stays at the bottom (above the keyboard on phones).
-  // ---------- MUSIC tab ----------
-  // Every music file ever sent to the chat in one playlist (like the old VK): search, play all,
-  // shuffle. A click plays that track and the following ones go on by themselves (player.js
-  // queue) - also in other sections. Voice messages are not in it.
-  const MUSIC_KEY = 'falcon.chat.musicTab';
-  let musicOpen = false;
-  try { musicOpen = localStorage.getItem(MUSIC_KEY) === '1'; } catch { /* storage blocked */ }
-  let tracks = [];      // from /api/chat/music
-  let musicQuery = '';
-  const musicList = h('div', { class: 'music-list', role: 'list' });
-  const musicCount = h('span', { class: 'muted music-count' });
-  const musicSearch = h('input', { type: 'search', class: 'music-search', placeholder: t('music.search'),
-    'aria-label': t('music.search'), autocomplete: 'off', writingsuggestions: 'false' });
-  const shuffleBtn = h('button', { class: 'msg-act', type: 'button', onclick: () => { audioPlayer.toggleShuffle(); renderMusicMarks(); } });
-  const playAllBtn = h('button', { class: 'msg-act', type: 'button', onclick: () => playTrack(0, true) }, `▶ ${t('music.playAll')}`);
-  const musicBox = h('div', { class: 'chat-music', hidden: true },
-    h('div', { class: 'music-tools' }, musicSearch, playAllBtn, shuffleBtn, musicCount),
-    musicList);
-  musicSearch.addEventListener('input', () => { musicQuery = musicSearch.value.trim().toLowerCase(); renderMusic(); });
-
-  const trackName = (f) => (f.audio?.title ? [f.audio.artist, f.audio.title].filter(Boolean).join(' — ') : f.name);
-  const visibleTracks = () => (musicQuery
-    ? tracks.filter((x) => `${trackName(x.file)} ${x.file.audio?.album ?? ''} ${x.user}`.toLowerCase().includes(musicQuery))
-    : tracks);
-  const trackSrc = (x) => `/api/chat/files/${x.file.id}/content`;
-  const queueOf = (items) => items.map((x) => ({
-    src: trackSrc(x),
-    meta: {
-      title: trackName(x.file),
-      subtitle: x.file.audio?.album ?? x.user,
-      seconds: x.file.audio?.seconds ?? null,
-      cover: x.file.audio?.cover ? `/api/chat/files/${x.file.id}/cover` : null,
-      section: 'chat',
-    },
-  }));
-
-  function playTrack(index, fromStart = false) {
-    const items = queueOf(visibleTracks());
-    if (!items.length) return;
-    const start = fromStart && audioPlayer.state.shuffle ? Math.floor(Math.random() * items.length) : index;
-    audioPlayer.setQueue(items, start);
-  }
-
-  async function loadMusic() {
-    try {
-      tracks = await ctx.api('/api/chat/music');
-    } catch (err) {
-      chat.say(err.message, 'err');
-      tracks = [];
-    }
-    renderMusic();
-  }
-
-  function renderMusic() {
-    const items = visibleTracks();
-    musicCount.textContent = t('music.count', { n: items.length });
-    playAllBtn.disabled = items.length === 0;
-    if (!items.length) {
-      musicList.replaceChildren(h('p', { class: 'muted music-empty' }, t(tracks.length ? 'music.notFound' : 'music.empty')));
-      renderMusicMarks();
-      return;
-    }
-    musicList.replaceChildren(...items.map((x, i) => {
-      const f = x.file;
-      const art = h('span', { class: 'music-art small', 'aria-hidden': 'true' }, '♪');
-      if (f.audio?.cover && (autoMedia || shownMedia.has(f.id))) {
-        const img = h('img', { src: `/api/chat/files/${f.id}/cover`, alt: '', loading: 'lazy' });
-        img.addEventListener('error', () => img.remove());
-        art.append(img);
-      }
-      const sub = [f.audio?.album, x.user, fmtTime(x.time)].filter(Boolean).join(' · ');
-      return h('button', { class: 'music-row', type: 'button', role: 'listitem', 'data-src': trackSrc(x), onclick: () => playTrack(i) },
-        art,
-        h('span', { class: 'music-row-body' },
-          h('span', { class: 'music-row-title' }, trackName(f)),
-          h('span', { class: 'muted music-row-sub' }, sub)),
-        h('span', { class: 'muted music-row-time' }, f.audio?.seconds ? fmtDuration(Math.round(f.audio.seconds)) : fmtBytes(f.size)));
-    }));
-    renderMusicMarks();
-  }
-
-  // The playing track is highlighted (and the shuffle switch shows its state).
-  function renderMusicMarks() {
-    shuffleBtn.textContent = `⤮ ${t('music.shuffle')}`;
-    shuffleBtn.classList.toggle('on', audioPlayer.state.shuffle);
-    shuffleBtn.setAttribute('aria-pressed', String(audioPlayer.state.shuffle));
-    for (const row of musicList.querySelectorAll('.music-row')) {
-      const current = row.dataset.src === audioPlayer.state.src;
-      row.classList.toggle('current', current);
-      row.classList.toggle('playing', current && audioPlayer.state.playing);
-    }
-  }
-  const offPlayer = audioPlayer.subscribe(() => { if (musicOpen) renderMusicMarks(); });
-
-  function showMusic(open) {
-    musicOpen = open;
-    try { localStorage.setItem(MUSIC_KEY, open ? '1' : '0'); } catch { /* storage blocked */ }
-    musicBox.hidden = !open;
-    for (const el of [list, pendingBox, composeCtx, form, note]) el.classList.toggle('music-hidden', open);
-    if (open) { deselect(); loadMusic(); }
-    renderRooms();
-  }
-
-  // New music sent / deleted while the tab is open: reload the list (at most once a second).
-  let musicReload = null;
-  const reloadMusicSoon = () => {
-    if (!musicOpen || musicReload) return;
-    musicReload = setTimeout(() => { musicReload = null; loadMusic(); }, 1000);
-  };
-
-  const card = panel('CHAT', list, musicBox, pendingBox, composeCtx, form, note, fileInput, recorderInput);
+  const card = panel('CHAT', list, pendingBox, composeCtx, form, note, fileInput, recorderInput);
   card.classList.add('chat-card');
 
   // ---------- rooms + settings ----------
@@ -624,15 +514,12 @@ export async function mount(view, ctx) {
   function renderRooms() {
     tabs.replaceChildren(...state.rooms.map((r) => {
       const unread = state.unreadByRoom[r.id] ?? 0;
-      const active = r.id === state.room && !musicOpen;
+      const active = r.id === state.room;
       return h('button', {
         class: `btn btn-ghost chat-room${active ? ' active' : ''}`, type: 'button', role: 'tab',
-        'aria-selected': String(active), onclick: () => { toggleRules(false); showMusic(false); chat.setRoom(r.id); },
+        'aria-selected': String(active), onclick: () => { toggleRules(false); chat.setRoom(r.id); },
       }, roomName(r), unread ? h('span', { class: 'badge' }, unread > 99 ? '99+' : String(unread)) : '');
-    }), h('button', {
-      class: `btn btn-ghost chat-room music-tab${musicOpen ? ' active' : ''}`, type: 'button', role: 'tab',
-      'aria-selected': String(musicOpen), title: t('music.hint'), onclick: () => { toggleRules(false); showMusic(true); },
-    }, `♪ ${t('music.tab')}`));
+    }));
     const r = roomOf();
     const active = Boolean(r?.keepCount || r?.keepMinutes);
     ruleLine.hidden = !active || !rules.hidden;
@@ -770,16 +657,10 @@ export async function mount(view, ctx) {
 
   // ↑/↓ through the messages; ↓ past the newest one goes back to the input.
   function moveSelection(step) {
-    if (musicOpen) {
-      // MUSIC tab: ↑/↓ move between the tracks, Enter plays the focused one.
-      const rows = [...musicList.querySelectorAll('.music-row')];
-      const i = rows.indexOf(document.activeElement);
-      rows[i < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, i + step))]?.focus();
-      return;
-    }
     const items = [...list.querySelectorAll('.chat-msg')];
     if (!items.length) { input.focus(); return; }
     const i = selected ? items.indexOf(selected.el) : items.length;
+    if (step < 0 && i === 0) chat.loadOlder(); // ↑ on the oldest one: fetch the page above
     if (step > 0 && (i === -1 || i >= items.length - 1)) {
       deselect();
       input.focus();
@@ -1199,8 +1080,40 @@ export async function mount(view, ctx) {
 
   function renderAll() {
     selected = null;
-    list.replaceChildren(...chat.messagesOf().map((m) => messageView(m, true)));
+    list.replaceChildren(historyTop, ...chat.messagesOf().map((m) => messageView(m, true)));
+    renderHistoryTop();
     toBottom();
+    fillUp();
+  }
+
+  // ---------- older messages: scrolling up loads the history page by page ----------
+  // The first line of the list says what is above: "loading earlier..." / "beginning of the chat".
+  const historyTop = h('div', { class: 'chat-history-top muted' });
+
+  function renderHistoryTop() {
+    historyTop.textContent = chat.isLoadingOlder() ? t('chat.loadingOlder')
+      : chat.hasOlder() ? t('chat.scrollForOlder') : t('chat.beginning');
+  }
+
+  function loadOlderIfAtTop() {
+    if (list.scrollTop < 150 && chat.hasOlder() && !chat.isLoadingOlder()) chat.loadOlder();
+  }
+  list.addEventListener('scroll', loadOlderIfAtTop, { passive: true });
+
+  // A short history doesn't fill the box - there is nothing to scroll: load more right away.
+  function fillUp() {
+    if (list.scrollHeight <= list.clientHeight + 10 && chat.hasOlder()) chat.loadOlder();
+  }
+
+  // Older messages go on top; the view stays where it was (no jump).
+  function prependOlder(messages) {
+    if (messages.length) {
+      const before = list.scrollHeight;
+      historyTop.after(...messages.map((m) => messageView(m, false)));
+      list.scrollTop += list.scrollHeight - before;
+    }
+    renderHistoryTop();
+    fillUp();
   }
 
   // ---------- attachments / draft ----------
@@ -1314,14 +1227,14 @@ export async function mount(view, ctx) {
     else if (event === 'rooms' || event === 'unread') renderRooms();
     else if (event?.type === 'message') {
       addMessage(event.message);
-      if (event.message.attachments?.some((a) => a.kind === 'audio')) reloadMusicSoon();
     }
     else if (event?.type === 'deleted') {
       if (editing && event.ids.includes(editing.id)) stopEdit(); // deleted while being edited
       removeMessages(event.ids);
-      reloadMusicSoon();
     }
     else if (event?.type === 'edited' && event.message.room === state.room) replaceMessage(event.message);
+    else if (event?.type === 'older-loading' && event.room === state.room) renderHistoryTop();
+    else if (event?.type === 'older' && event.room === state.room) prependOlder(event.messages);
     // A queued message went out later: its text is still in the (focused) box - clear it,
     // unless the user has typed something new meanwhile.
     else if (event?.type === 'sent' && !editing && input.value.trim() === event.text) {
@@ -1336,12 +1249,9 @@ export async function mount(view, ctx) {
   renderDraft();
   renderNote();
   renderLink();
-  if (musicOpen) showMusic(true); // the MUSIC tab was open last time
 
   return () => {
     off();
-    offPlayer();
-    clearTimeout(musicReload);
     chat.setViewing(false);
     window.visualViewport?.removeEventListener('resize', onViewport);
     window.removeEventListener('resize', fitRow);

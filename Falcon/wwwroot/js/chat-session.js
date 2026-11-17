@@ -15,7 +15,8 @@ import { api, createHub, hubErrorText } from './api.js';
 import { t } from './i18n.js';
 import * as transfers from './transfers.js';
 
-const KEEP = 300;          // messages kept in memory per room
+const KEEP = 20000;        // messages kept in memory per room (older pages loaded by scrolling up)
+const HISTORY_PAGE = 100;  // messages per page from the server (/history, /older)
 const RETRY_MS = 30000;    // new connection attempt after the hub gave up
 const ROOM_KEY = 'falcon.chat.room';
 
@@ -26,6 +27,7 @@ export const state = {
   room: loadRoom(),         // room on screen
   byRoom: {},               // room id -> messages
   unreadByRoom: {},         // room id -> count
+  moreByRoom: {},           // room id -> true while older messages can still be loaded
   link: null,               // 'connecting' | 'online' | 'reconnecting' | 'offline'
   unread: 0,                // all rooms together (menu badge)
   viewing: false,           // CHAT panel is open
@@ -136,20 +138,58 @@ async function loadHistory() {
     const history = await api('/api/chat/history');
     state.rooms = history.rooms;
     if (!state.rooms.some((r) => r.id === state.room)) state.room = state.rooms[0]?.id ?? 1;
-    // The server's list is the truth: messages deleted while we were offline disappear too.
-    const byRoom = {};
-    for (const m of history.messages) (byRoom[m.room] ??= []).push(m);
-    // Keep live messages newer than the history snapshot (arrived during the request).
+    // The history brings the newest 100 messages of each room (older ones come page by page
+    // when the user scrolls up - loadOlder). For that page the server's list is the truth:
+    // messages deleted while we were offline disappear too.
+    const fresh = {};
+    for (const m of history.messages) (fresh[m.room] ??= []).push(m);
     const newest = Math.max(0, ...history.messages.map((m) => m.id));
-    for (const [room, list] of Object.entries(state.byRoom)) {
-      for (const m of list) if (m.id > newest) (byRoom[room] ??= []).push(m);
+    const byRoom = {};
+    for (const room of new Set([...Object.keys(fresh), ...Object.keys(state.byRoom)])) {
+      const page = fresh[room] ?? [];
+      const known = state.byRoom[room] ?? [];
+      const firstOfPage = page[0]?.id ?? Infinity;
+      // Older pages already loaded by scrolling up stay (after a reconnect too)...
+      const older = known.filter((m) => m.id < firstOfPage);
+      // ...and so do live messages that arrived during the request.
+      const live = known.filter((m) => m.id > newest);
+      byRoom[room] = [...older, ...page, ...live].slice(-KEEP);
+      if (!older.length) state.moreByRoom[room] = page.length >= HISTORY_PAGE;
     }
-    for (const room of Object.keys(byRoom)) byRoom[room] = byRoom[room].slice(-KEEP);
     state.byRoom = byRoom;
     emit('rooms');
     emit('reset');
   } catch (err) {
     log('err', `chat: ${err.message}`);
+  }
+}
+
+// ---------- older messages (scrolling up) ----------
+const loadingOlder = new Set();
+
+export const hasOlder = (room = state.room) => Boolean(state.moreByRoom[room]);
+export const isLoadingOlder = (room = state.room) => loadingOlder.has(room);
+
+/** Loads the 100 messages before the oldest one on screen; emits { type: 'older', room, messages }. */
+export async function loadOlder(room = state.room) {
+  if (loadingOlder.has(room) || !state.moreByRoom[room]) return;
+  const list = state.byRoom[room] ?? [];
+  if (!list.length) { state.moreByRoom[room] = false; return; }
+  loadingOlder.add(room);
+  emit({ type: 'older-loading', room });
+  try {
+    const page = await api(`/api/chat/older?room=${room}&before=${list[0].id}`);
+    const current = state.byRoom[room] ?? [];
+    const known = new Set(current.map((m) => m.id));
+    const added = page.messages.filter((m) => !known.has(m.id));
+    state.byRoom[room] = [...added, ...current];
+    state.moreByRoom[room] = page.more;
+    loadingOlder.delete(room); // before the event: the panel redraws "loading..." from it
+    emit({ type: 'older', room, messages: added });
+  } catch (err) {
+    log('err', `chat: ${err.message}`);
+    loadingOlder.delete(room);
+    emit({ type: 'older', room, messages: [] });
   }
 }
 

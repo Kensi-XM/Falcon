@@ -6,6 +6,7 @@ using Falcon.Modules.Air;
 using Falcon.Modules.Chat;
 using Falcon.Modules.Dashboard;
 using Falcon.Modules.Files;
+using Falcon.Modules.Music;
 using Falcon.Modules.Wled;
 
 namespace Falcon.Infrastructure.Modules;
@@ -20,18 +21,23 @@ public static class FalconModules
         new WledModule(),
         new AirModule(),
         new ChatModule(),
+        new MusicModule(),
         new FilesModule(),
         new AdminModule(),
     ];
 
-    /// <summary>Modules whose access is granted via checkboxes.</summary>
-    public static IEnumerable<IFalconModule> Grantable => All.Where(m => m.Access == ModuleAccess.Granted);
+    /// <summary>Modules whose access is granted via checkboxes (not those sharing another's).</summary>
+    public static IEnumerable<IFalconModule> Grantable =>
+        All.Where(m => m.Access == ModuleAccess.Granted && m.SameAccessAs is null);
+
+    /// <summary>The module id whose checkbox (claim) decides the access.</summary>
+    private static string AccessId(IFalconModule module) => module.SameAccessAs ?? module.Id;
 
     public static string PolicyFor(IFalconModule module) => module.Access switch
     {
         ModuleAccess.AnyUser => FalconPolicies.AnyUser,
         ModuleAccess.AdminOnly => FalconPolicies.Admin,
-        _ => FalconPolicies.ForModule(module.Id),
+        _ => FalconPolicies.ForModule(AccessId(module)),
     };
 
     /// <summary>Same check as the policies; used to build the menu.</summary>
@@ -39,7 +45,7 @@ public static class FalconModules
     {
         ModuleAccess.AnyUser => true,
         ModuleAccess.AdminOnly => user.IsInRole(FalconRoles.Admin),
-        _ => user.IsInRole(FalconRoles.Admin) || user.HasClaim(FalconClaims.Module, module.Id),
+        _ => user.IsInRole(FalconRoles.Admin) || user.HasClaim(FalconClaims.Module, AccessId(module)),
     };
 
     /// <summary>Called in Program.cs before builder.Build().</summary>
@@ -57,7 +63,7 @@ public static class FalconModules
         {
             module.AddServices(services, configuration);
 
-            if (module.Access == ModuleAccess.Granted)
+            if (module.Access == ModuleAccess.Granted && module.SameAccessAs is null)
             {
                 var id = module.Id;
                 auth.AddPolicy(FalconPolicies.ForModule(id), p => p

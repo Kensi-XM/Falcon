@@ -56,6 +56,9 @@ public static class ChatQueries
         .Include(m => m.ReplyTo).ThenInclude(r => r!.Attachments);
 }
 
+/// <summary>A page of older messages; More = there are even older ones.</summary>
+public record ChatOlderDto(ChatMessageDto[] Messages, bool More);
+
 /// <summary>A track of the MUSIC tab: the file plus where and by whom it was sent.</summary>
 public record MusicTrackDto(AttachmentDto File, long Message, int Room, string User, DateTime Time);
 
@@ -334,6 +337,23 @@ public sealed class ChatModule : IFalconModule
                 (entry.ChatMessageId is null && entry.OwnerId != me.UserId()))
                 return Results.NotFound();
             return storage.Serve(http, entry, download == true);
+        });
+
+        // GET /api/chat/older?room=1&before=250 - the 100 messages of a room before that id
+        // (scrolling up loads the history page by page; the first page comes with /history).
+        api.MapGet("/older", async (int room, long before, FalconDbContext db) =>
+        {
+            const int page = 100;
+            var older = await db.ChatMessages
+                .Where(m => m.RoomId == room && m.Id < before)
+                .WithDetails()
+                .OrderByDescending(m => m.Id)
+                .Take(page + 1) // one extra = "there is more"
+                .ToListAsync();
+            var admins = await ChatQueries.AdminIdsAsync(db);
+            return new ChatOlderDto(
+                older.Take(page).OrderBy(m => m.Id).Select(m => ChatMessageDto.From(m, admins)).ToArray(),
+                older.Count > page);
         });
 
         // GET /api/chat/music - every music file sent to the chat, newest first (the MUSIC tab:

@@ -28,6 +28,12 @@ public interface IFalconModule
 
     ModuleAccess Access { get; }
 
+    /// <summary>
+    /// Id of another module whose access this one shares (no checkbox of its own), e.g. MUSIC
+    /// is open to everyone who has CHAT. Null = its own access.
+    /// </summary>
+    string? SameAccessAs => null;
+
     /// <summary>Registers the module's services (HTTP clients, background jobs, options).</summary>
     void AddServices(IServiceCollection services, IConfiguration configuration) { }
 
