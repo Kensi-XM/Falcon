@@ -10,6 +10,8 @@ import { h, panel, fmtTime, fmtBytes } from '../dom.js';
 import { uploadConfig, kindTag } from '../upload.js';
 import * as chat from '../chat-session.js';
 import { voiceSupport, startRecording, voiceFileFrom, voiceSeconds, isVoice, fmtDuration, MAX_MS } from '../voice.js';
+import * as audioPlayer from '../player.js';
+import { audioCard } from '../audio-card.js';
 
 const URL_RE = /(https?:\/\/[^\s<>"']+)/g;
 const LINK = { online: 'ok', connecting: 'info', reconnecting: 'warn', offline: 'err' };
@@ -407,7 +409,7 @@ export async function mount(view, ctx) {
     renderVoice();
     const { file, url, ms } = await rec.stop();
     if (voice !== stopping) { URL.revokeObjectURL(url); return; } // Esc while it was stopping
-    voice = { mode: 'preview', file, url, ms, player: voicePlayer(url, ms / 1000) };
+    voice = { mode: 'preview', file, url, ms, player: voicePlayer(url, ms / 1000, { title: t('player.recording') }) };
     renderVoice();
   }
 
@@ -470,63 +472,12 @@ export async function mount(view, ctx) {
   };
   document.addEventListener('keydown', onVoiceKey, true);
 
-  // Compact player for voice messages (and for listening before sending):
-  //   [▶] ━━━━━━─────── 0:07 / 0:42 [1.5×]
-  // Nothing is downloaded until ▶ (preload none) - so a long history costs nothing on Tor.
-  const SPEEDS = [1, 1.5, 2];
-  const SPEED_KEY = 'falcon.chat.voiceSpeed';
-
-  function voicePlayer(src, seconds) {
-    let speed = 1;
-    try { speed = Number(localStorage.getItem(SPEED_KEY)) || 1; } catch { /* storage blocked */ }
-    const audio = h('audio', { src, preload: 'none', class: 'vp-audio' });
-    const playBtn = h('button', { class: 'vp-play', type: 'button', 'aria-label': t('chat.voice.play') }, '▶');
-    const fill = h('i');
-    const track = h('div', { class: 'vp-track' }, fill);
-    const time = h('span', { class: 'vp-time muted' }, fmtDuration(seconds ?? 0));
-    const speedBtn = h('button', { class: 'vp-speed', type: 'button', title: t('chat.voice.speed') }, `${speed}×`);
-    // Chrome's recordings have no duration in the header (Infinity) - the file name has it.
-    const total = () => (Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : seconds ?? 0);
-
-    const update = () => {
-      const all = total();
-      fill.style.width = all ? `${Math.min(100, (audio.currentTime / all) * 100)}%` : '0%';
-      const length = fmtDuration(Math.round(all)); // 1.9 s is "0:02", like in the file name
-      time.textContent = audio.currentTime > 0 ? `${fmtDuration(audio.currentTime)} / ${length}` : length;
-      playBtn.textContent = audio.paused ? '▶' : '❚❚';
-    };
-    const toggle = () => {
-      if (!audio.paused) { audio.pause(); return; }
-      document.querySelectorAll('audio.vp-audio').forEach((other) => { if (other !== audio) other.pause(); });
-      audio.play().catch(() => { time.textContent = `✗ ${t('chat.media.retry')}`; });
-    };
-    playBtn.addEventListener('click', toggle);
-    track.addEventListener('click', (e) => {
-      const all = total();
-      if (!all) return;
-      const r = track.getBoundingClientRect();
-      audio.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * all;
-      if (audio.paused) toggle();
-      update();
-    });
-    speedBtn.addEventListener('click', () => {
-      speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length];
-      try { localStorage.setItem(SPEED_KEY, String(speed)); } catch { /* storage blocked */ }
-      audio.playbackRate = speed;
-      speedBtn.textContent = `${speed}×`;
-    });
-    audio.addEventListener('play', () => { audio.playbackRate = speed; update(); });
-    audio.addEventListener('pause', update);
-    audio.addEventListener('timeupdate', update);
-    audio.addEventListener('loadedmetadata', update);
-    audio.addEventListener('ended', () => { audio.currentTime = 0; update(); });
-    audio.addEventListener('error', () => { time.textContent = `✗ ${t('chat.media.retry')}`; playBtn.textContent = '▶'; });
-
-    return {
-      el: h('div', { class: 'voice-player' }, playBtn, track, time, speedBtn, audio),
-      toggle,
-      stop: () => audio.pause(),
-    };
+  // Every piece of audio (voice messages, audio files, the recording before sending) uses the
+  // same card, driven by the page-wide player: it keeps playing in other sections and rooms,
+  // and only one track plays at a time (audio-card.js, player.js).
+  function voicePlayer(src, seconds, meta = {}) {
+    const card = audioCard(src, { seconds, section: 'chat', ...meta }, t);
+    return { el: card.el, toggle: card.toggle, stop: () => audioPlayer.close(src) };
   }
 
   // Full-height chat: messages scroll, the input stays at the bottom (above the keyboard on phones).
@@ -825,7 +776,7 @@ export async function mount(view, ctx) {
     });
   }
 
-  function attachmentView(a, stick) {
+  function attachmentView(a, stick, m) {
     const url = `/api/chat/files/${a.id}/content`;
     const caption = h('a', { class: 'att-caption', href: url + '?download=true', download: a.name },
       `${kindTag(a.kind)} ${a.name} (${fmtBytes(a.size)})`);
@@ -844,13 +795,17 @@ export async function mount(view, ctx) {
       return box;
     }
     if (a.kind === 'audio' && isVoice(a.name)) {
-      // A voice message: the compact player plus a small download link instead of the long name.
-      return h('div', { class: 'chat-att' }, voicePlayer(url, voiceSeconds(a.name)).el,
+      // A voice message: the player plus a small download link instead of the long name.
+      // The "now playing" bar shows "🎤 <user> · 21:05".
+      const meta = { title: `🎤 ${m?.user ?? ''}`, subtitle: m ? fmtTime(m.time) : '' };
+      return h('div', { class: 'chat-att' }, voicePlayer(url, voiceSeconds(a.name), meta).el,
         h('a', { class: 'att-caption voice-dl', href: url + '?download=true', download: a.name, title: a.name },
           `⬇ ${fmtBytes(a.size)}`));
     }
     if (a.kind === 'audio') {
-      return h('div', { class: 'chat-att' }, h('audio', { src: url, controls: true, preload: 'none' }), caption);
+      // Any other audio file: the same player (not the browser's own, which differs everywhere).
+      const meta = { title: a.name, subtitle: m ? `${m.user} · ${fmtTime(m.time)}` : '' };
+      return h('div', { class: 'chat-att' }, voicePlayer(url, null, meta).el, caption);
     }
     const lang = textLanguage(a.name);
     if (lang !== undefined && a.size > 0) {
@@ -1041,7 +996,7 @@ export async function mount(view, ctx) {
       h('span', { class: mine ? 'ok' : 'who' }, `<${m.user}> `),
       messageText(m.text),
       m.edited ? h('span', { class: 'muted msg-edited', title: fmtTime(m.edited) }, ` (${t('chat.edited')})`) : '',
-      (m.attachments ?? []).map((a) => attachmentView(a, stick)));
+      (m.attachments ?? []).map((a) => attachmentView(a, stick, m)));
     el.querySelector('.msg-reply')?.addEventListener('click', () => jumpTo(m.reply.id));
     el.addEventListener('click', (e) => {
       if (e.target.closest('a, button, video, audio, img, pre, .msg-actions, .msg-reply, .voice-player')) return;

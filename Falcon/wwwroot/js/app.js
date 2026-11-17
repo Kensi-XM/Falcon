@@ -14,6 +14,8 @@ import { mountPrefControls } from './controls.js';
 import { initKeyboard } from './keyboard.js';
 import * as transfers from './transfers.js';
 import * as chat from './chat-session.js';
+import * as player from './player.js';
+import { fmtDuration } from './voice.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -128,6 +130,50 @@ function renderMenuBadge() {
   $('menu-btn').classList.toggle('has-badge', chat.state.unread > 0);
 }
 
+// ---------- now playing ----------
+// Audio started in the chat keeps playing in any section (player.js). This bar under the top
+// line shows it:  [❚❚] 🎤 kensi · 21:05  ━━━━──── 0:12 / 0:42 [1.5×] [✕]
+// The title opens the section it came from.
+
+let npParts = null;
+
+function renderNowPlaying() {
+  const bar = $('nowplaying');
+  const s = player.state;
+  document.body.classList.toggle('np-on', Boolean(s.src));
+  bar.hidden = !s.src;
+  if (!s.src) return;
+
+  if (!npParts) {
+    const play = h('button', { class: 'vp-play', type: 'button', 'aria-label': t('player.play'), onclick: () => player.toggle() });
+    const title = h('button', { class: 'np-title', type: 'button', onclick: () => {
+      const section = player.state.meta?.section;
+      if (section) ctx.navigate(section);
+    } });
+    const fill = h('i');
+    const track = h('div', { class: 'vp-track', role: 'slider', 'aria-label': t('player.seek') }, fill);
+    track.addEventListener('click', (e) => {
+      const r = track.getBoundingClientRect();
+      player.seekFraction((e.clientX - r.left) / r.width);
+    });
+    const time = h('span', { class: 'vp-time muted' });
+    const speed = h('button', { class: 'vp-speed', type: 'button', title: t('player.speed'), onclick: () => player.cycleSpeed() });
+    const close = h('button', { class: 'chip-x np-close', type: 'button', 'aria-label': t('player.close'), onclick: () => player.close() }, '×');
+    bar.replaceChildren(play, title, track, time, speed, close);
+    npParts = { play, title, fill, time, speed };
+  }
+
+  const { time: at, duration } = player.position();
+  npParts.play.textContent = s.playing ? '❚❚' : '▶';
+  const label = [s.meta?.title, s.meta?.subtitle].filter(Boolean).join(' · ');
+  if (npParts.title.textContent !== label) npParts.title.textContent = label;
+  npParts.title.title = s.meta?.section ? t('player.open') : '';
+  npParts.fill.style.width = duration ? `${Math.min(100, (at / duration) * 100)}%` : '0%';
+  npParts.time.textContent = s.error ? `✗ ${t('chat.media.retry')}`
+    : `${fmtDuration(at)}${duration ? ` / ${fmtDuration(Math.round(duration))}` : ''}`;
+  npParts.speed.textContent = `${s.speed}×`;
+}
+
 // Context object handed to every panel.
 const ctx = {
   api,
@@ -223,6 +269,7 @@ async function boot() {
 
   transfers.subscribe(onTransfer);
   chat.subscribe((event) => { if (event === 'unread') renderMenuBadge(); });
+  player.subscribe(renderNowPlaying);
   if (ctx.hasModule('chat')) chat.init({ me, log });
 
   // On language change: re-translate the shell and re-open the current panel.
@@ -231,6 +278,8 @@ async function boot() {
     renderUser();
     renderMenu();
     renderTransfers();
+    npParts = null; // rebuild the now-playing bar in the new language
+    renderNowPlaying();
     renderLink();
     route();
   });

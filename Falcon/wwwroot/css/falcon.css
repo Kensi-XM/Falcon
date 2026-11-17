@@ -282,7 +282,7 @@ body { background: var(--background-color); }
 .chat-list { height: 50vh; overflow-y: auto; margin-bottom: 12px; }
 .chat-list .who { color: var(--accent); }
 /* Full-height chat: the message list takes the free space, the input bar sits at the bottom. */
-.chat-card { display: flex; flex-direction: column; height: calc(100vh - 90px); min-height: 320px; }
+.chat-card { display: flex; flex-direction: column; height: calc(100vh - 90px - var(--np-space, 0px)); min-height: 320px; }
 .chat-card > .panel-body { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .chat-card .chat-list { flex: 1; height: auto; min-height: 0; }
 .chat-form { display: flex; gap: 8px; align-items: flex-end; }
@@ -622,7 +622,7 @@ dialog.help table td:first-child { white-space: nowrap; }
   .big { font-size: 1.5em; }
   .metrics { grid-template-columns: repeat(2, 1fr); gap: 12px; }
   /* --app-h = visible height (shrinks with the keyboard, see app.js); 48px bar + 24px padding. */
-  .chat-card { height: calc(var(--app-h, 100dvh) - 72px); min-height: 200px; }
+  .chat-card { height: calc(var(--app-h, 100dvh) - 72px - var(--np-space, 0px)); min-height: 200px; }
   .chat-form textarea { font-size: 16px; } /* < 16px makes iPhone zoom into the page on focus */
   .chat-form .btn { padding: 4px 10px; }
   .actions .btn { flex: 1 1 auto; }
@@ -732,3 +732,21 @@ dialog.help table td:first-child { white-space: nowrap; }
 .voice-dl { margin-left: 8px; font-size: .8em; }
 .chat-att .voice-player + .voice-dl { display: inline-block; vertical-align: middle; }
 @media (hover: none) { .voice-keys { display: none; } }   /* keyboard hints are useless on a phone */
+
+/* "Now playing" bar under the top line (app.js renderNowPlaying, player.js). The chat is a
+   full-height card - it gets shorter by the bar's height while the bar is shown. */
+body.np-on { --np-space: 44px; }
+.nowplaying { display: flex; align-items: center; gap: 8px; height: 36px; margin: 8px 20px 0; padding: 0 8px;
+  border: 1px solid var(--border); border-left: 2px solid var(--accent); background: var(--block-background-color); }
+.nowplaying[hidden] { display: none; }
+.nowplaying .np-title { background: none; border: none; color: var(--font-color); font: inherit; font-size: .9em; cursor: pointer;
+  padding: 0; min-width: 0; max-width: 40%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.nowplaying .np-title:hover { color: var(--accent); }
+.nowplaying .vp-track { min-width: 40px; }
+.nowplaying .np-close { margin-left: 2px; }
+.voice-player.current { border-color: var(--accent); }
+@media (max-width: 760px) {
+  .nowplaying { margin: 6px 10px 0; gap: 6px; }
+  .nowplaying .np-title { max-width: 34%; }
+  .nowplaying .vp-speed { display: none; }   /* phones: speed stays in the message itself */
+}
