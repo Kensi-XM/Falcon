@@ -12,6 +12,7 @@ import * as chat from '../chat-session.js';
 import { voiceSupport, startRecording, voiceFileFrom, voiceSeconds, isVoice, fmtDuration, MAX_MS } from '../voice.js';
 import * as audioPlayer from '../player.js';
 import { audioCard } from '../audio-card.js';
+import { viewImages, isPlainClick } from '../viewer.js';
 
 const URL_RE = /(https?:\/\/[^\s<>"']+)/g;
 const LINK = { online: 'ok', connecting: 'info', reconnecting: 'warn', offline: 'err' };
@@ -1147,6 +1148,16 @@ export async function mount(view, ctx) {
         playerEl));
   }
 
+  // A picture opens in the viewer (over the page, not a new tab); ← → walk through all the
+  // pictures of the room that are on screen. Ctrl / middle click: still a new tab.
+  function openImage(e) {
+    if (!isPlainClick(e)) return;
+    e.preventDefault();
+    const links = [...view.querySelectorAll('a.att-img')];
+    viewImages(links.map((l) => ({ url: l.getAttribute('href'), name: l.dataset.name })),
+      links.indexOf(e.currentTarget));
+  }
+
   function mediaView(a, url, stick, box, caption) {
     // A dropped Tor circuit breaks the download: offer a retry instead of a broken picture.
     const onError = () => box.replaceChildren(h('button', {
@@ -1157,7 +1168,7 @@ export async function mount(view, ctx) {
     if (a.kind === 'image') {
       const img = h('img', { src: url, alt: a.name, loading: 'lazy', onerror: onError });
       img.addEventListener('load', () => { if (stick) toBottom(); });
-      return h('a', { href: url, target: '_blank', rel: 'noopener' }, img);
+      return h('a', { href: url, target: '_blank', rel: 'noopener', class: 'att-img', 'data-name': a.name, onclick: openImage }, img);
     }
     // preload="metadata": only the first bytes until the user presses play (saves Tor traffic).
     return h('video', { src: url, controls: true, preload: 'metadata', onerror: onError });

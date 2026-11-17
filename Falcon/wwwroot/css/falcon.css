@@ -880,3 +880,44 @@ body.np-on { --np-space: 44px; }
   .nowplaying .np-seek { padding: 3px 6px; font-size: .8em; }
   .nowplaying .vp-time { font-size: .75em; }
 }
+
+/* ---------- image viewer (js/viewer.js): pictures over the page instead of a new tab ---------- */
+dialog.img-viewer {
+  position: fixed; inset: 0; width: 100vw; height: var(--app-h, 100dvh);
+  max-width: none; max-height: none; margin: 0; padding: 0 0 env(safe-area-inset-bottom); border: 0;
+  background: rgb(4 6 10 / .96); color: var(--font-color);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+dialog.img-viewer:not([open]) { display: none; }
+dialog.img-viewer::backdrop { background: rgb(0 0 0 / .7); }
+.img-viewer [hidden] { display: none !important; }
+.iv-bar {
+  display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap;
+  padding: 6px 10px; padding-top: max(6px, env(safe-area-inset-top));
+  background: var(--block-background-color); border-bottom: 1px solid var(--border);
+}
+.iv-title { flex: 1 1 160px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.iv-tools { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-left: auto; }
+.img-viewer .iv-btn { min-width: 2.4em; padding: 2px 8px; justify-content: center; text-decoration: none; }
+.iv-zoom { min-width: 5ch; text-align: center; font-variant-numeric: tabular-nums; }
+.iv-stage {
+  position: relative; flex: 1; min-height: 0; overflow: hidden;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.iv-stage.iv-zoomed { cursor: grab; }
+.iv-stage.iv-dragging { cursor: grabbing; }
+.iv-img { position: absolute; left: 0; top: 0; max-width: none; max-height: none; margin: 0; -webkit-user-drag: none; }
+.iv-status { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; }
+.img-viewer .iv-nav {
+  position: absolute; top: 50%; transform: translateY(-50%); z-index: 1;
+  font-size: 1.6em; line-height: 1; padding: 10px 14px; background: rgb(10 14 20 / .55);
+}
+.img-viewer .iv-prev { left: 8px; }
+.img-viewer .iv-next { right: 8px; }
+@media (max-width: 640px) {
+  .img-viewer .iv-btn { min-width: 2.2em; padding: 2px 6px; }
+  .img-viewer .iv-nav { padding: 12px 10px; font-size: 1.3em; } /* after .iv-btn: big enough for a thumb */
+}
+
+/* Pictures that open the viewer */
+.chat-att a.att-img, .file-table a.file-img { cursor: zoom-in; }
