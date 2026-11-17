@@ -9,6 +9,7 @@
 //   - my status "do not disturb" silences everything (ChatPresence).
 // The unread count in the tab title is done by app.js and works everywhere.
 import { t } from './i18n.js';
+import { api } from './api.js';
 import { SOUND_NAMES, synth, wav } from './sounds.js';
 
 const KEY = 'falcon.notify';
@@ -46,6 +47,7 @@ export function settings() {
 export function save(change) {
   cached = { ...settings(), ...change };
   try { localStorage.setItem(KEY, JSON.stringify(cached)); } catch { /* private mode: for this visit only */ }
+  if ('rooms' in change || 'preview' in change) schedulePushSync();
 }
 
 export const roomLevel = (room) => settings().rooms[room] ?? 'all';
@@ -115,7 +117,115 @@ export async function enableDesktop() {
   }
   const state = desktopSupport();
   save({ desktop: state === 'granted' });
+  if (state === 'granted' && pushSupport()) {
+    try { await subscribePush(); } catch (err) { console.warn('Push subscription failed', err); }
+  }
   return state;
+}
+
+/** Switches system notifications off (also the push subscription of this device). */
+export async function disableDesktop() {
+  save({ desktop: false });
+  await unsubscribePush();
+}
+
+// ---------- Web Push (server side: ChatPush.cs) ----------
+// A phone freezes a page - and an installed app - as soon as it goes to the background: its
+// chat connection stops, and nothing above can notify any more. With push the server sends the
+// notification through the browser's push service, and the service worker (sw.js) shows it
+// even when Falcon is closed. Not in Tor Browser (no push there).
+
+/** Push works in this browser (secure page, service worker, PushManager). */
+export const pushSupport = () => window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window;
+
+let pushActive = false; // this device gets pushes: the page leaves system notifications to them
+
+/** The service worker's registration (null when there is none, e.g. it failed to install). */
+async function registration() {
+  if (!('serviceWorker' in navigator)) return null;
+  return Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(() => r(null), 5000))]);
+}
+
+const keyBytes = (b64) => {
+  const s = atob(b64.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (b64.length % 4)) % 4));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+};
+const sameKey = (a, b) => {
+  if (!a) return true; // the browser does not tell: assume it is ours
+  const x = new Uint8Array(a);
+  return x.length === b.length && x.every((v, i) => v === b[i]);
+};
+
+/** What the server needs to decide and word this device's notifications. */
+const pushPrefs = () => {
+  const s = settings();
+  return { rooms: s.rooms, preview: s.preview, lang: document.documentElement.lang === 'ru' ? 'ru' : 'en' };
+};
+
+async function sendSubscription(sub) {
+  const { endpoint, keys } = sub.toJSON();
+  await api('/api/chat/push', { method: 'POST', body: { endpoint, keys, prefs: pushPrefs() } });
+  pushActive = true;
+}
+
+async function subscribePush() {
+  const reg = await registration();
+  if (!reg) return;
+  const { key } = await api('/api/chat/push/key');
+  const appKey = keyBytes(key);
+  let sub = await reg.pushManager.getSubscription();
+  // Subscribed with another server key before (e.g. Falcon's data was reset): start over.
+  if (sub && !sameKey(sub.options?.applicationServerKey, appKey)) {
+    await sub.unsubscribe().catch(() => {});
+    sub = null;
+  }
+  sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: appKey });
+  await sendSubscription(sub);
+}
+
+async function unsubscribePush() {
+  pushActive = false;
+  try {
+    const sub = await (await registration())?.pushManager.getSubscription();
+    if (!sub) return;
+    await api('/api/chat/push/remove', { method: 'POST', body: { endpoint: sub.endpoint } }).catch(() => {});
+    await sub.unsubscribe();
+  } catch { /* nothing to undo */ }
+}
+
+// Room levels / preview changed: the server needs them for this device's pushes.
+let syncTimer = null;
+function schedulePushSync() {
+  if (!pushActive) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(async () => {
+    try {
+      const sub = await (await registration())?.pushManager.getSubscription();
+      if (sub) await sendSubscription(sub);
+    } catch { /* next page load sends them again */ }
+  }, 800);
+}
+
+/**
+ * Page start (chat users): a device with system notifications on renews its push
+ * subscription - sends the current settings, and comes back after the browser dropped it.
+ */
+export async function start() {
+  if (!settings().desktop || desktopSupport() !== 'granted' || !pushSupport()) return;
+  try { await subscribePush(); } catch (err) { console.warn('Push subscription failed', err); }
+}
+
+/** The "Check" button: 'push' (sent through the push service), 'page' (shown by the page) or 'failed:<status>'. */
+export async function testNotification() {
+  if (pushActive) {
+    const sub = await (await registration())?.pushManager.getSubscription();
+    if (sub) {
+      const { status } = await api('/api/chat/push/test', { method: 'POST', body: { endpoint: sub.endpoint } });
+      return status >= 200 && status < 300 ? 'push' : `failed:${status}`;
+    }
+  }
+  await showDesktop('FALCON', t('notify.testBody'), 0);
+  return 'page';
 }
 
 let openRoom = () => {};
@@ -178,7 +288,8 @@ export function onChatMessage(m, info) {
   if (s.sound) playSound(info.important ? s.mentionSound : s.soundName, s.volume);
 
   const windowWatched = document.visibilityState === 'visible' && document.hasFocus();
-  if (s.desktop && !windowWatched && desktopSupport() === 'granted') {
+  // With push the server notifies this device (ChatPush.cs) - not twice.
+  if (s.desktop && !pushActive && !windowWatched && desktopSupport() === 'granted') {
     const title = s.preview === 'none' ? t('notify.title') : `${m.user} · ${info.roomName}`;
     const body = s.preview === 'text' ? previewText(m) || t('notify.title')
       : s.preview === 'sender' ? (info.important ? t('notify.mention') : t('notify.title'))

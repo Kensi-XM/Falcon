@@ -71,6 +71,7 @@ export function init(options) {
   ({ me, log } = options);
   transfers.subscribe(onTransfer);
   connect();
+  notify.start(); // a device with system notifications on: renew its push subscription
 }
 
 // ---------- connection ----------

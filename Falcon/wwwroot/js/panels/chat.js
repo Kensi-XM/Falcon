@@ -948,7 +948,22 @@ export async function mount(view, ctx) {
     row(t('notify.soundMessage'), soundPick, tryBtn(soundPick)),
     row(t('notify.soundMention'), mentionPick, tryBtn(mentionPick)),
     row(t('notify.volume'), volume));
-  const desktopGroup = group(row(t('notify.preview'), previewPick));
+  // "Check": one notification to this device (through the push service when it has push).
+  const testState = h('span', { class: 'muted set-note' });
+  const testBtn = h('button', { class: 'btn btn-ghost set-try', type: 'button', onclick: testNotify }, t('notify.test'));
+  const desktopGroup = group(row(t('notify.preview'), previewPick), row('', testBtn, testState));
+
+  async function testNotify() {
+    testState.textContent = '...';
+    try {
+      const result = await notify.testNotification();
+      testState.textContent = result.startsWith('failed')
+        ? t('notify.testFailed', { code: result.split(':')[1] })
+        : t(result === 'push' ? 'notify.testPush' : 'notify.testPage');
+    } catch (err) {
+      testState.textContent = t('notify.testFailed', { code: err.message });
+    }
+  }
   const paneNotify = h('div', { class: 'set-pane' },
     notifyHelp.hint,
     grid(
@@ -963,7 +978,7 @@ export async function mount(view, ctx) {
 
   async function toggleDesktop(on) {
     if (on) await notify.enableDesktop();
-    else notify.save({ desktop: false });
+    else await notify.disableDesktop();
     renderNotify();
   }
 

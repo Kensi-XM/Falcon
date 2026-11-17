@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Security.Claims;
+using System.Text.Json;
 using System.Threading.RateLimiting;
 using Falcon.Data;
 using Falcon.Infrastructure.Auth;
@@ -235,7 +236,7 @@ public static class ChatHubClients
 /// </summary>
 [FalconHub("chat")]
 public sealed class ChatHub(FalconDbContext db, FileStorage storage, UserManager<FalconUser> users,
-    ChatGroups groups, ChatPresence presence) : Hub
+    ChatGroups groups, ChatPresence presence, ChatPush push) : Hub
 {
     public const int MaxLength = 10000; // room for PGP messages; same as MAX_LENGTH in chat.js
     public const int MaxAttachments = 10;
@@ -368,6 +369,7 @@ public sealed class ChatHub(FalconDbContext db, FileStorage storage, UserManager
         await db.SaveChangesAsync();
 
         await Room(room).SendAsync("message", ChatMessageDto.From(message, await ChatQueries.AdminIdsAsync(db)));
+        await push.MessageAsync(db, message); // devices of people not using Falcon right now (ChatPush.cs)
 
         // "Keep the last N": the new message may push the oldest one out.
         await Clients.SendDeletedAsync(await ChatRetention.PurgeAsync(db, storage, room));
@@ -730,6 +732,11 @@ public sealed class ChatModule : IFalconModule
         services.AddHostedService<ChatRetentionService>();
         services.AddSingleton<ChatPresence>();
         services.AddHostedService<ChatPresenceService>();
+        // Web Push: notifications to closed apps and pages (ChatPush.cs).
+        services.AddSingleton<WebPushVapid>();
+        services.AddSingleton<ChatPush>();
+        services.AddHostedService(sp => sp.GetRequiredService<ChatPush>());
+        services.AddHttpClient(nameof(ChatPush), c => c.Timeout = TimeSpan.FromSeconds(15));
     }
 
     public void MapEndpoints(RouteGroupBuilder api)
@@ -801,12 +808,73 @@ public sealed class ChatModule : IFalconModule
                 f.ChatMessage.UserName, f.ChatMessage.TimeUtc));
         });
 
+        // ---------- Web Push (ChatPush.cs) ----------
+
+        // GET /api/chat/push/key - the key browsers subscribe with.
+        api.MapGet("/push/key", (WebPushVapid vapid) => new { key = vapid.PublicKey });
+
+        // POST /api/chat/push { endpoint, keys: { p256dh, auth }, prefs } - this device wants
+        // notifications (also to update its settings: same endpoint = same device).
+        api.MapPost("/push", async (PushSubscribeRequest req, ClaimsPrincipal me, FalconDbContext db) =>
+        {
+            if (!ChatPush.IsPushService(req.Endpoint) || req.Keys is null ||
+                !ValidKey(req.Keys.P256dh, 65) || !ValidKey(req.Keys.Auth, 16))
+                return Results.BadRequest();
+            var userId = me.UserId()!;
+            var prefs = JsonSerializer.Serialize(req.Prefs ?? new ChatPushPrefs(null, null, null), JsonSerializerOptions.Web);
+            if (prefs.Length > 4096) return Results.BadRequest();
+
+            // The same device may have been someone else's before (logged out, other user in).
+            var s = await db.PushSubscriptions.FirstOrDefaultAsync(x => x.Endpoint == req.Endpoint);
+            if (s is null)
+            {
+                s = new PushSubscription { Endpoint = req.Endpoint!, CreatedUtc = DateTime.UtcNow };
+                db.PushSubscriptions.Add(s);
+            }
+            s.UserId = userId;
+            s.P256dh = req.Keys.P256dh;
+            s.Auth = req.Keys.Auth;
+            s.Prefs = prefs;
+            await db.SaveChangesAsync();
+
+            // Too many devices (old phones never unsubscribed): the oldest go.
+            var extra = await db.PushSubscriptions.Where(x => x.UserId == userId)
+                .OrderByDescending(x => x.CreatedUtc).Skip(ChatPush.MaxDevicesPerUser).ToListAsync();
+            if (extra.Count > 0) { db.PushSubscriptions.RemoveRange(extra); await db.SaveChangesAsync(); }
+            return Results.NoContent();
+        });
+
+        // POST /api/chat/push/remove { endpoint } - this device no longer wants notifications.
+        api.MapPost("/push/remove", async (PushEndpointRequest req, ClaimsPrincipal me, FalconDbContext db) =>
+        {
+            var userId = me.UserId();
+            await db.PushSubscriptions.Where(x => x.Endpoint == req.Endpoint && x.UserId == userId).ExecuteDeleteAsync();
+            return Results.NoContent();
+        });
+
+        // POST /api/chat/push/test { endpoint } - one notification to this device now.
+        // { status } = the push service's answer (201 = accepted).
+        api.MapPost("/push/test", async (PushEndpointRequest req, ClaimsPrincipal me, FalconDbContext db, ChatPush push) =>
+        {
+            var userId = me.UserId();
+            var s = await db.PushSubscriptions.FirstOrDefaultAsync(x => x.Endpoint == req.Endpoint && x.UserId == userId);
+            return s is null ? Results.NotFound() : Results.Ok(new { status = await push.TestAsync(s) });
+        });
+
         // GET /api/chat/files/{id}/cover - the cover picture of a music file (same access rule).
         api.MapGet("/files/{id:guid}/cover", async (Guid id, HttpContext http,
             ClaimsPrincipal me, FalconDbContext db, FileStorage storage) =>
             await db.VisibleFileAsync(id, me.UserId()) is { } entry
                 ? storage.ServeCover(http, entry)
                 : Results.NotFound());
+    }
+
+    /// <summary>A base64url key of the expected length (a device's push keys).</summary>
+    private static bool ValidKey(string? text, int bytes)
+    {
+        if (string.IsNullOrEmpty(text) || text.Length > 128) return false;
+        try { return WebPushCrypto.FromBase64Url(text).Length == bytes; }
+        catch (FormatException) { return false; }
     }
 
     public void MapHubs(IEndpointRouteBuilder app, string policy)

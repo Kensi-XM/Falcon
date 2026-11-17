@@ -145,6 +145,23 @@ sign-up), passwords, which sections each user may open, the chat moderator right
 Failed logins are limited per device: 5 wrong passwords lock that device out for 15 minutes,
 without locking the real owner out from a browser that logged in before.
 
+## Chat notifications (Web Push)
+
+A device that switches system notifications on (chat settings, NOTIFICATIONS) subscribes at
+its browser maker's push service; Falcon then sends it new messages also when Falcon is closed
+there - the only way that works on phones, which freeze pages and installed apps in the
+background. The content is encrypted for the device (RFC 8291); the push service only passes
+it on. Tor Browser has no push: there only the open page notifies.
+
+| Setting | Default | |
+|---|---|---|
+| `Falcon:Push:Subject` | `mailto:falcon@localhost` | a contact the push services may use (`mailto:` or `https:`) |
+
+Falcon's own push key is created on the first start as `webpush-vapid.pem` in the data
+folder (keep it with the backup: a new key makes every device subscribe again, which happens by
+itself on its next visit). Falcon contacts only the known push services (Google, Microsoft,
+Mozilla, Apple), so the server needs outgoing HTTPS to them.
+
 ## Data and files
 
 | Setting | Default | |

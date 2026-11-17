@@ -16,6 +16,7 @@ public class FalconDbContext(DbContextOptions<FalconDbContext> options)
     public DbSet<ChatMessageEntity> ChatMessages => Set<ChatMessageEntity>();
     public DbSet<ChatRoom> ChatRooms => Set<ChatRoom>();
     public DbSet<ChatRoomMember> ChatRoomMembers => Set<ChatRoomMember>();
+    public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -77,6 +78,19 @@ public class FalconDbContext(DbContextOptions<FalconDbContext> options)
             m.Property(x => x.AddedUtc).HasConversion(UtcConverter);
             m.HasOne<ChatRoom>().WithMany().HasForeignKey(x => x.RoomId).OnDelete(DeleteBehavior.Cascade);
             m.HasOne<FalconUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<PushSubscription>(p =>
+        {
+            p.Property(x => x.Endpoint).HasMaxLength(2048);
+            p.Property(x => x.P256dh).HasMaxLength(128);
+            p.Property(x => x.Auth).HasMaxLength(64);
+            p.Property(x => x.Prefs).HasMaxLength(4096);
+            p.HasIndex(x => x.Endpoint).IsUnique();
+            p.HasIndex(x => x.UserId);
+            p.Property(x => x.CreatedUtc).HasConversion(UtcConverter);
+            p.Property(x => x.LastSentUtc).HasConversion(UtcNullableConverter);
+            p.HasOne<FalconUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 

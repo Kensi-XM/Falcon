@@ -165,6 +165,16 @@ public sealed class ChatPresence(IHubContext<ChatHub> hub)
         await PublishAsync(userId, force: true);
     }
 
+    /// <summary>
+    /// No push notification for this user (ChatPush): "do not disturb", or Falcon open and in
+    /// use right now - that page notifies by itself.
+    /// </summary>
+    public bool SkipPush(string userId)
+    {
+        lock (_lock)
+            return _users.TryGetValue(userId, out var e) && (e.Mode == "busy" || e.Connections.Values.Any(inUse => inUse));
+    }
+
     // ---------- every few seconds (ChatPresenceService) ----------
 
     /// <summary>

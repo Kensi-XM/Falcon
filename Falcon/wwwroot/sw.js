@@ -16,6 +16,21 @@ color:#22d3ee;font:inherit;padding:6px 16px;cursor:pointer}</style></head><body>
 <b>FALCON_</b><p>&gt; no connection to the server / нет связи с сервером</p>
 <button onclick="location.reload()">RETRY / ПОВТОРИТЬ</button></div></body></html>`;
 
+// A chat notification pushed by the server (Modules/Chat/ChatPush.cs) - arrives even when no
+// Falcon page is open. The server already decided whether to send it (room settings, "do not
+// disturb", someone using Falcon right now), so it is always shown (browsers require that).
+self.addEventListener('push', (event) => {
+  let data = {};
+  try { data = event.data?.json() ?? {}; } catch { /* not JSON: show a plain one */ }
+  event.waitUntil(self.registration.showNotification(data.title || 'FALCON', {
+    body: data.body || '',
+    tag: data.tag || 'falcon',
+    renotify: true,
+    icon: '/icons/icon-192.png',
+    data: { room: data.room || 0 },
+  }));
+});
+
 // A click on a chat notification (js/notify.js shows them through this worker): bring Falcon
 // to the front and open that room; no Falcon window open: open one.
 self.addEventListener('notificationclick', (event) => {
