@@ -163,6 +163,10 @@ public sealed class ChatGroups(IHubContext<ChatHub> hub)
     {
         public string UserId { get; } = userId;
         public HashSet<int> Rooms { get; set; } = [];
+        // One update at a time: two overlapping ones (connect + a membership change) could
+        // otherwise run their add/remove calls out of order and leave the connection in a
+        // room's group while Rooms says it is not - and the minute re-check would never see it.
+        public SemaphoreSlim Gate { get; } = new(1, 1);
     }
 
     private readonly ConcurrentDictionary<string, Connection> _connections = new();
@@ -177,15 +181,19 @@ public sealed class ChatGroups(IHubContext<ChatHub> hub)
     public async Task ApplyAsync(string connectionId, ISet<int> rooms)
     {
         if (!_connections.TryGetValue(connectionId, out var c)) return;
-        int[] add, remove;
-        lock (c)
+        await c.Gate.WaitAsync();
+        try
         {
-            add = rooms.Except(c.Rooms).ToArray();
-            remove = c.Rooms.Except(rooms).ToArray();
+            var add = rooms.Except(c.Rooms).ToArray();
+            var remove = c.Rooms.Except(rooms).ToArray();
             c.Rooms = [.. rooms];
+            foreach (var r in remove) await hub.Groups.RemoveFromGroupAsync(connectionId, Name(r));
+            foreach (var r in add) await hub.Groups.AddToGroupAsync(connectionId, Name(r));
         }
-        foreach (var r in remove) await hub.Groups.RemoveFromGroupAsync(connectionId, Name(r));
-        foreach (var r in add) await hub.Groups.AddToGroupAsync(connectionId, Name(r));
+        finally
+        {
+            c.Gate.Release();
+        }
     }
 
     /// <summary>The user's rooms changed: re-reads them and updates all their open connections.</summary>
@@ -247,7 +255,16 @@ public sealed class ChatHub(FalconDbContext db, FileStorage storage, UserManager
 
     private string Me => Context.User?.UserId() ?? throw new HubException("AccessDenied");
 
-    private bool IsAdmin => Context.User?.IsInRole(FalconRoles.Admin) == true;
+    /// <summary>
+    /// Flood protection (shared by sending, editing and room changes - each one is broadcast).
+    /// The lease is released at once: a token bucket refills by time, not by release.
+    /// </summary>
+    private void Throttle()
+    {
+        using var lease = SendLimiter.AttemptAcquire(Context.User?.UserId() ?? Context.ConnectionId);
+        if (!lease.IsAcquired)
+            throw new HubException("TooManyMessages");
+    }
 
     private IClientProxy Room(int room) => Clients.Group(ChatGroups.Name(room));
 
@@ -268,11 +285,7 @@ public sealed class ChatHub(FalconDbContext db, FileStorage storage, UserManager
     /// <param name="replyTo">Id of the message this one answers (same room), or null.</param>
     public async Task Send(int room, string? text, Guid[]? attachments, long? replyTo)
     {
-        using (var lease = SendLimiter.AttemptAcquire(Context.User?.UserId() ?? Context.ConnectionId))
-        {
-            if (!lease.IsAcquired)
-                throw new HubException("TooManyMessages");
-        }
+        Throttle();
 
         text = text?.Trim() ?? "";
         attachments = (attachments ?? []).Distinct().ToArray();
@@ -335,6 +348,7 @@ public sealed class ChatHub(FalconDbContext db, FileStorage storage, UserManager
     /// <summary>Changes the text of one's own message (attachments stay as they are).</summary>
     public async Task Edit(long id, string? text)
     {
+        Throttle();
         text = text?.Trim() ?? "";
         var message = await VisibleMessageAsync(id, details: true);
         if (message.UserId != Me)
@@ -350,12 +364,19 @@ public sealed class ChatHub(FalconDbContext db, FileStorage storage, UserManager
     }
 
     /// <summary>
+    /// Admin role, read from the database: the connection's cookie may be hours old, and an
+    /// admin who was demoted meanwhile must not keep admin rights in an open chat tab.
+    /// </summary>
+    private async Task<bool> IsAdminAsync() =>
+        (await ChatQueries.AdminIdsAsync(db)).Contains(Me);
+
+    /// <summary>
     /// The "chat.moderate" right (admins have it too). Read from the database, so taking it
     /// away works at once.
     /// </summary>
     private async Task<bool> CanModerateAsync()
     {
-        if (IsAdmin) return true;
+        if (await IsAdminAsync()) return true;
         var me = await users.FindByIdAsync(Me);
         return me is not null && (await users.GetClaimsAsync(me))
             .Any(c => c.Type == FalconClaims.Permission && c.Value == FalconPermissions.ChatModerate);
@@ -370,10 +391,11 @@ public sealed class ChatHub(FalconDbContext db, FileStorage storage, UserManager
     public async Task Delete(long id)
     {
         var message = await VisibleMessageAsync(id, details: false);
-        if (message.UserId != Me && !IsAdmin)
+        if (message.UserId != Me)
         {
-            if (!await CanModerateAsync() || (await ChatQueries.AdminIdsAsync(db)).Contains(message.UserId))
-                throw new HubException("AccessDenied");
+            var admins = await ChatQueries.AdminIdsAsync(db);
+            var allowed = admins.Contains(Me) || (await CanModerateAsync() && !admins.Contains(message.UserId));
+            if (!allowed) throw new HubException("AccessDenied");
         }
 
         await ChatRetention.DeleteAsync(db, storage, [message]);
@@ -381,14 +403,18 @@ public sealed class ChatHub(FalconDbContext db, FileStorage storage, UserManager
     }
 
     /// <summary>
-    /// Auto-delete rules of a room; null switches a rule off. Anyone in the room may change
-    /// them (everyone in it sees the change in the room header).
+    /// Auto-delete rules of a room; null switches a rule off. A rule deletes history at once
+    /// and for good ("keep the last 1" empties the room), so not everyone may change them:
+    /// open rooms - admins and moderators; closed rooms - also their owner.
     /// </summary>
     public async Task SetRetention(int room, int? keepCount, int? keepMinutes)
     {
+        Throttle();
         if (keepCount is < 1 or > MaxKeepCount || keepMinutes is < 1 or > MaxKeepMinutes)
             throw new HubException("RetentionInvalid");
         var r = await db.VisibleRooms(Me).FirstOrDefaultAsync(x => x.Id == room) ?? throw new HubException("NotFound");
+        if ((r.Open || r.OwnerId != Me) && !await CanModerateAsync())
+            throw new HubException("AccessDenied");
 
         r.KeepCount = keepCount;
         r.KeepMinutes = keepMinutes;
@@ -442,6 +468,7 @@ public sealed class ChatHub(FalconDbContext db, FileStorage storage, UserManager
     /// <summary>Creates a closed room with the caller as owner and member. Returns its id.</summary>
     public async Task<int> CreateRoom(string? name, string[]? members)
     {
+        Throttle();
         name = CleanName(name);
         var me = Me;
         if (await db.ChatRooms.CountAsync(r => r.OwnerId == me) >= MaxOwnedRooms)
@@ -475,6 +502,7 @@ public sealed class ChatHub(FalconDbContext db, FileStorage storage, UserManager
 
     public async Task RenameRoom(int room, string? name)
     {
+        Throttle();
         var r = await ManagedRoomAsync(room);
         r.Name = CleanName(name);
         await db.SaveChangesAsync();

@@ -328,7 +328,7 @@ body { background: var(--background-color); }
 .chat-rules .num { width: 5.5em; }
 .chat-rules-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .chat-rules .set-members { display: flex; flex-direction: column; gap: 8px; border-bottom: 1px dashed var(--border); padding-bottom: 8px; }
-.chat-rules .set-members[hidden], .chat-rules-actions[hidden] { display: none; }
+.chat-rules .set-members[hidden], .chat-rules-actions[hidden], .chat-rules [hidden] { display: none; }
 .member-list { display: flex; flex-wrap: wrap; gap: 6px; }
 .member-chip .chip-pad { width: 2px; }
 .chat-rules .room-name, .chat-new-room input { margin: 0; padding: 2px 6px; width: auto; flex: 1 1 10em; max-width: 22em; }

@@ -42,11 +42,15 @@ public sealed class FileCleanupService(IServiceScopeFactory scopes, FileStorage 
         var db = scope.ServiceProvider.GetRequiredService<FalconDbContext>();
         var cutoff = DateTime.UtcNow - MaxAge;
 
-        var stale = await db.Files
-            .Where(f => f.CreatedUtc < cutoff &&
-                        (f.Status == FileStatus.Uploading ||
-                         (f.Scope == FileScope.Chat && f.ChatMessageId == null)))
-            .ToListAsync(ct);
+        var stale = (await db.Files
+                .Where(f => f.CreatedUtc < cutoff &&
+                            (f.Status == FileStatus.Uploading ||
+                             (f.Scope == FileScope.Chat && f.ChatMessageId == null)))
+                .ToListAsync(ct))
+            // A big upload over Tor can run longer than a day: unfinished ones count from their
+            // last received chunk, not from the start (else it is deleted while still uploading).
+            .Where(f => f.Status != FileStatus.Uploading || LastChunkUtc(f) < cutoff)
+            .ToList();
         if (stale.Count == 0) return;
 
         db.Files.RemoveRange(stale);
@@ -54,5 +58,11 @@ public sealed class FileCleanupService(IServiceScopeFactory scopes, FileStorage 
         foreach (var f in stale) storage.DeleteData(f.Id);
 
         logger.LogInformation("File cleanup: removed {Count} unfinished or unsent uploads", stale.Count);
+    }
+
+    private DateTime LastChunkUtc(FileEntry f)
+    {
+        var part = new FileInfo(storage.PartPathFor(f.Id));
+        return part.Exists ? part.LastWriteTimeUtc : f.CreatedUtc;
     }
 }

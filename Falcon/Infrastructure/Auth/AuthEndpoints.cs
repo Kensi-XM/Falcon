@@ -79,6 +79,9 @@ public static partial class AuthEndpoints
                     StatusCodes.Status400BadRequest);
 
             var userName = req.UserName.Trim();
+            // The name is typed by a stranger: no line breaks or other control characters in the
+            // journal (they could fake extra log lines), and not endlessly long.
+            var shownName = new string(userName.Where(c => !char.IsControl(c)).Take(64).ToArray());
             var locked = ApiErrors.Problem("LockedOut", "Too many attempts. Login is temporarily locked.",
                 StatusCodes.Status423Locked);
 
@@ -86,7 +89,7 @@ public static partial class AuthEndpoints
             // While locked the password isn't even checked.
             if (guard.IsLocked(http.Request, userName))
             {
-                log.LogWarning("Locked login attempt for {User} from {Ip}", userName, ip);
+                log.LogWarning("Locked login attempt for {User} from {Ip}", shownName, ip);
                 return locked;
             }
 
@@ -102,7 +105,7 @@ public static partial class AuthEndpoints
                 return locked;
 
             guard.Failed(http.Request, userName);
-            log.LogWarning("Failed login for {User} from {Ip}", userName, ip);
+            log.LogWarning("Failed login for {User} from {Ip}", shownName, ip);
             return ApiErrors.Problem("InvalidCredentials", "Invalid login or password",
                 StatusCodes.Status401Unauthorized);
         })
@@ -126,7 +129,7 @@ public static partial class AuthEndpoints
         // PUT /api/auth/preferences  { "theme": "amber", "language": "ru" }
         // Available to every user, not only the admin.
         auth.MapPut("/preferences", async (PreferencesRequest req, ClaimsPrincipal principal, UserManager<FalconUser> users,
-            IHubContext<ChatHub> chatHub) =>
+            FalconDbContext db, IHubContext<ChatHub> chatHub) =>
         {
             var user = await users.GetUserAsync(principal);
             if (user is null)
@@ -158,8 +161,9 @@ public static partial class AuthEndpoints
 
             var saved = await users.UpdateAsync(user);
             if (!saved.Succeeded) return ApiErrors.Identity(saved);
-            // Everyone in the chat sees the new colour at once.
-            if (nickChanged)
+            // Everyone in the chat sees the new colour at once. Only for chat users: anyone else
+            // would turn up in the chat's people list (invites, @mentions) of every open tab.
+            if (nickChanged && (await ChatQueries.ChatUserIdsAsync(db)).Contains(user.Id))
                 await chatHub.Clients.All.SendAsync("person", new ChatPersonDto(user.UserName!, user.DisplayName, user.NickColor));
             return Results.NoContent();
         })

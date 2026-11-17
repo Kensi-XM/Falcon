@@ -730,6 +730,13 @@ export async function mount(view, ctx) {
     if (await roomAction(() => chat.deleteRoom(state.room))) toggleRules(false);
   }
 
+  // Rules delete history at once and for good, so only some may change them (the server
+  // checks the same): moderators and admins; in a closed room also its owner.
+  const canSetRules = (r) => Boolean(r) && (ctx.me.isAdmin || (ctx.me.perms ?? []).includes('chat.moderate') ||
+    (r.open === false && r.owner === ctx.me.userName));
+  const ruleSave = h('button', { class: 'btn btn-primary', type: 'submit' }, t('chat.rule.save'));
+  const ruleLocked = h('p', { class: 'muted set-hint', hidden: true }, t('chat.rule.locked'));
+
   rules.append(
     h('div', { class: 'set-head' }, '# ', roomTitle, ' — ', ruleState),
     // Each rule: "[x] text" on top, the value under it - reads well on a narrow phone too.
@@ -740,8 +747,9 @@ export async function mount(view, ctx) {
       h('label', { class: 'set-row' }, timeOn, h('span', null, t('chat.rule.deleteAfter'))),
       h('div', { class: 'set-ctrl' }, timeVal, timeUnit)),
     h('p', { class: 'muted set-hint' }, t('chat.rule.explain')),
+    ruleLocked,
     h('div', { class: 'chat-rules-actions' },
-      h('button', { class: 'btn btn-primary', type: 'submit' }, t('chat.rule.save')),
+      ruleSave,
       h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => toggleRules(false) }, t('chat.rule.cancel')),
       ruleNote),
     h('div', { class: 'set-head set-sep' }, `# ${t('chat.media.title')}`),
@@ -777,6 +785,10 @@ export async function mount(view, ctx) {
     timeUnit.value = String(unit);
     timeVal.value = String(min / unit);
     ruleNote.textContent = '';
+    const allowed = canSetRules(r);
+    for (const el of [countOn, countVal, timeOn, timeVal, timeUnit]) el.disabled = !allowed;
+    ruleSave.hidden = !allowed;
+    ruleLocked.hidden = allowed;
   }
 
   async function saveRules(e) {
