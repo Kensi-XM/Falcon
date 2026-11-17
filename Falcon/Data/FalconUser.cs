@@ -24,4 +24,13 @@ public class FalconUser : IdentityUser
     /// not a free colour, so every theme can show it readably. Null = the default colour.
     /// </summary>
     public string? NickColor { get; set; }
+
+    /// <summary>Chat status set by hand: online / away / busy / invisible. Null = detected (ChatPresence).</summary>
+    public string? PresenceMode { get; set; }
+
+    /// <summary>When PresenceMode switches back to detected. Null = until changed.</summary>
+    public DateTime? PresenceUntilUtc { get; set; }
+
+    /// <summary>Last time the user had Falcon open (shown as "last seen").</summary>
+    public DateTime? LastSeenUtc { get; set; }
 }

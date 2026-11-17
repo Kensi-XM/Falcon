@@ -7,7 +7,7 @@
 // The CHAT panel only draws this state and subscribes to changes:
 //   const off = chat.subscribe((event) => ...);
 //   'reset' | 'draft' | 'link' | 'unread' | 'note' | 'rooms' | {type:'message'} | {type:'deleted'}
-//   | {type:'roomJoined', room} | {type:'roomGone', room}
+//   | {type:'roomJoined', room} | {type:'roomGone', room} | {type:'presence', presence}
 //
 // Rooms: 1 = main chat, 2 = private chat (auto-delete), both open to every chat user; more
 // rooms are closed (members only, created by any chat user). The server sends only the rooms
@@ -32,6 +32,7 @@ export const state = {
   moreByRoom: {},           // room id -> true while older messages can still be loaded
   people: {},               // userName -> { displayName, color } (who can use the chat)
   mentionByRoom: {},        // room id -> true when an unread message there mentions me
+  presence: {},             // userName -> { status, mode, until, lastSeen } (ChatPresence.cs)
   link: null,               // 'connecting' | 'online' | 'reconnecting' | 'offline'
   unread: 0,                // all rooms together (menu badge)
   viewing: false,           // CHAT panel is open
@@ -86,10 +87,12 @@ async function connect() {
   hub.on('room', onRoom);
   hub.on('roomGone', onRoomGone);
   hub.on('person', onPerson);
+  hub.on('presence', onPresence);
   hub.onreconnecting(() => { setLink('reconnecting'); log('warn', t('hub.reconnecting', { path: '/hubs/chat' })); });
   hub.onreconnected(() => {
     setLink('online');
     log('ok', t('hub.reconnected', { path: '/hubs/chat' }));
+    reportActivity(true); // a new connection starts as "in use" on the server
     loadHistory(); // fill the gap while we were offline
   });
   hub.onclose(async (err) => {
@@ -107,6 +110,7 @@ async function start() {
     // Hub first, history second: nothing sent in between is lost (duplicates are merged by id).
     await hub.start();
     setLink('online');
+    reportActivity(true);
     log('ok', t('hub.connected', { path: '/hubs/chat' }));
     await loadHistory();
     trySendQueued();
@@ -144,6 +148,8 @@ async function loadHistory() {
     const history = await api('/api/chat/history');
     state.rooms = history.rooms;
     state.people = Object.fromEntries((history.people ?? []).map((p) => [p.userName, p]));
+    state.presence = Object.fromEntries((history.presence ?? []).map((p) => [p.user, p]));
+    emit('presence');
     if (!state.rooms.some((r) => r.id === state.room)) state.room = state.rooms[0]?.id ?? 1;
     // The history brings the newest 100 messages of each room (older ones come page by page
     // when the user scrolls up - loadOlder). For that page the server's list is the truth:
@@ -246,6 +252,63 @@ export const myName = () => me?.userName ?? '';
 function onPerson(p) {
   state.people[p.userName] = p;
   emit({ type: 'person', person: p });
+}
+
+// ---------- presence: who is online (server side: ChatPresence.cs) ----------
+// Having Falcon open at all keeps the chat connection, which the server counts. On top of
+// that this tab tells whether it is in use: visible and touched (mouse, keys, touch, scroll)
+// in the last IDLE_MS. Any tab in use = online, open but unused = away, closed = offline.
+
+const IDLE_MS = 5 * 60 * 1000;
+let lastInput = Date.now();
+let reportedInUse = null;
+let idleTimer = null;
+
+const tabInUse = () => document.visibilityState === 'visible' && Date.now() - lastInput < IDLE_MS;
+
+/** Tells the server when this tab's state changed (force: send even if not). */
+function reportActivity(force = false) {
+  const inUse = tabInUse();
+  clearTimeout(idleTimer);
+  if (inUse) idleTimer = setTimeout(() => reportActivity(), IDLE_MS - (Date.now() - lastInput) + 1000);
+  if (!hub || hub.state !== 'Connected' || (!force && inUse === reportedInUse)) return;
+  reportedInUse = inUse;
+  hub.invoke('Activity', inUse).catch(() => { reportedInUse = null; });
+}
+
+function onInput() {
+  const wasIdle = !tabInUse();
+  lastInput = Date.now();
+  if (wasIdle) reportActivity(); // only the switch from idle matters, not every mouse move
+}
+
+for (const type of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'scroll']) {
+  window.addEventListener(type, onInput, { passive: true, capture: true });
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') lastInput = Date.now(); // coming back counts as input
+  reportActivity();
+});
+
+function onPresence(p) {
+  state.presence[p.user] = p;
+  emit({ type: 'presence', presence: p });
+}
+
+/** Presence of a chat user: { status: 'online'|'away'|'busy'|'offline', mode, until, lastSeen }. */
+export const presenceOf = (user) => state.presence[user] ?? { status: 'offline', mode: 'auto', until: null, lastSeen: null };
+
+/**
+ * My status by hand: 'auto' (detected), 'online' (for `minutes`, then auto again),
+ * 'away', 'busy', 'invisible' (minutes = null: until changed). Errors come back as text.
+ */
+export async function setPresence(mode, minutes = null) {
+  try {
+    await hub.invoke('SetPresence', mode, minutes);
+    return null;
+  } catch (err) {
+    return hubErrorText(err);
+  }
 }
 
 function onDeleted(ids) {

@@ -921,3 +921,18 @@ dialog.img-viewer::backdrop { background: rgb(0 0 0 / .7); }
 
 /* Pictures that open the viewer */
 .chat-att a.att-img, .file-table a.file-img { cursor: zoom-in; }
+
+/* ---------- chat presence: who is online (panels/chat.js, people box) ---------- */
+.presence-dot { font-size: .8em; line-height: 1; }
+.presence-dot.p-online { color: var(--ok); }
+.presence-dot.p-away { color: var(--warn); }
+.presence-dot.p-busy { color: var(--err); }
+.presence-dot.p-offline { color: var(--secondary-color); opacity: .6; }
+.chat-people-btn { white-space: nowrap; }
+.chat-people .people-me { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.chat-people .people-set { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.chat-people .people-list { display: flex; flex-direction: column; gap: 4px; border-top: 1px dashed var(--border); padding-top: 8px; }
+.people-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; }
+.people-row .people-status { margin-left: auto; font-size: .9em; }
+.people-row.p-offline > span:not(.presence-dot):not(.people-status) { opacity: .75; }
+.member-chip .presence-dot { margin-right: 4px; }

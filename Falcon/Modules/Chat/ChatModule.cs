@@ -145,7 +145,8 @@ public record ChatRoomDto(int Id, string Name, int? KeepCount, int? KeepMinutes,
 /// <summary>Someone who can use the chat: for @mentions and the colour of their name.</summary>
 public record ChatPersonDto(string UserName, string? DisplayName, string? Color);
 
-public record ChatHistoryDto(ChatRoomDto[] Rooms, ChatMessageDto[] Messages, ChatPersonDto[] People);
+public record ChatHistoryDto(ChatRoomDto[] Rooms, ChatMessageDto[] Messages, ChatPersonDto[] People,
+    ChatPresenceDto[] Presence);
 
 /// <summary>Messages deleted in one room (sent as "deleted" to that room's members only).</summary>
 public record ChatGone(int Room, long[] Ids);
@@ -234,7 +235,7 @@ public static class ChatHubClients
 /// </summary>
 [FalconHub("chat")]
 public sealed class ChatHub(FalconDbContext db, FileStorage storage, UserManager<FalconUser> users,
-    ChatGroups groups) : Hub
+    ChatGroups groups, ChatPresence presence) : Hub
 {
     public const int MaxLength = 10000; // room for PGP messages; same as MAX_LENGTH in chat.js
     public const int MaxAttachments = 10;
@@ -273,13 +274,50 @@ public sealed class ChatHub(FalconDbContext db, FileStorage storage, UserManager
         // Registered before the rooms are read: a membership change in between re-syncs it.
         groups.Connected(Context.ConnectionId, Me);
         await groups.ApplyAsync(Context.ConnectionId, await db.RoomIdsAsync(Me));
+        await presence.ConnectedAsync(db, Context.ConnectionId, Me);
         await base.OnConnectedAsync();
     }
 
-    public override Task OnDisconnectedAsync(Exception? exception)
+    public override async Task OnDisconnectedAsync(Exception? exception)
     {
         groups.Disconnected(Context.ConnectionId);
-        return base.OnDisconnectedAsync(exception);
+        if (Context.User?.UserId() is { } userId)
+            await presence.DisconnectedAsync(Context.ConnectionId, userId);
+        await base.OnDisconnectedAsync(exception);
+    }
+
+    // ---------- presence (ChatPresence) ----------
+
+    /// <summary>This tab is in use (visible, touched lately) or not. Sent by chat-session.js on changes.</summary>
+    public Task Activity(bool inUse)
+    {
+        // Each change may be broadcast to everyone: a tab flipping it very often is just ignored
+        // for a while (its next report brings the state up to date).
+        using var lease = ActivityLimiter.AttemptAcquire(Context.ConnectionId);
+        return lease.IsAcquired ? presence.ActivityAsync(Context.ConnectionId, Me, inUse) : Task.CompletedTask;
+    }
+
+    private static readonly PartitionedRateLimiter<string> ActivityLimiter =
+        PartitionedRateLimiter.Create<string, string>(id => RateLimitPartition.GetTokenBucketLimiter(id,
+            _ => new TokenBucketRateLimiterOptions
+            {
+                TokenLimit = 20,
+                TokensPerPeriod = 1,
+                ReplenishmentPeriod = TimeSpan.FromSeconds(3),
+                QueueLimit = 0,
+            }));
+
+    /// <summary>
+    /// Status by hand: "auto" (detected), "online" (needs minutes: then back to auto), "away",
+    /// "busy", "invisible" (minutes optional). Errors: PresenceInvalid.
+    /// </summary>
+    public async Task SetPresence(string? mode, int? minutes)
+    {
+        Throttle();
+        if (mode is null || !ChatPresence.Modes.Contains(mode) || minutes is < 1 or > ChatPresence.MaxMinutes ||
+            (mode == "online" && minutes is null))
+            throw new HubException("PresenceInvalid");
+        await presence.SetModeAsync(db, Me, mode, minutes);
     }
 
     /// <param name="replyTo">Id of the message this one answers (same room), or null.</param>
@@ -690,13 +728,15 @@ public sealed class ChatModule : IFalconModule
     {
         services.AddSingleton<ChatGroups>();
         services.AddHostedService<ChatRetentionService>();
+        services.AddSingleton<ChatPresence>();
+        services.AddHostedService<ChatPresenceService>();
     }
 
     public void MapEndpoints(RouteGroupBuilder api)
     {
         // GET /api/chat/history - the caller's rooms and the last 100 messages of each, plus the
         // chat's people (one request: Tor is slow).
-        api.MapGet("/history", async (ClaimsPrincipal me, FalconDbContext db) =>
+        api.MapGet("/history", async (ClaimsPrincipal me, FalconDbContext db, ChatPresence presence) =>
         {
             var rooms = await db.VisibleRooms(me.UserId()!).OrderBy(r => r.Id).ToListAsync();
             var messages = new List<ChatMessageEntity>();
@@ -713,7 +753,8 @@ public sealed class ChatModule : IFalconModule
             return new ChatHistoryDto(
                 await ChatQueries.RoomDtosAsync(db, rooms),
                 messages.OrderBy(m => m.Id).Select(m => ChatMessageDto.From(m, admins)).ToArray(),
-                await ChatQueries.PeopleAsync(db));
+                await ChatQueries.PeopleAsync(db),
+                await presence.SnapshotAsync(db, me.UserId()!));
         });
 
         // GET /api/chat/files/{id}/content[?download=true] - an attachment.

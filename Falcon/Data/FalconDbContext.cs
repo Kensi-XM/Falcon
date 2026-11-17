@@ -27,6 +27,11 @@ public class FalconDbContext(DbContextOptions<FalconDbContext> options)
             u.Property(x => x.Theme).HasMaxLength(32);
             u.Property(x => x.Language).HasMaxLength(8);
             u.Property(x => x.NickColor).HasMaxLength(16);
+            u.Property(x => x.PresenceMode).HasMaxLength(16);
+            // SQLite keeps no time zone: read back as UTC, so browsers get "...Z" and do not
+            // take it for local time ("last seen 3 h ago" right after leaving).
+            u.Property(x => x.PresenceUntilUtc).HasConversion(UtcNullableConverter);
+            u.Property(x => x.LastSeenUtc).HasConversion(UtcNullableConverter);
         });
 
         builder.Entity<FileEntry>(f =>

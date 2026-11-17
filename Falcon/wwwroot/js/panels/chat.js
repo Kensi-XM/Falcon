@@ -599,6 +599,7 @@ export async function mount(view, ctx) {
     newRoomBtn.setAttribute('aria-expanded', String(open));
     if (!open) return;
     toggleRules(false);
+    togglePeople(false);
     newRoomName.value = '';
     newRoomNote.textContent = '';
     newRoomName.focus();
@@ -614,6 +615,123 @@ export async function mount(view, ctx) {
     toggleRules(true); // straight to the members: invite people
     memberPick.focus();
   }
+
+  // ---------- people: who is online (chat-session.js / ChatPresence.cs) ----------
+  // Header button "● 3" (online now) opens the list: everyone with chat access, their status
+  // or "last seen", and my own status: detected (auto) or set by hand for a while.
+  const peopleBtn = h('button', {
+    class: 'btn btn-ghost chat-people-btn', type: 'button', 'aria-expanded': 'false',
+    title: t('chat.people.title'), onclick: () => togglePeople(),
+  });
+  const peopleHead = h('span');
+  const peopleList = h('div', { class: 'people-list' });
+  const myState = h('span', { class: 'muted' });
+  const extendBtn = h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => extendOnline() }, t('chat.people.extend'));
+  const modePick = h('select', { 'aria-label': t('chat.people.my') },
+    ['auto', 'online', 'away', 'busy', 'invisible'].map((m) => h('option', { value: m }, t(`chat.mode.${m}`))));
+  const durationPick = h('select', { 'aria-label': t('chat.people.for') },
+    [10, 30, 60, 240, 1440, 0].map((min) => h('option', { value: String(min) }, min ? fmtMinutes(min) : t('chat.people.untilChanged'))));
+  const peopleNote = h('span', { class: 'muted' });
+  const peopleBox = h('div', { class: 'chat-rules chat-people', hidden: true },
+    h('div', { class: 'set-head' }, '# ', peopleHead),
+    h('div', { class: 'people-me' },
+      h('span', null, `${t('chat.people.my')}: `), myState, extendBtn),
+    h('form', { class: 'people-set', onsubmit: (e) => { e.preventDefault(); applyMode(); } },
+      modePick, durationPick,
+      h('button', { class: 'btn btn-primary', type: 'submit' }, t('chat.people.set')), peopleNote),
+    h('p', { class: 'muted set-hint' }, t('chat.people.hint')),
+    peopleList);
+  // "online" by hand needs a time (it is for when the page cannot be watched); the rest may stay.
+  modePick.addEventListener('change', () => {
+    durationPick.hidden = modePick.value === 'auto';
+    durationPick.options[durationPick.options.length - 1].disabled = modePick.value === 'online';
+    if (modePick.value === 'online' && durationPick.value === '0') durationPick.value = '10';
+  });
+
+  function togglePeople(open = peopleBox.hidden) {
+    peopleBox.hidden = !open;
+    peopleBtn.classList.toggle('active', open);
+    peopleBtn.setAttribute('aria-expanded', String(open));
+    if (!open) return;
+    toggleRules(false);
+    toggleNewRoom(false);
+    const mine = chat.presenceOf(ctx.me.userName);
+    modePick.value = mine.mode;
+    durationPick.value = '10';
+    modePick.dispatchEvent(new Event('change'));
+    peopleNote.textContent = '';
+    renderPeople();
+  }
+
+  const STATUS_ORDER = { online: 0, away: 1, busy: 2, offline: 3 };
+  const dot = (status) => h('span', { class: `presence-dot p-${status}`, title: t(`chat.status.${status}`), 'aria-hidden': 'true' }, '●');
+
+  /** "5 min ago", "3 h ago", or a date for older ones. */
+  function fmtAgo(iso) {
+    const min = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
+    if (min < 1) return t('chat.ago.now');
+    if (min < 60) return t('chat.ago.min', { n: min });
+    if (min < 24 * 60) return t('chat.ago.h', { n: Math.floor(min / 60) });
+    return new Date(iso).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
+  }
+  const minutesLeft = (until) => Math.max(1, Math.ceil((new Date(until).getTime() - Date.now()) / 60000));
+
+  /** What a person's line says after the name. */
+  function statusText(p) {
+    if (p.status === 'offline') return p.lastSeen ? t('chat.people.lastSeen', { ago: fmtAgo(p.lastSeen) }) : t('chat.status.offline');
+    let text = t(`chat.status.${p.status}`);
+    if (p.mode !== 'auto') text += ` · ${t('chat.people.manual')}`;
+    if (p.until) text += ` · ${t('chat.people.left', { time: fmtMinutes(minutesLeft(p.until)) })}`;
+    return text;
+  }
+
+  function renderPeopleBtn() {
+    const online = Object.keys(state.people).filter((u) => chat.presenceOf(u).status === 'online').length;
+    peopleBtn.replaceChildren(dot(online ? 'online' : 'offline'), ` ${online}`);
+    peopleBtn.setAttribute('aria-label', `${t('chat.people.title')}: ${t('chat.people.count', { n: online })}`);
+  }
+
+  function renderPeople() {
+    renderPeopleBtn();
+    if (peopleBox.hidden) return;
+    const people = Object.values(state.people).map((p) => ({ ...p, presence: chat.presenceOf(p.userName) }));
+    const online = people.filter((p) => p.presence.status === 'online').length;
+    peopleHead.textContent = `${t('chat.people.title')} — ${t('chat.people.count', { n: online })}`;
+
+    const mine = chat.presenceOf(ctx.me.userName);
+    myState.replaceChildren(dot(mine.mode === 'invisible' ? 'offline' : mine.status),
+      ` ${mine.mode === 'invisible' ? t('chat.mode.invisible') : statusText(mine)}`);
+    extendBtn.hidden = !(mine.mode === 'online' && mine.until);
+
+    people.sort((a, b) => (STATUS_ORDER[a.presence.status] - STATUS_ORDER[b.presence.status]) ||
+      (new Date(b.presence.lastSeen ?? 0) - new Date(a.presence.lastSeen ?? 0)) ||
+      a.userName.localeCompare(b.userName));
+    peopleList.replaceChildren(...people.map((p) => h('div', { class: `people-row p-${p.presence.status}` },
+      dot(p.presence.status),
+      h('span', { class: nickClass(p.userName), 'data-nick': p.userName }, p.userName),
+      p.displayName && p.displayName !== p.userName ? h('span', { class: 'muted' }, ` (${p.displayName})`) : '',
+      p.userName === ctx.me.userName ? h('span', { class: 'muted' }, ` — ${t('chat.people.me')}`) : '',
+      h('span', { class: 'muted people-status' }, statusText(p.presence)))));
+  }
+
+  async function applyMode() {
+    const mode = modePick.value;
+    const minutes = mode === 'auto' ? null : Number(durationPick.value) || null;
+    peopleNote.textContent = '';
+    const err = await chat.setPresence(mode, minutes);
+    if (err) { peopleNote.textContent = err; peopleNote.className = 'err'; }
+  }
+
+  // "+10 min" on a status set by hand: what is left plus ten.
+  async function extendOnline() {
+    const mine = chat.presenceOf(ctx.me.userName);
+    const left = mine.until ? minutesLeft(mine.until) : 0;
+    const err = await chat.setPresence('online', Math.min(left + 10, 7 * 24 * 60));
+    if (err) { peopleNote.textContent = err; peopleNote.className = 'err'; }
+  }
+
+  // "3 min ago" and "8 min left" age: redraw now and then while the list is open.
+  const peopleTimer = setInterval(() => { if (!peopleBox.hidden) renderPeople(); }, 30000);
 
   function ruleText(r) {
     const parts = [];
@@ -691,6 +809,7 @@ export async function mount(view, ctx) {
     if (memberBox.hidden) return;
     const manage = canManage(r);
     memberList.replaceChildren(...r.members.map((name) => h('span', { class: 'chip member-chip' },
+      dot(chat.presenceOf(name).status),
       h('span', { class: nickClass(name), 'data-nick': name }, name),
       name === r.owner ? h('span', { class: 'muted', title: t('chat.members.owner') }, '★') : '',
       manage && name !== ctx.me.userName
@@ -771,7 +890,7 @@ export async function mount(view, ctx) {
 
   function toggleRules(open = rules.hidden) {
     rules.hidden = !open;
-    if (open) toggleNewRoom(false);
+    if (open) { toggleNewRoom(false); togglePeople(false); }
     gearBtn.classList.toggle('active', open);
     gearBtn.setAttribute('aria-expanded', String(open));
     renderRooms();
@@ -819,8 +938,8 @@ export async function mount(view, ctx) {
   }
   renderMediaBtn();
   const header = card.querySelector('header');
-  header.append(tabs, gearBtn);
-  card.querySelector('.panel-body').prepend(newRoom, rules, ruleLine);
+  header.append(tabs, peopleBtn, gearBtn);
+  card.querySelector('.panel-body').prepend(newRoom, rules, peopleBox, ruleLine);
   view.append(card);
   fitRow(); // the phone layout uses a bigger font - measure again when the window changes
   window.addEventListener('resize', fitRow);
@@ -837,6 +956,7 @@ export async function mount(view, ctx) {
     if (selected) { deselect(); input.focus(); } // back to typing
     else if (!rules.hidden) toggleRules(false);
     else if (!newRoom.hidden) toggleNewRoom(false);
+    else if (!peopleBox.hidden) togglePeople(false);
   };
   document.addEventListener('keydown', onEsc);
 
@@ -1489,7 +1609,11 @@ export async function mount(view, ctx) {
     else if (event?.type === 'edited' && event.message.room === state.room) replaceMessage(event.message);
     else if (event?.type === 'older-loading' && event.room === state.room) renderHistoryTop();
     else if (event?.type === 'older' && event.room === state.room) prependOlder(event.messages);
-    else if (event?.type === 'person') recolor(event.person.userName);
+    else if (event?.type === 'person') { recolor(event.person.userName); renderPeople(); }
+    else if (event === 'presence' || event?.type === 'presence') {
+      renderPeople();
+      if (!rules.hidden) renderMembers(); // the dots next to the members
+    }
     // A queued message went out later: its text is still in the (focused) box - clear it,
     // unless the user has typed something new meanwhile.
     else if (event?.type === 'sent' && !editing && input.value.trim() === event.text) {
@@ -1500,6 +1624,7 @@ export async function mount(view, ctx) {
 
   chat.setViewing(true);
   renderRooms();
+  renderPeople();
   renderAll();
   renderDraft();
   renderNote();
@@ -1507,6 +1632,7 @@ export async function mount(view, ctx) {
 
   return () => {
     off();
+    clearInterval(peopleTimer);
     chat.setViewing(false);
     window.visualViewport?.removeEventListener('resize', onViewport);
     window.removeEventListener('resize', fitRow);

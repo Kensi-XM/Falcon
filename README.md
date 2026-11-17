@@ -13,7 +13,7 @@ cached, so Falcon stays usable even over Tor.
 | Section | What it does | Optional |
 |---|---|---|
 | DASHBOARD | CPU, memory, disk, uptime; quick actions; event log | always on |
-| CHAT | rooms (open and closed), replies, edits, @mentions, formatting and code highlighting, attachments, voice messages, auto-delete rules | yes |
+| CHAT | rooms (open and closed), replies, edits, @mentions, formatting and code highlighting, attachments, voice messages, auto-delete rules, who is online (detected or set by hand for a while) | yes |
 | MUSIC | one playlist of all music sent to the chat, with tags and covers | yes (needs CHAT) |
 | FILES | personal and shared folders; resumable uploads up to 4 GB | yes |
 | LED_CONTROL | a [WLED](https://kno.wled.ge/) LED strip: power, colours, effects, presets | yes |
