@@ -750,3 +750,17 @@ body.np-on { --np-space: 44px; }
   .nowplaying .np-title { max-width: 34%; }
   .nowplaying .vp-speed { display: none; }   /* phones: speed stays in the message itself */
 }
+
+/* Music file with tags in the chat: cover + "Artist — Title" + album · year + player. */
+.music-card { display: flex; gap: 10px; align-items: flex-start; padding: 8px; border: 1px solid var(--border);
+  background: var(--code-bg-color); width: min(460px, 100%); }
+.music-art { position: relative; flex: 0 0 64px; width: 64px; height: 64px; display: grid; place-items: center;
+  background: var(--border); color: var(--secondary-color); font-size: 26px; cursor: default; overflow: hidden; }
+.music-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.music-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.music-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.music-artist { color: var(--accent); }
+.music-sub { font-size: .8em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.music-body .voice-player { width: 100%; margin-top: 4px; border: none; padding: 0; background: none; }
+.nowplaying .np-cover { width: 26px; height: 26px; object-fit: cover; flex: 0 0 26px; }
+.nowplaying .np-cover[hidden] { display: none; }

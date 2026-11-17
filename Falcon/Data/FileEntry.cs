@@ -44,6 +44,9 @@ public class FileEntry
 
     public DateTime CreatedUtc { get; set; }
 
+    /// <summary>Audio files: tags read after the upload (JSON of AudioInfo); null = not read yet.</summary>
+    public string? MediaInfo { get; set; }
+
     /// <summary>Set when a chat attachment has been sent with a message.</summary>
     public long? ChatMessageId { get; set; }
     public ChatMessageEntity? ChatMessage { get; set; }

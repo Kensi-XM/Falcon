@@ -94,6 +94,8 @@ public sealed class FileStorage
 
     public string PathFor(Guid id) => Path.Combine(Root, id.ToString("N"));
     public string PartPathFor(Guid id) => PathFor(id) + ".part";
+    /// <summary>Cover picture taken out of an audio file (AudioTags).</summary>
+    public string CoverPathFor(Guid id) => PathFor(id) + ".cover";
 
     /// <summary>Free space on the disk that holds the storage folder (null if unknown).</summary>
     public long? FreeSpace()
@@ -164,6 +166,21 @@ public sealed class FileStorage
     {
         TryDelete(PathFor(id));
         TryDelete(PartPathFor(id));
+        TryDelete(CoverPathFor(id));
+    }
+
+    /// <summary>The cover picture of an audio file (only the safe image types are ever saved).</summary>
+    public IResult ServeCover(HttpContext http, FileEntry entry)
+    {
+        var info = AudioTags.Parse(entry.MediaInfo);
+        var path = CoverPathFor(entry.Id);
+        if (info?.Cover is null || !File.Exists(path))
+            return Results.NotFound();
+        http.Response.Headers.CacheControl = "private, no-cache";
+        http.Response.Headers.ContentSecurityPolicy = "default-src 'none'";
+        return Results.File(path, info.Cover,
+            lastModified: new DateTimeOffset(entry.CreatedUtc, TimeSpan.Zero),
+            entityTag: new EntityTagHeaderValue($"\"{entry.Id:N}c\""));
     }
 
     private static void TryDelete(string path)

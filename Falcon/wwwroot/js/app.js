@@ -159,8 +159,18 @@ function renderNowPlaying() {
     const time = h('span', { class: 'vp-time muted' });
     const speed = h('button', { class: 'vp-speed', type: 'button', title: t('player.speed'), onclick: () => player.cycleSpeed() });
     const close = h('button', { class: 'chip-x np-close', type: 'button', 'aria-label': t('player.close'), onclick: () => player.close() }, '×');
-    bar.replaceChildren(play, title, track, time, speed, close);
-    npParts = { play, title, fill, time, speed };
+    const cover = h('img', { class: 'np-cover', alt: '', hidden: true });
+    cover.addEventListener('error', () => { cover.hidden = true; });
+    bar.replaceChildren(play, cover, title, track, time, speed, close);
+    npParts = { play, cover, title, fill, time, speed };
+  }
+
+  // Cover of a music file (tags) - small, next to the title.
+  const coverUrl = s.meta?.cover ?? null;
+  if (npParts.cover.dataset.src !== (coverUrl ?? '')) {
+    npParts.cover.dataset.src = coverUrl ?? '';
+    npParts.cover.hidden = !coverUrl;
+    if (coverUrl) npParts.cover.src = coverUrl; else npParts.cover.removeAttribute('src');
   }
 
   const { time: at, duration } = player.position();

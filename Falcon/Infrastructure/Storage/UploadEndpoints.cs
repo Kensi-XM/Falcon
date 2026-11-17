@@ -196,6 +196,8 @@ public static class UploadEndpoints
         File.Move(storage.PartPathFor(id), storage.PathFor(id), overwrite: true);
         entry.Status = FileStatus.Ready;
         entry.CreatedUtc = DateTime.UtcNow;
+        // Music: title, artist, cover, length - read once now (only the header is parsed).
+        if (AudioTags.IsAudio(entry)) AudioTags.Scan(entry, storage);
         await db.SaveChangesAsync();
 
         return Results.Ok(FileDto.From(entry, me));

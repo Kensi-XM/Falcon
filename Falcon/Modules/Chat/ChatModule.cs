@@ -10,10 +10,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Falcon.Modules.Chat;
 
-public record AttachmentDto(Guid Id, string Name, long Size, string ContentType, string Kind)
+/// <param name="Audio">Music tags (title, artist, cover...) of an audio file, see AudioTags.</param>
+public record AttachmentDto(Guid Id, string Name, long Size, string ContentType, string Kind, AudioInfo? Audio)
 {
     public static AttachmentDto From(FileEntry f) =>
-        new(f.Id, f.FileName, f.Size, f.ContentType, FileStorage.KindOf(f.ContentType));
+        new(f.Id, f.FileName, f.Size, f.ContentType, FileStorage.KindOf(f.ContentType), AudioTags.Parse(f.MediaInfo));
 }
 
 /// <summary>A short preview of the message being answered (shown above the reply).</summary>
@@ -330,6 +331,17 @@ public sealed class ChatModule : IFalconModule
                 (entry.ChatMessageId is null && entry.OwnerId != me.UserId()))
                 return Results.NotFound();
             return storage.Serve(http, entry, download == true);
+        });
+
+        // GET /api/chat/files/{id}/cover - the cover picture of a music file (same access rule).
+        api.MapGet("/files/{id:guid}/cover", async (Guid id, HttpContext http,
+            ClaimsPrincipal me, FalconDbContext db, FileStorage storage) =>
+        {
+            var entry = await db.Files.FindAsync(id);
+            if (entry is null || entry.Scope != FileScope.Chat ||
+                (entry.ChatMessageId is null && entry.OwnerId != me.UserId()))
+                return Results.NotFound();
+            return storage.ServeCover(http, entry);
         });
     }
 

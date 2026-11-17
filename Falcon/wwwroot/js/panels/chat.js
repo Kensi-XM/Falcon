@@ -804,8 +804,18 @@ export async function mount(view, ctx) {
     }
     if (a.kind === 'audio') {
       // Any other audio file: the same player (not the browser's own, which differs everywhere).
-      const meta = { title: a.name, subtitle: m ? `${m.user} · ${fmtTime(m.time)}` : '' };
-      return h('div', { class: 'chat-att' }, voicePlayer(url, null, meta).el, caption);
+      // Music with tags gets a card: cover, "Artist — Title", album · year, composer.
+      const tags = a.audio ?? {};
+      const coverUrl = tags.cover ? `/api/chat/files/${a.id}/cover` : null;
+      const name = tags.title ? [tags.artist, tags.title].filter(Boolean).join(' — ') : a.name;
+      const meta = {
+        title: name,
+        subtitle: tags.title ? tags.album ?? m?.user ?? '' : m ? `${m.user} · ${fmtTime(m.time)}` : '',
+        cover: coverUrl,
+      };
+      const player = voicePlayer(url, tags.seconds ?? null, meta);
+      if (!tags.title && !tags.artist && !coverUrl) return h('div', { class: 'chat-att' }, player.el, caption);
+      return h('div', { class: 'chat-att' }, musicCard(a, tags, coverUrl, player.el), caption);
     }
     const lang = textLanguage(a.name);
     if (lang !== undefined && a.size > 0) {
@@ -862,6 +872,34 @@ export async function mount(view, ctx) {
         `✗ ${t('chat.media.retry')}`));
     });
     return view;
+  }
+
+  //  ┌──────┐ Artist — Title
+  //  │cover │ Album · 2019 · composer
+  //  └──────┘ [▶] ━━━━━━━──── 0:00 / 3:41 [1×]
+  // The cover follows the photo autoload rule (Tor): off -> a ♪ square until it is pressed.
+  function musicCard(a, tags, coverUrl, playerEl) {
+    const art = h('div', { class: 'music-art', 'aria-hidden': 'true' }, '♪');
+    const showCover = () => {
+      const img = h('img', { src: coverUrl, alt: '', loading: 'lazy' });
+      img.addEventListener('error', () => img.remove()); // keep the ♪ if it fails
+      art.append(img);
+    };
+    if (coverUrl) {
+      if (autoMedia || shownMedia.has(a.id)) showCover();
+      else art.addEventListener('click', () => { shownMedia.add(a.id); showCover(); }, { once: true });
+    }
+    const line2 = [tags.album, tags.year].filter(Boolean).join(' · ');
+    return h('div', { class: 'music-card' },
+      art,
+      h('div', { class: 'music-body' },
+        h('div', { class: 'music-title' },
+          tags.artist ? h('span', { class: 'music-artist' }, tags.artist) : '',
+          tags.artist && tags.title ? ' — ' : '',
+          h('b', null, tags.title ?? a.name)),
+        line2 ? h('div', { class: 'muted music-sub' }, line2) : '',
+        tags.composer ? h('div', { class: 'muted music-sub' }, `${t('player.composer')}: ${tags.composer}`) : '',
+        playerEl));
   }
 
   function mediaView(a, url, stick, box, caption) {
@@ -999,7 +1037,7 @@ export async function mount(view, ctx) {
       (m.attachments ?? []).map((a) => attachmentView(a, stick, m)));
     el.querySelector('.msg-reply')?.addEventListener('click', () => jumpTo(m.reply.id));
     el.addEventListener('click', (e) => {
-      if (e.target.closest('a, button, video, audio, img, pre, .msg-actions, .msg-reply, .voice-player')) return;
+      if (e.target.closest('a, button, video, audio, img, pre, .msg-actions, .msg-reply, .voice-player, .music-art')) return;
       if (String(window.getSelection?.() ?? '').length) return; // the user is selecting text
       select(el, m);
     });

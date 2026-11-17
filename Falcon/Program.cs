@@ -34,6 +34,7 @@ builder.Services.AddSingleton(new FalconPaths(dataDir));
 builder.Services.Configure<FilesOptions>(builder.Configuration.GetSection(FilesOptions.Section));
 builder.Services.AddSingleton<FileStorage>();
 builder.Services.AddHostedService<FileCleanupService>();
+builder.Services.AddHostedService<AudioScanService>(); // tags of audio uploaded before tags were read
 
 // SQLite database: a single file, no separate DB server - ideal for a 2 GB board.
 builder.Services.AddDbContext<FalconDbContext>(options =>

@@ -146,6 +146,8 @@ function updateMediaSession() {
     title: state.meta?.title ?? '',
     artist: state.meta?.subtitle ?? '',
     album: 'Falcon',
+    // The cover of a music file (from its tags) on the lock screen.
+    artwork: state.meta?.cover ? [{ src: new URL(state.meta.cover, location.href).href }] : [],
   });
 }
 
