@@ -151,6 +151,7 @@ export async function mount(view, ctx) {
   // Enter sends, Shift+Enter starts a new line; the box grows up to a few lines.
   const input = h('textarea', {
     rows: '1', maxlength: String(MAX_LENGTH), autocomplete: 'off', spellcheck: 'false',
+    enterkeyhint: 'send', // the phone keyboard shows "send" on its Enter key
     // Asks the browser not to offer its AI writing help here (Edge Copilot "help me write",
     // Chrome writing suggestions). Browsers may still show it - then it is a browser setting.
     writingsuggestions: 'false',
@@ -249,7 +250,7 @@ export async function mount(view, ctx) {
     if (mentionKey(e)) return;
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
-      form.requestSubmit();
+      submit(); // not form.requestSubmit(): Chrome / Edge on Android hide the keyboard on a form submit
       return;
     }
     // Esc: first cancels editing / the reply; only then (default) leaves the input.
@@ -278,7 +279,13 @@ export async function mount(view, ctx) {
     }
   });
   const fileInput = h('input', { type: 'file', multiple: true, hidden: true });
-  const sendBtn = h('button', { class: 'btn btn-primary', type: 'submit' }, t('chat.send'));
+  const keepFocus = (e) => { if (document.activeElement === input) e.preventDefault(); };
+  // SEND sends directly (no form submit, see Enter above). Pressing it must not take the focus
+  // from the input either: on a phone that hides the keyboard, and it pops up again right after.
+  const sendBtn = h('button', {
+    class: 'btn btn-primary', type: 'button', onclick: () => submit(),
+    onpointerdown: keepFocus, onmousedown: keepFocus, // mousedown too: some phones focus on its (emulated) mousedown
+  }, t('chat.send'));
   const pendingBox = h('div', { class: 'chat-pending' });
   // Above the input: "↳ <user> text… [×]" (reply) or "✎ editing message [×]".
   const composeCtx = h('div', { class: 'chat-compose-ctx', hidden: true });
@@ -1733,14 +1740,23 @@ export async function mount(view, ctx) {
   });
 
   // ---------- send ----------
-  async function onSubmit(e) {
+  function onSubmit(e) { // a real form submit (should not happen any more - kept as a safety net)
     e.preventDefault();
+    submit();
+  }
+
+  async function submit() {
     if (voice.mode !== 'idle') { stopAndSend(); return; } // SEND while recording / listening
+    // Back into the box afterwards only if the cursor was there: on a phone, focusing opens the
+    // keyboard - one closed by hand stays closed.
+    // With a mouse there is no on-screen keyboard: always back to typing, as before.
+    const typing = document.activeElement === input || matchMedia('(hover: hover) and (pointer: fine)').matches;
+    const refocus = () => { if (typing && document.activeElement !== input) input.focus(); };
     if (editing) {
       const err = await chat.editMessage(editing.id, input.value);
       if (err) { chat.say(err, 'err'); return; }
       stopEdit(); // the draft that was typed before comes back
-      input.focus();
+      refocus();
       return;
     }
     if (state.draft.queued) { chat.unqueue(); return; } // pressed again: take the message back
@@ -1748,7 +1764,7 @@ export async function mount(view, ctx) {
     await chat.send();
     if (!state.draft.text) input.value = '';
     fitInput();
-    input.focus();
+    refocus();
   }
 
   // ---------- live updates ----------
