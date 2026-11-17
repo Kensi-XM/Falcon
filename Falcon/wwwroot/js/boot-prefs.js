@@ -10,4 +10,12 @@
   } catch (e) {
     // Storage blocked (e.g. strict privacy mode): the defaults are fine.
   }
+
+  // Installable app (Edge/Chrome: "Install Falcon"): manifest.webmanifest + this service
+  // worker. Only on secure pages (https); Tor Browser has no service workers - nothing changes there.
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () { /* not supported here */ });
+    });
+  }
 })();

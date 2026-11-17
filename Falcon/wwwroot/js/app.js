@@ -187,7 +187,11 @@ function renderNowPlaying() {
     volume.addEventListener('input', () => player.setVolume(Number(volume.value) / 100));
     const titleText = h('span', { class: 'np-title-text' });
     title.append(titleText);
-    bar.replaceChildren(prev, play, next, cover, title, track, time, speed.el, mute, volume, close);
+    // Phones (two rows): 10 s back / forward buttons and a line break before the controls.
+    const back = h('button', { class: 'vp-play np-seek', type: 'button', 'aria-label': t('player.back10'), onclick: () => player.seekBy(-10) }, '↺10');
+    const fwd = h('button', { class: 'vp-play np-seek', type: 'button', 'aria-label': t('player.fwd10'), onclick: () => player.seekBy(10) }, '↻10');
+    const rowBreak = h('span', { class: 'np-break', 'aria-hidden': 'true' });
+    bar.replaceChildren(prev, play, next, back, fwd, cover, title, track, time, speed.el, mute, volume, close, rowBreak);
     npParts = { play, prev, next, cover, title, titleText, fill, time, speed, mute, volume };
   }
 
