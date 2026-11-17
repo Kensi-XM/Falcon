@@ -593,12 +593,12 @@ dialog.help table td:first-child { white-space: nowrap; }
   .sidebar {
     position: fixed;
     top: 0;
-    bottom: 0;
+    height: var(--app-h, 100dvh); /* the VISIBLE height: Edge's bottom bar covers "bottom: 0" and hid the settings */
     left: 0;
     z-index: 30;
     width: min(280px, 85vw);
     overflow-y: auto;
-    padding: 16px 12px calc(16px + env(safe-area-inset-bottom));
+    padding: 16px 12px calc(32px + env(safe-area-inset-bottom)); /* room above the browser's own bottom bar */
     border-right: 1px solid var(--border);
     transform: translateX(-100%);
     transition: transform .2s ease;
@@ -754,11 +754,6 @@ body.np-on { --np-space: 44px; }
 .nowplaying .vp-track { min-width: 40px; }
 .nowplaying .np-close { margin-left: 2px; }
 .voice-player.current { border-color: var(--accent); }
-@media (max-width: 760px) {
-  .nowplaying { margin: 6px 10px 0; gap: 6px; }
-  .nowplaying .np-title { max-width: 34%; }
-  .nowplaying .vp-speed { display: none; }   /* phones: speed stays in the message itself */
-}
 
 /* Music file with tags in the chat: cover + "Artist — Title" + album · year + player. */
 .music-card { display: flex; gap: 10px; align-items: flex-start; padding: 8px; border: 1px solid var(--border);
@@ -808,13 +803,6 @@ body.np-on { --np-space: 44px; }
 .np-volume::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); border: none; }
 .np-volume::-moz-range-track { background: transparent; }
 @media (hover: none) { .nowplaying .np-volume, .nowplaying .np-mute { display: none; } }   /* phones: hardware volume buttons */
-@media (max-width: 760px) {
-  .nowplaying .np-volume, .nowplaying .np-cover { display: none; }
-  .nowplaying .np-title { max-width: none; flex: 1; }
-  .nowplaying .vp-track { flex: 0 0 44px; }   /* the title gets the room */
-  .nowplaying .vp-time { display: none; }
-  .nowplaying .vp-play { min-width: 0; padding: 0 7px; }
-}
 @media (max-width: 760px) { .music-panel { height: calc(var(--app-h, 100dvh) - 72px - var(--np-space, 0px)); min-height: 200px; } }
 /* Top of the chat list: "scroll up for earlier messages" / "the beginning of the chat". */
 .chat-history-top { text-align: center; font-size: .8em; padding: 4px 0 8px; }
@@ -874,3 +862,21 @@ body.np-on { --np-space: 44px; }
 .mention-opt { background: none; border: none; font: inherit; text-align: left; padding: 3px 8px; cursor: pointer; color: var(--font-color);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mention-opt.on, .mention-opt:hover { background: var(--code-bg-color); }
+
+/* Phones: the now-playing bar in two rows, so every button fits (before only ▶ was left):
+     [ title (marquee) ......................... × ]
+     [ ⏮ ▶ ⏭ ↺10 ↻10 ━━━━━━━━━ 0:12 / 0:42  1× ]      (⏮ ⏭ only for a playlist) */
+.nowplaying .np-seek, .nowplaying .np-break { display: none; }
+@media (max-width: 760px) {
+  body.np-on { --np-space: 86px; }
+  .nowplaying { flex-wrap: wrap; height: auto; margin: 6px 10px 0; padding: 5px 6px; gap: 5px 6px; }
+  .nowplaying .np-title { order: -2; flex: 1 1 0; max-width: none; min-width: 0; font-size: .95em; }
+  .nowplaying .np-close { order: -1; }
+  .nowplaying .np-break { display: block; order: -1; flex-basis: 100%; height: 0; }
+  .nowplaying .np-seek { display: inline-block; }
+  .nowplaying .np-volume, .nowplaying .np-cover, .nowplaying .np-mute { display: none; }
+  .nowplaying .vp-track { flex: 1 1 50px; min-width: 40px; }
+  .nowplaying .vp-play { min-width: 0; padding: 3px 9px; }
+  .nowplaying .np-seek { padding: 3px 6px; font-size: .8em; }
+  .nowplaying .vp-time { font-size: .75em; }
+}
