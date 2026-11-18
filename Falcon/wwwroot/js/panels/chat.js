@@ -1439,9 +1439,9 @@ export async function mount(view, ctx) {
     }
     if (a.kind === 'audio' && isVoice(a.name)) {
       // A voice message: the player plus a small download link instead of the long name.
-      // The "now playing" bar shows "🎤 <user> · 21:05".
+      // The "now playing" bar shows "<user> · voice · 21:05".
       // The same meta as chat-session's auto-play of the next voice message.
-      const meta = m ? chat.voiceMeta(m, a) : { title: '🎤' };
+      const meta = m ? chat.voiceMeta(m, a) : { title: t('chat.voice.tag') };
       return h('div', { class: 'chat-att' }, voicePlayer(url, voiceSeconds(a.name), meta).el,
         h('a', { class: 'att-caption voice-dl', href: url + '?download=true', download: a.name, title: a.name },
           `⬇ ${fmtBytes(a.size)}`));
@@ -1893,7 +1893,7 @@ export async function mount(view, ctx) {
   function renderDraft() {
     const items = state.draft.attachments;
     for (const item of chips.keys()) if (!items.includes(item)) chips.delete(item);
-    // Voice messages still uploading: "🎤 VOICE 0:07 42% ×" (they go out by themselves).
+    // Voice messages still uploading: "VOICE 0:07 42% ×" (they go out by themselves).
     const voices = state.voices.filter((v) => v.room === state.room).map((v) => h('span', { class: 'chip voice-chip' },
       `${t('chat.voice.sending')} ${fmtDuration(voiceSeconds(v.item.file.name) ?? 0)} `,
       h('span', { class: 'muted' }, `${Math.round(v.item.progress * 100)}%`),

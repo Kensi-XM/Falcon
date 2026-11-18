@@ -168,7 +168,7 @@ function renderTitle() {
 
 // ---------- now playing ----------
 // Audio started in the chat keeps playing in any section (player.js). This bar under the top
-// line shows it:  [❚❚] 🎤 kensi · 21:05  ━━━━──── 0:12 / 0:42 [1.5×] [✕]
+// line shows it:  [❚❚] kensi · voice · 21:05  ━━━━──── 0:12 / 0:42 [1.5×] [✕]
 // The title opens the section it came from.
 
 let npParts = null;

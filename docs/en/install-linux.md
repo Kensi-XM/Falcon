@@ -131,8 +131,7 @@ Voice messages from phone recorder apps (Tor Browser cannot record) are made sma
 server when ffmpeg is installed:
 
 ```bash
-sudo apt install ffmpeg          # Fedora: sudo dnf install ffmpeg-free
-sudo systemctl restart falcon
+sudo apt install ffmpeg          # Fedora: sudo dnf install ffmpeg-free; no restart needed
 ```
 
 Details: [configuration.md](configuration.md#voice-message-compression-optional).

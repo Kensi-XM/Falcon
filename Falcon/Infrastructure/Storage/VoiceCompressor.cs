@@ -12,7 +12,7 @@ namespace Falcon.Infrastructure.Storage;
 /// Optional: without ffmpeg (Falcon:Voice:Ffmpeg, default "ffmpeg" from PATH) files stay as
 /// they are. ffmpeg reads untrusted files, so it gets only a local path (no network protocols),
 /// audio containers only, a size limit and a time limit, and runs inside the service's own
-/// sandbox. ffmpeg is looked for once, at the first use: installed later = restart Falcon.
+/// sandbox. ffmpeg installed while Falcon runs is found within a minute (see Available).
 /// </summary>
 public sealed class VoiceCompressor
 {
@@ -33,30 +33,51 @@ public sealed class VoiceCompressor
 
     private readonly string _ffmpeg;
     private readonly ILogger<VoiceCompressor> _logger;
-    private readonly Lazy<bool> _available;
+    private readonly object _probeLock = new();
+    private bool? _available;          // null = not looked yet
+    private DateTime _probedUtc;
+    private static readonly TimeSpan ProbeAgain = TimeSpan.FromMinutes(1);
 
     public VoiceCompressor(IConfiguration configuration, ILogger<VoiceCompressor> logger)
     {
         _ffmpeg = configuration["Falcon:Voice:Ffmpeg"] is { Length: > 0 } path ? path : "ffmpeg";
         _logger = logger;
-        _available = new Lazy<bool>(Probe);
     }
 
-    /// <summary>ffmpeg is there and has the Opus encoder.</summary>
-    public bool Available => _available.Value;
+    /// <summary>
+    /// ffmpeg is there and has the Opus encoder. Found = remembered; not found = looked for again
+    /// a minute later, so ffmpeg installed while Falcon runs is picked up without a restart (and
+    /// one that disappears later only makes compression fail softly: files stay as they are).
+    /// </summary>
+    public bool Available
+    {
+        get
+        {
+            lock (_probeLock)
+            {
+                if (_available is true || (_available is false && DateTime.UtcNow - _probedUtc < ProbeAgain))
+                    return _available.Value;
+                var wasOff = _available is false;
+                _available = Probe(logMissing: !wasOff); // "not found" is logged once, not every minute
+                _probedUtc = DateTime.UtcNow;
+                return _available.Value;
+            }
+        }
+    }
 
-    private bool Probe()
+    private bool Probe(bool logMissing)
     {
         try
         {
             var (code, output) = Run(["-hide_banner", "-encoders"], TimeSpan.FromSeconds(10));
             var ok = code == 0 && output.Contains("libopus");
-            _logger.LogInformation(ok ? "Voice compression: ffmpeg with Opus found" : "Voice compression off: ffmpeg has no libopus");
+            if (ok) _logger.LogInformation("Voice compression: ffmpeg with Opus found");
+            else if (logMissing) _logger.LogInformation("Voice compression off: ffmpeg has no libopus");
             return ok;
         }
         catch (Exception ex)
         {
-            _logger.LogInformation("Voice compression off: ffmpeg not found ({Message})", ex.Message);
+            if (logMissing) _logger.LogInformation("Voice compression off: ffmpeg not found ({Message})", ex.Message);
             return false;
         }
     }

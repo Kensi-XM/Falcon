@@ -179,8 +179,8 @@ push-сервисам (Google, Microsoft, Mozilla, Apple), поэтому сер
 |---|---|---|
 | `Falcon:Voice:Ffmpeg` | `ffmpeg` (из `PATH`) | полный путь к ffmpeg, если он в другом месте |
 
-Установите его и перезапустите Falcon (ffmpeg ищется один раз: при первом голосовом или при
-открытии настроек чата → ГОЛОС; нашёлся ли он, видно в журнале):
+Установите его; перезапуск не нужен: Falcon ищет ffmpeg при первом голосовом (или при
+открытии настроек чата → ГОЛОС), а пока его нет - снова через минуту. Когда найдёт, напишет в журнал.
 
 - Debian / Ubuntu / Raspberry Pi OS / Armbian: `sudo apt install ffmpeg`; Fedora: `sudo dnf
   install ffmpeg-free`.

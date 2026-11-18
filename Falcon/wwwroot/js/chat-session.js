@@ -622,11 +622,11 @@ export function sendVoice(file, { kbps = 0 } = {}) {
 
 export const voiceUrl = (a) => `/api/chat/files/${a.id}/content`;
 
-/** Player info of a voice message: "🎤 user · 21:05" in the bar; voice = where it is in the chat. */
+/** Player info of a voice message: "user · voice · 21:05" in the bar; voice = where it is in the chat. */
 export function voiceMeta(m, a) {
   return {
-    title: `🎤 ${m.user}`,
-    subtitle: fmtTime(m.time),
+    title: m.user,
+    subtitle: `${t('chat.voice.tag')} · ${fmtTime(m.time)}`,
     seconds: voiceSeconds(a.name),
     section: 'chat',
     voice: { room: m.room, id: m.id },

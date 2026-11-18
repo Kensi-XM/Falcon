@@ -176,8 +176,8 @@ everything works, the files just stay as they are.
 |---|---|---|
 | `Falcon:Voice:Ffmpeg` | `ffmpeg` (from `PATH`) | full path to ffmpeg, if it is somewhere else |
 
-Install it, then restart Falcon (ffmpeg is looked for once, at the first voice message or
-when chat settings → VOICE is opened; the log says whether it was found):
+Install it; no restart needed: Falcon looks for ffmpeg at the first voice message (or when
+chat settings → VOICE is opened) and, while it is missing, again a minute later. The log says when it is found.
 
 - Debian / Ubuntu / Raspberry Pi OS / Armbian: `sudo apt install ffmpeg`; Fedora: `sudo dnf
   install ffmpeg-free`.

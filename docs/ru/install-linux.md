@@ -132,8 +132,7 @@ sudo rm -rf /var/lib/falcon /etc/falcon && sudo userdel falcon   # всё пол
 если установлен ffmpeg:
 
 ```bash
-sudo apt install ffmpeg          # Fedora: sudo dnf install ffmpeg-free
-sudo systemctl restart falcon
+sudo apt install ffmpeg          # Fedora: sudo dnf install ffmpeg-free; перезапуск не нужен
 ```
 
 Подробнее: [настройки](configuration.md#сжатие-голосовых-необязательно).
