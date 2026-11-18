@@ -172,6 +172,7 @@ function renderTitle() {
 // The title opens the section it came from.
 
 let npParts = null;
+let npHideTimer = 0;
 
 // A title longer than its place scrolls slowly to its end and back (a marquee); a short one
 // stands still. Measured again when the title or the window size changes.
@@ -193,8 +194,14 @@ function renderNowPlaying() {
   const bar = $('nowplaying');
   const s = player.state;
   document.body.classList.toggle('np-on', Boolean(s.src));
-  bar.hidden = !s.src;
-  if (!s.src) return;
+  if (!s.src) {
+    // Closing: keep the bar's content while its slot slides shut (CSS --np-space), then hide it.
+    clearTimeout(npHideTimer);
+    if (!bar.hidden) npHideTimer = setTimeout(() => { if (!player.state.src) bar.hidden = true; }, 260);
+    return;
+  }
+  clearTimeout(npHideTimer);
+  bar.hidden = false;
 
   if (!npParts) {
     const play = h('button', { class: 'vp-play', type: 'button', 'aria-label': t('player.play'), onclick: () => player.toggle() });

@@ -1275,6 +1275,29 @@ export async function mount(view, ctx) {
   const nearBottom = () => list.scrollHeight - list.scrollTop - list.clientHeight < 80;
   const toBottom = () => { list.scrollTop = list.scrollHeight; };
 
+  // The list gets shorter / taller when the player bar slides in or out, the phone keyboard
+  // opens, the window is resized: keep the bottom edge where it was, so the newest message
+  // stays in place instead of the whole chat jumping (browsers keep the top edge instead).
+  // Runs after layout and before paint - every frame of the bar's animation, without flicker.
+  // Heights are fractional while the bar animates and scrollTop gets rounded, so the wanted
+  // position is kept as a fraction too (otherwise a pixel or two is lost on every frame).
+  let listHeight = 0;
+  let wantTop = null; // where we put scrollTop last (null = the user scrolled since)
+  const listResize = new ResizeObserver(([entry]) => {
+    const height = entry.contentRect.height;
+    if (listHeight > 0 && height > 0 && height !== listHeight &&
+        list.scrollHeight - list.scrollTop - listHeight < 2) {
+      list.scrollTop = list.scrollHeight; // was at the very bottom: stay there exactly
+      wantTop = null;
+    } else if (listHeight > 0 && height > 0 && height !== listHeight) {
+      const from = wantTop !== null && Math.abs(wantTop - list.scrollTop) < 1.5 ? wantTop : list.scrollTop;
+      wantTop = Math.max(0, from + listHeight - height);
+      list.scrollTop = wantTop;
+    }
+    listHeight = height;
+  });
+  listResize.observe(list);
+
   // Message text: armored blocks (-----BEGIN PGP MESSAGE----- ... -----END ...-----) become
   // a monospace box with a COPY button, the rest keeps its line breaks and gets clickable links.
   // Code blocks (```) are cut out first - a PGP block or ** inside them stays as typed.
@@ -2020,6 +2043,7 @@ export async function mount(view, ctx) {
     clearInterval(peopleTimer);
     chat.setViewing(false);
     window.visualViewport?.removeEventListener('resize', onViewport);
+    listResize.disconnect();
     window.removeEventListener('resize', fitRow);
     document.removeEventListener('keydown', onEsc);
     document.removeEventListener('keydown', onVoiceKey, true);
