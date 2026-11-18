@@ -174,6 +174,8 @@ function renderTitle() {
 
 let npParts = null;
 let npHideTimer = 0;
+let npSlideTimer = 0;
+let npDrag = null; // the progress line is being dragged: where the finger / mouse is (0..1)
 
 // A title longer than its place scrolls slowly to its end and back (a marquee); a short one
 // stands still. Measured again when the title or the window size changes.
@@ -194,6 +196,12 @@ window.addEventListener('resize', fitMarquee);
 function renderNowPlaying() {
   const bar = $('nowplaying');
   const s = player.state;
+  if (document.body.classList.contains('np-on') !== Boolean(s.src)) {
+    // The slot clips the bar only while it slides (falcon.css), then lets menus hang out of it.
+    document.body.classList.add('np-sliding');
+    clearTimeout(npSlideTimer);
+    npSlideTimer = setTimeout(() => document.body.classList.remove('np-sliding'), 300);
+  }
   document.body.classList.toggle('np-on', Boolean(s.src));
   if (!s.src) {
     // Closing: keep the bar's content while its slot slides shut (CSS --np-space), then hide it.
@@ -212,17 +220,33 @@ function renderNowPlaying() {
     } });
     const fill = h('i');
     const track = h('div', { class: 'vp-track', role: 'slider', 'aria-label': t('player.seek') }, fill);
-    // Tap or drag along the line (a finger on a phone moves it like a slider).
-    const seekTo = (e) => {
+    // Tap or drag along the line (a finger on a phone moves it like a slider). While dragging only
+    // the line moves; the audio jumps once, on release - every jump is a new download request,
+    // which over Tor would mean dozens of them for one drag.
+    const fractionAt = (e) => {
       const r = track.getBoundingClientRect();
-      player.seekFraction((e.clientX - r.left) / r.width);
+      return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
     };
     track.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
-      track.setPointerCapture(e.pointerId);
-      seekTo(e);
+      try { track.setPointerCapture(e.pointerId); } catch { /* moves still arrive while over the line */ }
+      npDrag = fractionAt(e);
+      fill.style.width = `${npDrag * 100}%`;
     });
-    track.addEventListener('pointermove', (e) => { if (track.hasPointerCapture(e.pointerId)) seekTo(e); });
+    track.addEventListener('pointermove', (e) => {
+      if (npDrag === null) return;
+      npDrag = fractionAt(e);
+      fill.style.width = `${npDrag * 100}%`;
+    });
+    track.addEventListener('pointerup', (e) => {
+      if (npDrag === null) return;
+      const at = fractionAt(e);
+      npDrag = null;
+      player.seekFraction(at);
+    });
+    track.addEventListener('pointercancel', () => { npDrag = null; renderNowPlaying(); });
+    // Released outside the line without a pointerup on it: apply where it was dragged to.
+    track.addEventListener('lostpointercapture', () => { if (npDrag !== null) { const at = npDrag; npDrag = null; player.seekFraction(at); } });
     const time = h('span', { class: 'vp-time muted' });
     const speed = speedButton(t);
     const close = h('button', { class: 'chip-x np-close', type: 'button', 'aria-label': t('player.close'), onclick: () => player.close() }, '×');
@@ -272,7 +296,7 @@ function renderNowPlaying() {
     fitMarquee();
   }
   npParts.title.title = s.meta?.section ? t('player.open') : '';
-  npParts.fill.style.width = duration ? `${Math.min(100, (at / duration) * 100)}%` : '0%';
+  if (npDrag === null) npParts.fill.style.width = duration ? `${Math.min(100, (at / duration) * 100)}%` : '0%'; // not while dragged
   npParts.time.textContent = s.error ? `✗ ${t('chat.media.retry')}`
     : `${fmtDuration(at)}${duration ? ` / ${fmtDuration(Math.round(duration))}` : ''}`;
   npParts.speed.update();

@@ -774,7 +774,9 @@ body.np-on { --np-space: 44px; }
    place (chat.js, ResizeObserver). Browsers without @property just switch at once. */
 @property --np-space { syntax: '<length>'; inherits: true; initial-value: 0px; }
 body { transition: --np-space .22s ease-out; }
-.np-slot { height: var(--np-space, 0px); overflow: hidden; }
+/* Clipped only while it slides: once open, the speed menu (it drops below the bar) must not be cut off. */
+.np-slot { position: relative; z-index: 5; height: var(--np-space, 0px); }
+body.np-sliding .np-slot { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { body { transition: none; } }
 .nowplaying { display: flex; align-items: center; gap: 8px; height: 36px; margin: 8px 20px 0; padding: 0 8px;
   border: 1px solid var(--border); border-left: 2px solid var(--accent); background: var(--block-background-color); }

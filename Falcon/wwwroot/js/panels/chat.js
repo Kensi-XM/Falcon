@@ -675,7 +675,9 @@ export async function mount(view, ctx) {
     const s = getComputedStyle(el);
     const space = el.offsetHeight + parseFloat(s.marginTop) + parseFloat(s.marginBottom);
     el.hidden = true;
-    const ghost = h('div', { 'aria-hidden': 'true', style: `height: ${space}px; flex: none;` });
+    const ghost = h('div', { 'aria-hidden': 'true' });
+    ghost.style.height = `${space}px`; // CSSOM, not a style attribute: works under a strict CSP too
+    ghost.style.flex = 'none';
     el.before(ghost);
     ghost.animate([{ height: `${space}px` }, { height: '0px' }], { duration: SLIDE_MS, easing: 'ease-in' })
       .finished.catch(() => {}).then(() => ghost.remove());
