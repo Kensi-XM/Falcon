@@ -310,6 +310,9 @@ body { background: var(--background-color); }
 .bar-tools:empty { display: none; }
 body.bar-tools-on .topbar .path { flex: none; }
 .chat-bar { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+/* "● N" sits on the right, next to ⚙ (rooms and "+" on the left). */
+.chat-bar .chat-people-btn { margin-left: auto; }
+.chat-bar .chat-gear { margin-left: 0; }
 
 .chat-rooms { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 /* Every button of the bar the same height (room tabs, "+", "● 3", gear). */

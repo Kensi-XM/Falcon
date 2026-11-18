@@ -646,8 +646,43 @@ export async function mount(view, ctx) {
       h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => toggleNewRoom(false) }, t('chat.rule.cancel')),
       newRoomNote));
 
+  // The boxes above the messages (settings, people, new room) slide open and shut instead of
+  // popping: the list below shrinks / grows a little every frame and keeps its bottom edge in
+  // place (listResize), so the input row and the newest message never move.
+  // Opening: the box grows from nothing. Closing: it is hidden at once (so ".hidden" stays the
+  // true state for the rest of the code) and an empty stand-in of its size shrinks away.
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const SLIDE_MS = 200;
+  const FLAT = { height: '0px', paddingTop: '0px', paddingBottom: '0px', marginTop: '0px', marginBottom: '0px',
+    borderTopWidth: '0px', borderBottomWidth: '0px', opacity: 0 };
+  function slideBox(el, open) {
+    if (open === !el.hidden) return;
+    if (reduceMotion.matches || !el.isConnected) { el.hidden = !open; return; }
+    if (open) {
+      el.hidden = false;
+      // Measured once the caller has filled the box (same task, before the next paint).
+      queueMicrotask(() => {
+        if (el.hidden) return;
+        const s = getComputedStyle(el);
+        const full = { height: s.height, paddingTop: s.paddingTop, paddingBottom: s.paddingBottom, marginTop: s.marginTop,
+          marginBottom: s.marginBottom, borderTopWidth: s.borderTopWidth, borderBottomWidth: s.borderBottomWidth, opacity: 1 };
+        el.style.overflow = 'hidden';
+        el.animate([FLAT, full], { duration: SLIDE_MS, easing: 'ease-out' })
+          .finished.catch(() => {}).then(() => { el.style.overflow = ''; });
+      });
+      return;
+    }
+    const s = getComputedStyle(el);
+    const space = el.offsetHeight + parseFloat(s.marginTop) + parseFloat(s.marginBottom);
+    el.hidden = true;
+    const ghost = h('div', { 'aria-hidden': 'true', style: `height: ${space}px; flex: none;` });
+    el.before(ghost);
+    ghost.animate([{ height: `${space}px` }, { height: '0px' }], { duration: SLIDE_MS, easing: 'ease-in' })
+      .finished.catch(() => {}).then(() => ghost.remove());
+  }
+
   function toggleNewRoom(open = newRoom.hidden) {
-    newRoom.hidden = !open;
+    slideBox(newRoom, open);
     newRoomBtn.classList.toggle('active', open);
     newRoomBtn.setAttribute('aria-expanded', String(open));
     if (!open) return;
@@ -705,7 +740,7 @@ export async function mount(view, ctx) {
   });
 
   function togglePeople(open = peopleBox.hidden) {
-    peopleBox.hidden = !open;
+    slideBox(peopleBox, open);
     peopleBtn.classList.toggle('active', open);
     peopleBtn.setAttribute('aria-expanded', String(open));
     if (!open) return;
@@ -1164,8 +1199,8 @@ export async function mount(view, ctx) {
   showSetTab('room');
 
   function toggleRules(open = rules.hidden, tab = null) {
-    rules.hidden = !open;
-    if (open) showSetTab(tab ?? setTab);
+    if (open) showSetTab(tab ?? setTab); // the right tab before measuring its height
+    slideBox(rules, open);
     if (open) { toggleNewRoom(false); togglePeople(false); }
     gearBtn.classList.toggle('active', open);
     gearBtn.setAttribute('aria-expanded', String(open));
@@ -1289,20 +1324,29 @@ export async function mount(view, ctx) {
   // Runs after layout and before paint - every frame of the bar's animation, without flicker.
   // Heights are fractional while the bar animates and scrollTop gets rounded, so the wanted
   // position is kept as a fraction too (otherwise a pixel or two is lost on every frame).
+  // "At the very bottom" is remembered from before the change: by the time the observer runs,
+  // a list that grew has already had its scrollTop cut down by the browser, which looks like
+  // "scrolled up" and used to push the newest message a little lower on every frame.
   let listHeight = 0;
   let wantTop = null; // where we put scrollTop last (null = the user scrolled since)
+  let atBottom = false;
+  const checkBottom = () => { atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 2; };
+  list.addEventListener('scroll', checkBottom, { passive: true });
   const listResize = new ResizeObserver(([entry]) => {
     const height = entry.contentRect.height;
-    if (listHeight > 0 && height > 0 && height !== listHeight &&
-        list.scrollHeight - list.scrollTop - listHeight < 2) {
-      list.scrollTop = list.scrollHeight; // was at the very bottom: stay there exactly
-      wantTop = null;
-    } else if (listHeight > 0 && height > 0 && height !== listHeight) {
-      const from = wantTop !== null && Math.abs(wantTop - list.scrollTop) < 1.5 ? wantTop : list.scrollTop;
-      wantTop = Math.max(0, from + listHeight - height);
-      list.scrollTop = wantTop;
+    if (listHeight > 0 && height > 0 && height !== listHeight) {
+      // A grown list already pinned to its end by the browser counts as "at the bottom" too.
+      if (atBottom || (height > listHeight && list.scrollHeight - list.scrollTop - height < 1)) {
+        list.scrollTop = list.scrollHeight; // was at the very bottom: stay there exactly
+        wantTop = null;
+      } else {
+        const from = wantTop !== null && Math.abs(wantTop - list.scrollTop) < 1.5 ? wantTop : list.scrollTop;
+        wantTop = Math.max(0, from + listHeight - height);
+        list.scrollTop = wantTop;
+      }
     }
     listHeight = height;
+    checkBottom();
   });
   listResize.observe(list);
 
