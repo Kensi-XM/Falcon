@@ -123,3 +123,15 @@ AIR_MONITOR работает с Bluetooth хоста (BlueZ) через D-Bus и
 
 Политика D-Bus в BlueZ должна разрешать пользователю контейнера (uid 1654) обращаться к
 `org.bluez`; проще запускать Falcon прямо на хосте ([install-linux.md](install-linux.md)).
+
+## Сжатие голосовых
+
+В образе нет ffmpeg (он добавил бы ~100 МБ), поэтому голосовые из диктофона телефона остаются
+как есть. Чтобы они становились маленькими, добавьте строку в `Dockerfile` перед `USER app` и
+соберите образ сами (см. выше):
+
+```dockerfile
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+```
+
+Подробнее: [настройки](configuration.md#сжатие-голосовых-необязательно).

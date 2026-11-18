@@ -124,3 +124,15 @@ Needs Bluetooth with BlueZ (`bluetoothctl` works). Find the sensor's address wit
 `bluetoothctl devices` (Qingping air monitors), then
 `sudo bash install.sh --modules chat,music,files,air --air-mac CC:B5:D1:00:00:00`.
 The service joins the `bluetooth` group to talk to BlueZ.
+
+## Voice message compression (optional)
+
+Voice messages from phone recorder apps (Tor Browser cannot record) are made small on the
+server when ffmpeg is installed:
+
+```bash
+sudo apt install ffmpeg          # Fedora: sudo dnf install ffmpeg-free
+sudo systemctl restart falcon
+```
+
+Details: [configuration.md](configuration.md#voice-message-compression-optional).

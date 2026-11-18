@@ -115,3 +115,21 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
 сообщения и установку приложения. На Windows поставьте перед Falcon обратный прокси с
 сертификатом (например, [Caddy](https://caddyserver.com/), см.
 [настройки](configuration.md#за-обратным-прокси)) или используйте туннель, например Tailscale.
+
+## Сжатие голосовых
+
+Необязательно: голосовые из диктофона телефона сервер делает маленькими с помощью ffmpeg.
+Служба работает под своей учётной записью, которая не видит ни ваш `PATH`, ни папку вашего
+профиля, поэтому положите `ffmpeg.exe` туда, где его могут читать все (PowerShell от имени
+администратора):
+
+```powershell
+winget install Gyan.FFmpeg
+New-Item -ItemType Directory -Force 'C:\Program Files\ffmpeg' | Out-Null
+Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Recurse -Filter ffmpeg.exe |
+  Select-Object -First 1 | Copy-Item -Destination 'C:\Program Files\ffmpeg\ffmpeg.exe'
+```
+
+Затем добавьте `"Voice": { "Ffmpeg": "C:\Program Files\ffmpeg\ffmpeg.exe" }` в раздел
+`"Falcon"` файла `appsettings.Production.json` ([Изменить настройки](#изменить-настройки)) и
+выполните `Restart-Service Falcon`. Подробнее: [настройки](configuration.md#сжатие-голосовых-необязательно).

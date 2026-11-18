@@ -11,13 +11,25 @@ namespace Falcon.Infrastructure.Storage;
 ///
 /// Optional: without ffmpeg (Falcon:Voice:Ffmpeg, default "ffmpeg" from PATH) files stay as
 /// they are. ffmpeg reads untrusted files, so it gets only a local path (no network protocols),
-/// a size limit and a time limit, and runs inside the service's own sandbox.
+/// audio containers only, a size limit and a time limit, and runs inside the service's own
+/// sandbox. ffmpeg is looked for once, at the first use: installed later = restart Falcon.
 /// </summary>
 public sealed class VoiceCompressor
 {
     public static readonly int[] Bitrates = [16, 24, 32, 48];
-    private const long MaxInputBytes = 100L * 1024 * 1024;
-    private static readonly TimeSpan Timeout = TimeSpan.FromMinutes(2);
+
+    // The upload's "complete" request waits for the result, and Cloudflare drops a request after
+    // 100 s. A 2 GB board (4 cores) needs ~3.5 s per minute of speech, so: one file at a time,
+    // at most 15 s in the queue plus 75 s of work - about 20 minutes of a 128 kbit/s recording
+    // (40 MB covers that). Longer or queued too long: the file is kept as it is.
+    private const long MaxInputBytes = 40L * 1024 * 1024;
+    private static readonly TimeSpan QueueWait = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(75);
+    private readonly SemaphoreSlim _oneAtATime = new(1, 1);
+
+    // Containers a recorder app or a browser produces. Anything else (HLS / concat playlists,
+    // which could make ffmpeg read other local files, image formats...) is refused.
+    private const string InputFormats = "mov,mp4,ogg,matroska,mp3,wav,aac,flac,amr";
 
     private readonly string _ffmpeg;
     private readonly ILogger<VoiceCompressor> _logger;
@@ -56,6 +68,11 @@ public sealed class VoiceCompressor
     public async Task<bool> CompressAsync(FileEntry entry, FileStorage storage, int kbps)
     {
         if (!Available || !Bitrates.Contains(kbps) || entry.Size > MaxInputBytes) return false;
+        if (!await _oneAtATime.WaitAsync(QueueWait))
+        {
+            _logger.LogInformation("Voice {File} kept as it is: other voice messages are being compressed", entry.FileName);
+            return false;
+        }
         var input = storage.PathFor(entry.Id);
         var output = input + ".voice.tmp";
         try
@@ -64,6 +81,7 @@ public sealed class VoiceCompressor
             [
                 "-nostdin", "-hide_banner", "-loglevel", "error",
                 "-protocol_whitelist", "file",          // a local file only - no network
+                "-format_whitelist", InputFormats,      // audio containers only - no playlists
                 "-i", input,
                 "-vn", "-sn", "-dn", "-map_metadata", "-1", // sound only, no tags
                 "-ac", "1",                             // mono: speech
@@ -92,6 +110,7 @@ public sealed class VoiceCompressor
         finally
         {
             try { File.Delete(output); } catch (IOException) { /* gone already */ }
+            _oneAtATime.Release();
         }
     }
 

@@ -115,3 +115,20 @@ voice messages or installing the app. On Windows, put a reverse proxy with a cer
 front (e.g. [Caddy](https://caddyserver.com/), see
 [configuration.md](configuration.md#behind-a-reverse-proxy)) or use a tunnel such as
 Tailscale.
+
+## Voice message compression
+
+Optional: voice messages from phone recorder apps are made small on the server with ffmpeg.
+The service runs under its own account, which sees neither your `PATH` nor your profile
+folder, so put `ffmpeg.exe` where everyone can read it (PowerShell as administrator):
+
+```powershell
+winget install Gyan.FFmpeg
+New-Item -ItemType Directory -Force 'C:\Program Files\ffmpeg' | Out-Null
+Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Recurse -Filter ffmpeg.exe |
+  Select-Object -First 1 | Copy-Item -Destination 'C:\Program Files\ffmpeg\ffmpeg.exe'
+```
+
+Then add `"Voice": { "Ffmpeg": "C:\Program Files\ffmpeg\ffmpeg.exe" }` under `"Falcon"` in
+`appsettings.Production.json` ([Changing settings](#changing-settings)) and run
+`Restart-Service Falcon`. Details: [configuration.md](configuration.md#voice-message-compression-optional).

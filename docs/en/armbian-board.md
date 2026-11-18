@@ -45,6 +45,7 @@ Other switches of `deploy.ps1`:
 | `/var/lib/falcon` | data (on the encrypted volume after `-Encrypt`) |
 | `/etc/falcon/falcon.env` | settings and secrets |
 | `journalctl -u falcon -f` | log |
+| `ffmpeg` (`apt install ffmpeg`) | compresses voice messages from phone recorder apps ([configuration.md](configuration.md#voice-message-compression-optional)) |
 | `deploy/health-report.sh`, `deploy/chat-report.py` | quick checks of the board and the chat data |
 
 The service unit is `deploy/falcon.service` (installed by `install-on-board.sh`); it is

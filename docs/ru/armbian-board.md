@@ -45,6 +45,7 @@ powershell -ExecutionPolicy Bypass -File .\deploy\deploy.ps1
 | `/var/lib/falcon` | данные (после `-Encrypt` - на зашифрованном разделе) |
 | `/etc/falcon/falcon.env` | настройки и секреты |
 | `journalctl -u falcon -f` | журнал |
+| `ffmpeg` (`apt install ffmpeg`) | сжимает голосовые из диктофона телефона ([настройки](configuration.md#сжатие-голосовых-необязательно)) |
 | `deploy/health-report.sh`, `deploy/chat-report.py` | быстрые проверки платы и данных чата |
 
 Файл службы - `deploy/falcon.service` (его ставит `install-on-board.sh`); он настроен под

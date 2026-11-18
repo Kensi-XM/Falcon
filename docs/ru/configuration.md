@@ -179,12 +179,19 @@ push-сервисам (Google, Microsoft, Mozilla, Apple), поэтому сер
 |---|---|---|
 | `Falcon:Voice:Ffmpeg` | `ffmpeg` (из `PATH`) | полный путь к ffmpeg, если он в другом месте |
 
-Установка: Debian / Ubuntu / Armbian `sudo apt install ffmpeg`, Fedora `sudo dnf install
-ffmpeg-free`, Windows `winget install Gyan.FFmpeg` (затем перезапустить службу Falcon),
-Docker: добавить `RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm
--rf /var/lib/apt/lists/*` в последнюю стадию Dockerfile. Нашёлся ли ffmpeg, видно в журнале при
-первом голосовом. ffmpeg получает только локальный файл (без сети), не больше 100 МБ и 2 минут
-на файл.
+Установите его и перезапустите Falcon (ffmpeg ищется один раз: при первом голосовом или при
+открытии настроек чата → ГОЛОС; нашёлся ли он, видно в журнале):
+
+- Debian / Ubuntu / Raspberry Pi OS / Armbian: `sudo apt install ffmpeg`; Fedora: `sudo dnf
+  install ffmpeg-free`.
+- Windows: `winget install Gyan.FFmpeg`. winget добавляет его в *ваш* `PATH`, а не в `PATH`
+  службы, поэтому укажите в `Falcon:Voice:Ffmpeg` полный путь к `ffmpeg.exe` ([установка на Windows](install-windows.md#сжатие-голосовых)).
+- Docker: см. [Docker](docker.md#сжатие-голосовых).
+
+Ограничения: ffmpeg читает только загруженный файл (без сети, только аудиоконтейнеры, никаких
+плейлистов); по одному файлу за раз; файлы больше 40 МБ (около 40 минут при 128 кбит/с) и те,
+что сжимались бы дольше 75 с (около 20 минут речи на маленькой ARM-плате), остаются как есть.
+Загрузка ждёт результата, поэтому укладывается в 100 с, которые Cloudflare даёт на запрос.
 
 ## Данные и файлы
 

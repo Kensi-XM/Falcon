@@ -176,12 +176,19 @@ everything works, the files just stay as they are.
 |---|---|---|
 | `Falcon:Voice:Ffmpeg` | `ffmpeg` (from `PATH`) | full path to ffmpeg, if it is somewhere else |
 
-Install it: Debian / Ubuntu / Armbian `sudo apt install ffmpeg`, Fedora `sudo dnf install
-ffmpeg-free`, Windows `winget install Gyan.FFmpeg` (then restart the Falcon service), Docker:
-add `RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf
-/var/lib/apt/lists/*` to the final stage of the Dockerfile. The log says on the first voice
-message whether it was found. ffmpeg gets only the local file (no network), at most 100 MB and
-2 minutes per file.
+Install it, then restart Falcon (ffmpeg is looked for once, at the first voice message or
+when chat settings → VOICE is opened; the log says whether it was found):
+
+- Debian / Ubuntu / Raspberry Pi OS / Armbian: `sudo apt install ffmpeg`; Fedora: `sudo dnf
+  install ffmpeg-free`.
+- Windows: `winget install Gyan.FFmpeg`. winget puts it on *your* `PATH`, not the service's,
+  so set `Falcon:Voice:Ffmpeg` to the full path of `ffmpeg.exe` ([install-windows.md](install-windows.md#voice-message-compression)).
+- Docker: see [docker.md](docker.md#voice-message-compression).
+
+Limits: ffmpeg reads only the uploaded file (no network, audio containers only - no
+playlists); one file at a time; files over 40 MB (about 40 minutes at 128 kbit/s) and files that
+would take longer than 75 s (about 20 minutes of speech on a small ARM board) stay as they are.
+The upload waits for the result, which keeps it under Cloudflare's 100 s request limit.
 
 ## Data and files
 

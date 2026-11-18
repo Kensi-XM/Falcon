@@ -122,3 +122,15 @@ To use it, give the container the system bus and turn it on:
 
 BlueZ's D-Bus policy must allow the container's user (uid 1654) to talk to `org.bluez`;
 running Falcon directly on the host ([install-linux.md](install-linux.md)) is simpler.
+
+## Voice message compression
+
+The image has no ffmpeg (it would add ~100 MB), so voice messages from phone recorder apps stay
+as they are. To make them small, add one line to the `Dockerfile` before `USER app` and build
+the image yourself (see above):
+
+```dockerfile
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+```
+
+Details: [configuration.md](configuration.md#voice-message-compression-optional).

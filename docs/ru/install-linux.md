@@ -125,3 +125,15 @@ sudo rm -rf /var/lib/falcon /etc/falcon && sudo userdel falcon   # всё пол
 `bluetoothctl devices` (датчики воздуха Qingping), затем
 `sudo bash install.sh --modules chat,music,files,air --air-mac CC:B5:D1:00:00:00`.
 Служба входит в группу `bluetooth`, чтобы работать с BlueZ.
+
+## Сжатие голосовых (необязательно)
+
+Голосовые из диктофона телефона (Tor Browser не умеет записывать) сервер делает маленькими,
+если установлен ffmpeg:
+
+```bash
+sudo apt install ffmpeg          # Fedora: sudo dnf install ffmpeg-free
+sudo systemctl restart falcon
+```
+
+Подробнее: [настройки](configuration.md#сжатие-голосовых-необязательно).
