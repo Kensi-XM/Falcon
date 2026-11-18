@@ -82,7 +82,7 @@ Chat settings (⚙) → NOTIFICATIONS:
 | ROOM | members of a closed room (invite, remove, rename, leave, delete), auto-delete rules |
 | NOTIFICATIONS | see above (per device) |
 | DISPLAY | photos / videos load automatically or on tap; message width (whole, ~120, ~90, ~70 characters); time format (21:05, 21:05:33, 17.11 21:05); day lines on / off; highlight under the mouse on / off (all per device) |
-| VOICE | recording quality (16-48 kbit/s or the browser's default); compressing recordings from other apps (16-48 kbit/s or off); after a voice message: play the next from others / from anyone / stop (all per device) |
+| VOICE | recording quality (16-48 kbit/s or the browser's default); compressing recordings from other apps (16-48 kbit/s or off); when a voice message ends: play the next one skipping mine / play the next one, mine too / stop (all per device) |
 | FORMATTING | the formatting cheat sheet |
 
 "?" in the box explains the current tab.
