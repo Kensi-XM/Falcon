@@ -28,9 +28,13 @@ public static class FalconPermissions
     /// <summary>Delete other people's chat messages (but never an admin's) and manage the members of closed rooms one belongs to.</summary>
     public const string ChatModerate = "chat.moderate";
 
+    /// <summary>See RESOURCE_MONITOR on the dashboard (host, OS, CPU, memory, disk, uptime).</summary>
+    public const string DashboardMonitor = "dashboard.monitor";
+
     public static readonly (string Id, string Title)[] All =
     [
         (ChatModerate, "CHAT: MODERATE"),
+        (DashboardMonitor, "DASHBOARD: RESOURCE_MONITOR"),
     ];
 }
 

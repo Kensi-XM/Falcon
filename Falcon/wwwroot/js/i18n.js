@@ -100,6 +100,7 @@ const dict = {
     'dash.turnOff': 'TURN OFF',
     'dash.unavailable': 'no connection',
     'dash.backOnline': 'status: back online',
+    'dash.noMonitor': 'no access to the resource monitor (an admin can grant it in USERS)',
 
     'wled.querying': '> querying controller...',
     'wled.loading': 'loading...',
@@ -473,6 +474,7 @@ const dict = {
     'admin.name': 'NAME',
     'admin.all': 'all sections',
     'admin.perm.chat.moderate': "May delete other people's chat messages (never an admin's)",
+    'admin.perm.dashboard.monitor': 'Sees RESOURCE_MONITOR on the dashboard: host, OS, CPU, memory, disk, uptime',
     'admin.tagAdmin': ' [admin]',
     'admin.tagLocked': ' [locked]',
     'admin.passwd': 'PASSWD',
@@ -610,6 +612,7 @@ const dict = {
     'dash.turnOff': 'ВЫКЛЮЧИТЬ',
     'dash.unavailable': 'нет связи',
     'dash.backOnline': 'статус: связь восстановлена',
+    'dash.noMonitor': 'нет доступа к монитору ресурсов (админ может выдать его в USERS)',
 
     'wled.querying': '> опрос контроллера...',
     'wled.loading': 'загрузка...',
@@ -983,6 +986,7 @@ const dict = {
     'admin.name': 'ИМЯ',
     'admin.all': 'все разделы',
     'admin.perm.chat.moderate': 'Может удалять чужие сообщения в чате (кроме сообщений админа)',
+    'admin.perm.dashboard.monitor': 'Видит RESOURCE_MONITOR на дашборде: хост, ОС, процессор, память, диск, время работы',
     'admin.tagAdmin': ' [админ]',
     'admin.tagLocked': ' [заблокирован]',
     'admin.passwd': 'ПАРОЛЬ',

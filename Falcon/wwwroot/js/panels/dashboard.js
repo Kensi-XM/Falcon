@@ -7,10 +7,14 @@ export function mount(view, ctx) {
   const logBox = h('pre', { class: 'log' });
   const quick = quickActions(ctx);
 
+  // RESOURCE_MONITOR only for admins and users with the "dashboard.monitor" right (USERS);
+  // the server checks the same right (DashboardModule.cs).
+  const canMonitor = ctx.me.isAdmin || (ctx.me.perms ?? []).includes('dashboard.monitor');
+
   // Quick actions first: on a phone they are the most useful thing on the screen.
   view.append(h('div', { class: 'grid' },
-    panel('QUICK_ACTIONS', quick.el),
-    panel('RESOURCE_MONITOR', monitor),
+    canMonitor ? panel('QUICK_ACTIONS', quick.el) : h('div', { class: 'wide' }, panel('QUICK_ACTIONS', quick.el)),
+    canMonitor ? panel('RESOURCE_MONITOR', monitor) : null,
     h('div', { class: 'wide' }, panel('KERNEL_LOG', logBox)),
   ));
   quick.refresh();
@@ -27,6 +31,7 @@ export function mount(view, ctx) {
 
   // --- RESOURCE_MONITOR: poll the API every 5 seconds ---
   let failed = false;
+  let timer = 0;
   async function refresh() {
     try {
       const s = await ctx.api('/api/dashboard/status');
@@ -34,13 +39,21 @@ export function mount(view, ctx) {
       if (failed) ctx.log('ok', t('dash.backOnline'));
       failed = false;
     } catch (err) {
+      // The right was taken away while the page was open: stop asking.
+      if (err.status === 403) {
+        clearInterval(timer);
+        monitor.replaceChildren(h('p', { class: 'muted' }, t('dash.noMonitor')));
+        return;
+      }
       if (!failed) ctx.log('err', `status: ${err.message}`);
       failed = true;
     }
   }
-  refresh();
-  // Background tab: don't poll (saves traffic, especially over Tor).
-  const timer = setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+  if (canMonitor) {
+    refresh();
+    // Background tab: don't poll (saves traffic, especially over Tor).
+    timer = setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+  }
 
   // Cleanup when the user leaves the panel.
   return () => { clearInterval(timer); clearInterval(quickTimer); unsubscribe(); };
