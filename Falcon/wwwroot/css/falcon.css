@@ -290,7 +290,12 @@ body { background: var(--background-color); }
 .chat-form .attach-btn { padding: 4px 12px; font-weight: 700; }
 .chat-form .btn { height: var(--row-h, auto); display: inline-flex; align-items: center; justify-content: center; padding-top: 0; padding-bottom: 0; margin: 0; }
 .chat-form textarea { min-height: var(--row-h, 0); margin: 0; }
-.chat-msg { margin-bottom: 4px; word-wrap: anywhere; }
+/* Even room above and below each message, so the hover / selected highlight is symmetric:
+   padding inside (the highlight covers it), and the last block inside adds no margin of its own
+   (it used to stick out below the highlight - voice / file cards looked cut off). */
+.chat-msg { margin-bottom: 2px; padding-top: 3px; padding-bottom: 3px; word-wrap: anywhere; }
+.chat-msg > :last-child, .chat-msg > :last-child > .chat-att:last-child { margin-bottom: 0; }
+.chat-msg > .chat-att:last-child { margin-bottom: 1px; }  /* a card has no line spacing of its own: match the text above */
 .chat-msg .msg-text { white-space: pre-wrap; }
 /* Armored PGP/SSH blocks: monospace, original line breaks, own scroll, COPY button. */
 .chat-armor { margin: 4px 0 6px; border: 1px solid var(--border); max-width: 100%; }
