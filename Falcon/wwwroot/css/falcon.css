@@ -772,7 +772,12 @@ body { transition: --np-space .22s ease-out; }
 .nowplaying .np-title { background: none; border: none; color: var(--font-color); font: inherit; font-size: .9em; cursor: pointer;
   padding: 0; min-width: 0; max-width: 40%; white-space: nowrap; overflow: hidden; text-overflow: clip; text-align: left; }   /* long titles scroll (marquee) */
 .nowplaying .np-title:hover { color: var(--accent); }
-.nowplaying .vp-track { min-width: 40px; }
+/* The progress line gets about a third of the bar or more (it is what you aim at); the title
+   gives way - a long one scrolls (marquee) instead of squeezing the line. */
+.nowplaying .vp-track { flex: 1 1 0; min-width: clamp(100px, 30%, 360px); }
+.nowplaying .np-title { flex: 0 1 auto; max-width: 30%; }
+/* A narrow window: the volume slider makes way for the line (the speaker button stays). */
+@media (max-width: 1100px) { .nowplaying .np-volume { display: none; } }
 .nowplaying .np-close { margin-left: 2px; }
 .voice-player.current { border-color: var(--accent); }
 
