@@ -252,7 +252,14 @@ body { background: var(--background-color); }
 .dash-cell { display: flex; flex-direction: column; gap: 3px; }
 .dash-meter { display: block; width: min(260px, 100%); height: 4px; background: var(--border); }
 .dash-meter i { display: block; height: 100%; background: currentColor; }
-.dash-note { font-size: .8em; line-height: 1.3; }
+/* "?" in the panel corner opens what the rows mean. */
+.terminal-card.panel.has-help > header { display: flex; align-items: center; }
+.dash-help-btn { margin-left: auto; background: none; border: 1px solid transparent; color: var(--accent); font: inherit;
+  padding: 0 7px; line-height: 1.2; cursor: pointer; }
+.dash-help-btn:hover, .dash-help-btn[aria-expanded="true"] { border-color: var(--accent); }
+.dash-help { border-left: 2px solid var(--border); padding-left: 8px; margin-bottom: 10px; font-size: .85em; }
+.dash-help[hidden] { display: none; }
+.dash-help p { margin: 0 0 4px; }
 
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .btn { padding: 4px 12px; }

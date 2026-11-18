@@ -12,9 +12,23 @@ export function mount(view, ctx) {
   const canMonitor = ctx.me.isAdmin || (ctx.me.perms ?? []).includes('dashboard.monitor');
 
   // Quick actions first: on a phone they are the most useful thing on the screen.
+  // What the rows mean sits behind a "?" in the corner, not under every value.
+  const monitorHelp = h('div', { class: 'dash-help', hidden: true },
+    ['cpu', 'load', 'temp', 'mem', 'disk'].map((k) => h('p', { class: 'muted' }, t(`dash.help.${k}`))));
+  const helpBtn = h('button', {
+    class: 'dash-help-btn', type: 'button', 'aria-expanded': 'false', title: t('set.help'), 'aria-label': t('set.help'),
+    onclick: () => {
+      monitorHelp.hidden = !monitorHelp.hidden;
+      helpBtn.setAttribute('aria-expanded', String(!monitorHelp.hidden));
+    },
+  }, '?');
+  const monitorPanel = panel('RESOURCE_MONITOR', monitorHelp, monitor);
+  monitorPanel.querySelector('header').append(helpBtn);
+  monitorPanel.classList.add('has-help');
+
   view.append(h('div', { class: 'grid' },
     canMonitor ? panel('QUICK_ACTIONS', quick.el) : h('div', { class: 'wide' }, panel('QUICK_ACTIONS', quick.el)),
-    canMonitor ? panel('RESOURCE_MONITOR', monitor) : null,
+    canMonitor ? monitorPanel : null,
     h('div', { class: 'wide' }, panel('KERNEL_LOG', logBox)),
   ));
   quick.refresh();
@@ -69,11 +83,10 @@ function meter(pct, cls) {
   return h('span', { class: `dash-meter ${cls}`, 'aria-hidden': 'true' }, fill);
 }
 
-/** Value + bar + an optional small explanation underneath. */
-const cell = (value, pct, cls, note) => h('div', { class: 'dash-cell' },
+/** Value + an optional bar under it. */
+const cell = (value, pct, cls) => h('div', { class: 'dash-cell' },
   h('span', { class: cls }, value),
-  pct != null ? meter(pct, cls) : null,
-  note ? h('span', { class: 'muted dash-note' }, note) : null);
+  pct != null ? meter(pct, cls) : null);
 
 function renderStatus(s, t) {
   const rows = [
@@ -86,7 +99,7 @@ function renderStatus(s, t) {
   const cpu = s.cpuUsagePercent;
   rows.push([t('dash.cpu'), cell(
     cpu != null ? `${Math.round(cpu)}% · ${t('dash.cores', { n: s.cpuCount })}` : `... · ${t('dash.cores', { n: s.cpuCount })}`,
-    cpu, level(cpu), t('dash.cpuNote'))]);
+    cpu, level(cpu))]);
 
   // LOAD (Linux): how many tasks wanted a core, averaged over 1 / 5 / 15 minutes. Shown next
   // to the number of cores - "1.0 on 4 cores" is a quarter of the machine, not "100%".
@@ -94,9 +107,8 @@ function renderStatus(s, t) {
     const [m1, m5, m15] = s.loadAverage;
     const share = Math.round((m1 / s.cpuCount) * 100);
     rows.push([t('dash.load'), cell(
-      `${m1.toFixed(2)} · ${m5.toFixed(2)} · ${m15.toFixed(2)}`,
-      null, level(share, 70, 100),
-      t('dash.loadNote', { n: s.cpuCount, pct: share }))]);
+      `${m1.toFixed(2)} · ${m5.toFixed(2)} · ${m15.toFixed(2)}  (${share}%)`,
+      null, level(share, 70, 100))]);
   }
 
   if (s.cpuTemperatureC != null) {
@@ -110,15 +122,15 @@ function renderStatus(s, t) {
   rows.push([t('dash.mem'), used != null
     ? cell(`${fmtBytes(used)} / ${fmtBytes(s.memoryTotalBytes)} (${memPct}%)`, memPct, level(memPct))
     : fmtBytes(s.memoryTotalBytes)]);
-  rows.push([t('dash.app'), cell(fmtBytes(s.processMemoryBytes), null, '', t('dash.appNote'))]);
+  rows.push([t('dash.app'), fmtBytes(s.processMemoryBytes)]);
 
   // The disk the uploaded files are on (FILES, chat attachments).
   if (s.diskTotalBytes) {
     const diskUsed = s.diskTotalBytes - s.diskFreeBytes;
     const diskPct = Math.round((diskUsed / s.diskTotalBytes) * 100);
     rows.push([t('dash.disk'), cell(
-      `${fmtBytes(diskUsed)} / ${fmtBytes(s.diskTotalBytes)} (${diskPct}%)`, diskPct, level(diskPct, 80, 95),
-      t('dash.diskNote', { free: fmtBytes(s.diskFreeBytes) }))]);
+      t('dash.diskValue', { used: fmtBytes(diskUsed), total: fmtBytes(s.diskTotalBytes), pct: diskPct, free: fmtBytes(s.diskFreeBytes) }),
+      diskPct, level(diskPct, 80, 95))]);
   }
 
   rows.push([t('dash.uptime'), t('dash.uptimeValue', { sys: fmtUptime(s.systemUptimeSeconds), app: fmtUptime(s.appUptimeSeconds) })]);

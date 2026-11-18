@@ -122,7 +122,7 @@ the data folder.
 
 - **QUICK_ACTIONS**: the LED strip and the air sensor at a glance, and buttons to every section.
 - **RESOURCE_MONITOR** (every 5 s, paused in a background tab; admins and users with the
-  "DASHBOARD: RESOURCE_MONITOR" right, see USERS):
+  "DASHBOARD: RESOURCE_MONITOR" right, see USERS; "?" in its corner explains the rows):
   - **CPU**: how busy all cores together were over the last seconds, in %.
   - **LOAD** (Linux): how many tasks wanted a core, on average over 1 / 5 / 15 minutes. Compare
     it with the number of cores: `1.00` on 4 cores is a quarter of the machine; up to the
