@@ -169,6 +169,7 @@ function renderTitle() {
 // ---------- now playing ----------
 // Audio started in the chat keeps playing in any section (player.js). This bar under the top
 // line shows it:  [❚❚] kensi · voice · 21:05  ━━━━──── 0:12 / 0:42 [1.5×] [✕]
+// (⏮ ⏭ only for a playlist - MUSIC; a single track or a voice message has just ▶.)
 // The title opens the section it came from.
 
 let npParts = null;
@@ -211,10 +212,17 @@ function renderNowPlaying() {
     } });
     const fill = h('i');
     const track = h('div', { class: 'vp-track', role: 'slider', 'aria-label': t('player.seek') }, fill);
-    track.addEventListener('click', (e) => {
+    // Tap or drag along the line (a finger on a phone moves it like a slider).
+    const seekTo = (e) => {
       const r = track.getBoundingClientRect();
       player.seekFraction((e.clientX - r.left) / r.width);
+    };
+    track.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      track.setPointerCapture(e.pointerId);
+      seekTo(e);
     });
+    track.addEventListener('pointermove', (e) => { if (track.hasPointerCapture(e.pointerId)) seekTo(e); });
     const time = h('span', { class: 'vp-time muted' });
     const speed = speedButton(t);
     const close = h('button', { class: 'chip-x np-close', type: 'button', 'aria-label': t('player.close'), onclick: () => player.close() }, '×');
@@ -229,11 +237,14 @@ function renderNowPlaying() {
     volume.addEventListener('input', () => player.setVolume(Number(volume.value) / 100));
     const titleText = h('span', { class: 'np-title-text' });
     title.append(titleText);
-    // Phones (two rows): 10 s back / forward buttons and a line break before the controls.
-    const back = h('button', { class: 'vp-play np-seek', type: 'button', 'aria-label': t('player.back10'), onclick: () => player.seekBy(-10) }, '↺10');
-    const fwd = h('button', { class: 'vp-play np-seek', type: 'button', 'aria-label': t('player.fwd10'), onclick: () => player.seekBy(10) }, '↻10');
-    const rowBreak = h('span', { class: 'np-break', 'aria-hidden': 'true' });
-    bar.replaceChildren(prev, play, next, back, fwd, cover, title, track, time, speed.el, mute, volume, close, rowBreak);
+    // Phones (three rows, see falcon.css): title | progress line | buttons - the line gets a
+    // row of its own, so a thumb aiming at it does not hit a button.
+    const rowBreak = () => h('span', { class: 'np-break', 'aria-hidden': 'true' });
+    const break1 = rowBreak();
+    const break2 = rowBreak();
+    break1.classList.add('np-break-1');
+    break2.classList.add('np-break-2');
+    bar.replaceChildren(prev, play, next, cover, title, track, time, speed.el, mute, volume, close, break1, break2);
     npParts = { play, prev, next, cover, title, titleText, fill, time, speed, mute, volume };
   }
 

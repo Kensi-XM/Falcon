@@ -884,22 +884,30 @@ body { transition: --np-space .22s ease-out; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mention-opt.on, .mention-opt:hover { background: var(--code-bg-color); }
 
-/* Phones: the now-playing bar in two rows, so every button fits (before only ▶ was left):
+/* Phones: the now-playing bar in three rows - the progress line has a row of its own, so a
+   thumb aiming at it does not hit a button (and the other way round):
      [ title (marquee) ......................... × ]
-     [ ⏮ ▶ ⏭ ↺10 ↻10 ━━━━━━━━━ 0:12 / 0:42  1× ]      (⏮ ⏭ only for a playlist) */
-.nowplaying .np-seek, .nowplaying .np-break { display: none; }
+     [ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  0:12 / 0:42 ]
+     [ ⏮ ▶ ⏭                                    1× ]      (⏮ ⏭ only for a playlist) */
+.nowplaying .np-break { display: none; }
 @media (max-width: 760px) {
-  body.np-on { --np-space: 86px; }
-  .nowplaying { flex-wrap: wrap; height: auto; margin: 6px 10px 0; padding: 5px 6px; gap: 5px 6px; }
-  .nowplaying .np-title { order: -2; flex: 1 1 0; max-width: none; min-width: 0; font-size: .95em; }
-  .nowplaying .np-close { order: -1; }
-  .nowplaying .np-break { display: block; order: -1; flex-basis: 100%; height: 0; }
-  .nowplaying .np-seek { display: inline-block; }
+  body.np-on { --np-space: 110px; }  /* 6 px margin + the bar (~103 px) */
+  .nowplaying { flex-wrap: wrap; height: auto; margin: 6px 10px 0; padding: 5px 6px; gap: 4px 6px; }
+  .nowplaying .np-title { order: 1; flex: 1 1 0; max-width: none; min-width: 0; font-size: .95em; }
+  .nowplaying .np-close { order: 2; }
+  .nowplaying .np-break { display: block; flex-basis: 100%; height: 0; }
+  .nowplaying .np-break-1 { order: 3; }
+  /* The line: 6 px to see, 20 px to touch (the padding is part of the target). */
+  .nowplaying .vp-track { order: 4; flex: 1 1 0; min-width: 0; height: 20px; padding: 7px 0;
+    background: var(--border) content-box; box-sizing: border-box; touch-action: none; }
+  .nowplaying .vp-time { order: 5; font-size: .75em; }
+  .nowplaying .np-break-2 { order: 6; }
+  .nowplaying .np-skip { order: 7; }
+  .nowplaying .vp-play:not(.np-skip) { order: 8; }
+  .nowplaying .np-skip + .vp-play + .np-skip { order: 9; }
+  .nowplaying .speed-wrap { order: 10; margin-left: auto; }
   .nowplaying .np-volume, .nowplaying .np-cover, .nowplaying .np-mute { display: none; }
-  .nowplaying .vp-track { flex: 1 1 50px; min-width: 40px; }
-  .nowplaying .vp-play { min-width: 0; padding: 3px 9px; }
-  .nowplaying .np-seek { padding: 3px 6px; font-size: .8em; }
-  .nowplaying .vp-time { font-size: .75em; }
+  .nowplaying .vp-play { min-width: 2.6em; padding: 3px 9px; }
 }
 
 /* ---------- image viewer (js/viewer.js): pictures over the page instead of a new tab ---------- */
