@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using Falcon.Data;
+using Falcon.Infrastructure;
 using Falcon.Infrastructure.Storage;
 using Microsoft.EntityFrameworkCore;
 
@@ -157,7 +158,7 @@ public sealed class WebPushVapid
 /// </summary>
 public sealed partial class ChatPush(
     IServiceScopeFactory scopes, IHttpClientFactory http, WebPushVapid vapid, ChatPresence presence,
-    ILogger<ChatPush> logger) : BackgroundService
+    ServerSettings settings, ILogger<ChatPush> logger) : BackgroundService
 {
     public const int MaxDevicesPerUser = 20;
 
@@ -219,6 +220,7 @@ public sealed partial class ChatPush(
     /// </summary>
     public async Task MessageAsync(FalconDbContext db, ChatMessageEntity message)
     {
+        if (!settings.PushEnabled) return; // switched off by an admin (USERS -> SERVER)
         try
         {
             var room = await db.ChatRooms.FindAsync(message.RoomId);
@@ -289,6 +291,8 @@ public sealed partial class ChatPush(
 
     private async Task<HttpStatusCode> SendAsync(Job job, CancellationToken ct)
     {
+        // Still queued when an admin switched push off: dropped, not sent.
+        if (!settings.PushEnabled) return 0;
         HttpStatusCode status;
         try
         {

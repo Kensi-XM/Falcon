@@ -107,3 +107,25 @@ deletes files.
 Create accounts (there is no public sign-up), reset passwords, tick which sections each user
 may open and give the chat moderator right. Access changes apply within a minute, also to
 open pages.
+
+**SERVER** (on the same page): switches for the whole server, kept in `server-settings.json` in
+the data folder.
+
+- **Push notifications** on / off. Off: the server never contacts Google, Microsoft, Mozilla
+  or Apple and forgets every device subscription; open Falcon pages still play sounds and show
+  notifications (chat settings then say "push is switched off on the server"). On again:
+  devices with system notifications on subscribe anew on their next visit.
+
+## Dashboard
+
+- **QUICK_ACTIONS**: the LED strip and the air sensor at a glance, and buttons to every section.
+- **RESOURCE_MONITOR** (every 5 s, paused in a background tab):
+  - **CPU**: how busy all cores together were over the last seconds, in %.
+  - **LOAD** (Linux): how many tasks wanted a core, on average over 1 / 5 / 15 minutes. Compare
+    it with the number of cores: `1.00` on 4 cores is a quarter of the machine; up to the
+    number of cores is fine, above it tasks wait.
+  - **TEMP** (Linux boards): the CPU temperature.
+  - **MEM**: memory used by the whole system; **FALCON**: by Falcon itself.
+  - **DISK**: the disk that keeps uploaded files (FILES, chat), used and free.
+  - Rows a system cannot tell (LOAD and TEMP on Windows) are left out.
+- **KERNEL_LOG**: what happened on this page (connections, errors).

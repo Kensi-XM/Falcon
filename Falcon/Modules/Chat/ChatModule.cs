@@ -862,13 +862,17 @@ public sealed class ChatModule : IFalconModule
 
         // ---------- Web Push (ChatPush.cs) ----------
 
-        // GET /api/chat/push/key - the key browsers subscribe with.
-        api.MapGet("/push/key", (WebPushVapid vapid) => new { key = vapid.PublicKey });
+        // GET /api/chat/push/key - the key browsers subscribe with, and whether push is on at all
+        // (an admin can switch it off: USERS -> SERVER; devices then notify only from an open page).
+        api.MapGet("/push/key", (WebPushVapid vapid, ServerSettings settings) =>
+            new { key = settings.PushEnabled ? vapid.PublicKey : null, enabled = settings.PushEnabled });
 
         // POST /api/chat/push { endpoint, keys: { p256dh, auth }, prefs } - this device wants
         // notifications (also to update its settings: same endpoint = same device).
-        api.MapPost("/push", async (PushSubscribeRequest req, ClaimsPrincipal me, FalconDbContext db) =>
+        api.MapPost("/push", async (PushSubscribeRequest req, ClaimsPrincipal me, FalconDbContext db, ServerSettings settings) =>
         {
+            if (!settings.PushEnabled)
+                return ApiErrors.Problem("PushDisabled", "Push notifications are switched off on this server", StatusCodes.Status409Conflict);
             if (!ChatPush.IsPushService(req.Endpoint) || req.Keys is null ||
                 !ValidKey(req.Keys.P256dh, 65) || !ValidKey(req.Keys.Auth, 16))
                 return Results.BadRequest();
@@ -906,8 +910,10 @@ public sealed class ChatModule : IFalconModule
 
         // POST /api/chat/push/test { endpoint } - one notification to this device now.
         // { status } = the push service's answer (201 = accepted).
-        api.MapPost("/push/test", async (PushEndpointRequest req, ClaimsPrincipal me, FalconDbContext db, ChatPush push) =>
+        api.MapPost("/push/test", async (PushEndpointRequest req, ClaimsPrincipal me, FalconDbContext db, ChatPush push, ServerSettings settings) =>
         {
+            if (!settings.PushEnabled)
+                return ApiErrors.Problem("PushDisabled", "Push notifications are switched off on this server", StatusCodes.Status409Conflict);
             var userId = me.UserId();
             // Each test makes the board call the push service: a few per minute are plenty.
             using (var lease = PushTestLimiter.AttemptAcquire(userId ?? ""))

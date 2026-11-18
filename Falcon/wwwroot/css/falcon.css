@@ -248,6 +248,11 @@ body { background: var(--background-color); }
 .kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 16px; }
 .kv dt { color: var(--secondary-color); }
 .kv dd { margin: 0; }
+/* RESOURCE_MONITOR (panels/dashboard.js): value, a thin bar, a short explanation under it. */
+.dash-cell { display: flex; flex-direction: column; gap: 3px; }
+.dash-meter { display: block; width: min(260px, 100%); height: 4px; background: var(--border); }
+.dash-meter i { display: block; height: 100%; background: currentColor; }
+.dash-note { font-size: .8em; line-height: 1.3; }
 
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .btn { padding: 4px 12px; }
@@ -1006,9 +1011,10 @@ dialog.img-viewer::backdrop { background: rgb(0 0 0 / .7); }
 .chat-rules .set-value select { flex: 0 1 19em; min-width: 0; max-width: 100%; }
 .chat-rules .set-check { display: flex; align-items: center; gap: 8px; margin: 0; cursor: pointer; color: var(--font-color); }
 .chat-rules .set-check input { margin: 0; }
-.chat-rules .set-switch { min-width: 6em; padding: 0 8px; font-size: .85em; border: 1px solid var(--border); justify-content: center; letter-spacing: 0; }
-.chat-rules .set-switch[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
-.chat-rules .set-switch:disabled { opacity: .5; cursor: not-allowed; }
+.server-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.chat-rules .set-switch, .server-row .set-switch { min-width: 6em; padding: 0 8px; font-size: .85em; border: 1px solid var(--border); justify-content: center; letter-spacing: 0; }
+.chat-rules .set-switch[aria-pressed="true"], .server-row .set-switch[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.chat-rules .set-switch:disabled, .server-row .set-switch:disabled { opacity: .5; cursor: not-allowed; }
 .chat-rules .set-try { padding: 0 8px; font-size: .8em; border: 1px solid var(--border); }
 .chat-rules .set-note { font-size: .8em; }
 .chat-rules .set-hint-box { display: flex; flex-direction: column; gap: 4px; border-left: 2px solid var(--border); padding-left: 8px; }

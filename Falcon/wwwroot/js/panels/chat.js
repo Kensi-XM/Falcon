@@ -1083,7 +1083,8 @@ export async function mount(view, ctx) {
     const on = s.desktop && support === 'granted';
     setSwitch(desktopSwitch, on);
     desktopSwitch.disabled = support === 'unsupported' || support === 'insecure' || support === 'denied';
-    desktopState.textContent = support === 'granted' ? '' : t(`notify.support.${support}`);
+    desktopState.textContent = support !== 'granted' ? t(`notify.support.${support}`)
+      : notify.pushOffOnServer() ? t('notify.pushOff') : ''; // only while Falcon is open
     desktopGroup.hidden = !on;
   }
 

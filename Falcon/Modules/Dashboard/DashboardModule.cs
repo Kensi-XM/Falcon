@@ -1,4 +1,5 @@
 using Falcon.Infrastructure.Modules;
+using Falcon.Infrastructure.Storage;
 
 namespace Falcon.Modules.Dashboard;
 
@@ -18,6 +19,6 @@ public sealed class DashboardModule : IFalconModule
     {
         // GET /api/dashboard/status  ->  JSON with the server state.
         // Minimal API: the lambda returns an object and ASP.NET serializes it to JSON.
-        api.MapGet("/status", () => SystemStatus.Read());
+        api.MapGet("/status", (FileStorage storage) => SystemStatus.Read(storage.Root));
     }
 }

@@ -157,6 +157,7 @@ it on. Tor Browser has no push: there only the open page notifies.
 
 | Setting | Default | |
 |---|---|---|
+| `Falcon:Push:Enabled` | `true` | the default only: admins switch push on / off in USERS → SERVER, and that choice wins (`server-settings.json` in the data folder) |
 | `Falcon:Push:Subject` | `mailto:falcon@localhost` | a contact the push services may use (`mailto:` or `https:`) |
 
 Falcon's own push key is created on the first start as `webpush-vapid.pem` in the data

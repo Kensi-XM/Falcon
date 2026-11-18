@@ -160,6 +160,7 @@ HiddenServicePort 80 127.0.0.1:5081
 
 | Настройка | По умолчанию | |
 |---|---|---|
+| `Falcon:Push:Enabled` | `true` | только значение по умолчанию: админы включают и выключают push в USERS → SERVER, и это решение главнее (`server-settings.json` в папке данных) |
 | `Falcon:Push:Subject` | `mailto:falcon@localhost` | контакт для push-сервисов (`mailto:` или `https:`) |
 
 Собственный ключ push Falcon создаёт при первом запуске: файл `webpush-vapid.pem` в папке

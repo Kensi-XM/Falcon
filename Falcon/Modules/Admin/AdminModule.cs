@@ -14,6 +14,8 @@ public record SetPermsRequest(string[]? Perms);
 public record CreateUserRequest(string UserName, string? DisplayName, string Password, string[]? Modules);
 public record SetModulesRequest(string[]? Modules);
 public record SetPasswordRequest(string Password);
+public record ServerSettingsDto(bool PushEnabled, int PushDevices);
+public record SetServerRequest(bool? PushEnabled);
 
 /// <summary>
 /// User management. There is no public sign-up - only the admin creates accounts.
@@ -122,6 +124,28 @@ public sealed class AdminModule : IFalconModule
             foreach (var f in orphans) storage.DeleteData(f.Id);
 
             return Results.NoContent();
+        });
+
+        // ---------- SERVER: switches for the whole server (ServerSettings.cs) ----------
+
+        // GET /api/admin/server -> { pushEnabled, pushDevices }
+        api.MapGet("/server", async (ServerSettings settings, FalconDbContext db) =>
+            new ServerSettingsDto(settings.PushEnabled, await db.PushSubscriptions.CountAsync()));
+
+        // PUT /api/admin/server { pushEnabled } - off: Falcon stops contacting the push services
+        // at once and forgets every device subscription (on again, each device subscribes anew
+        // on its next visit if its system notifications are still on).
+        api.MapPut("/server", async (SetServerRequest req, ServerSettings settings, FalconDbContext db, ClaimsPrincipal me,
+            ILogger<AdminModule> logger) =>
+        {
+            if (req.PushEnabled is bool push && push != settings.PushEnabled)
+            {
+                settings.SetPushEnabled(push);
+                var removed = push ? 0 : await db.PushSubscriptions.ExecuteDeleteAsync();
+                logger.LogInformation("Push notifications switched {State} by {User} ({Removed} device subscriptions removed)",
+                    push ? "on" : "off", me.Identity?.Name, removed);
+            }
+            return new ServerSettingsDto(settings.PushEnabled, await db.PushSubscriptions.CountAsync());
         });
     }
 

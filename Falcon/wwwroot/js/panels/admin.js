@@ -112,6 +112,41 @@ export async function mount(view, ctx) {
     } catch (err) { fail(err); }
   }
 
+  // ---------- SERVER: switches for the whole server (ServerSettings.cs) ----------
+  // Push: chat notifications through Google / Microsoft / Mozilla / Apple. Off = the board never
+  // contacts them; open pages still notify (sound, system notification while Falcon is open).
+  const pushBtn = h('button', { class: 'btn btn-ghost set-switch', type: 'button', disabled: true, onclick: togglePush });
+  const pushInfo = h('span', { class: 'muted' });
+  const serverNote = h('p', { class: 'muted', 'aria-live': 'polite' });
+  let server = null;
+
+  function renderServer() {
+    pushBtn.disabled = !server;
+    pushBtn.setAttribute('aria-pressed', String(Boolean(server?.pushEnabled)));
+    pushBtn.textContent = server ? t(server.pushEnabled ? 'set.on' : 'set.off') : '...';
+    pushInfo.textContent = server?.pushEnabled ? t('admin.pushDevices', { n: server.pushDevices }) : '';
+  }
+
+  async function togglePush() {
+    const on = !server.pushEnabled;
+    if (!on && !confirm(t('admin.pushOffAsk', { n: server.pushDevices }))) return;
+    pushBtn.disabled = true;
+    try {
+      server = await ctx.api('/api/admin/server', { method: 'PUT', body: { pushEnabled: on } });
+      serverNote.className = 'ok';
+      serverNote.textContent = '> ' + t(on ? 'admin.pushOnDone' : 'admin.pushOffDone');
+      ctx.log('ok', `admin: push ${on ? 'on' : 'off'}`);
+    } catch (err) { fail(err); }
+    renderServer();
+  }
+
+  const serverPanel = panel('SERVER',
+    h('div', { class: 'server-row' }, h('span', null, t('admin.push')), pushBtn, pushInfo),
+    h('p', { class: 'muted set-hint' }, t('admin.pushHint')),
+    serverNote);
+  ctx.api('/api/admin/server').then((s) => { server = s; renderServer(); }).catch(fail);
+  renderServer();
+
   ctx.hotkeys([{ code: 'KeyN', label: 'N', desc: t('admin.keyNew'), run: () => f.userName.focus() }]);
 
   view.append(h('div', { class: 'grid' },
@@ -122,6 +157,7 @@ export async function mount(view, ctx) {
         tbody),
       status)),
     panel('CREATE_USER', form),
+    serverPanel,
   ));
 
   await load().catch(fail);

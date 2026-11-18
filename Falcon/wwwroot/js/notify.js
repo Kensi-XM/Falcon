@@ -177,10 +177,22 @@ async function sendSubscription(sub) {
   pushActive = true;
 }
 
+/** null = not asked yet; false = an admin switched push off (USERS -> SERVER). */
+let serverPush = null;
+export const pushOffOnServer = () => serverPush === false;
+
 async function subscribePush() {
   const reg = await registration();
   if (!reg) return;
-  const { key } = await api('/api/chat/push/key');
+  const { key, enabled } = await api('/api/chat/push/key');
+  serverPush = enabled !== false;
+  if (!serverPush) {
+    // Switched off on the server: drop this browser's old subscription too (the server already
+    // forgot it). System notifications still come from the open page.
+    pushActive = false;
+    await (await reg.pushManager.getSubscription())?.unsubscribe().catch(() => {});
+    return;
+  }
   const appKey = keyBytes(key);
   let sub = await reg.pushManager.getSubscription();
   // Subscribed with another server key before (e.g. Falcon's data was reset): start over.
