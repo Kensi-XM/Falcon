@@ -3,7 +3,7 @@
 # Как это устроено у автора: плата с Armbian
 
 Как Falcon работает дома у автора: плата ARM64 с Armbian, обновляется с компьютера на Windows
-по SSH, доступна дома по HTTPS, снаружи - через Tor и Cloudflare Tunnel, данные лежат на
+по SSH, доступна дома по HTTPS, снаружи - через Tor и (по желанию) Cloudflare Tunnel, данные лежат на
 зашифрованном разделе. Скрипты лежат в `deploy/` и рассчитаны именно на эту установку; для
 обычной установки используйте [install-linux.md](install-linux.md).
 
@@ -50,6 +50,28 @@ powershell -ExecutionPolicy Bypass -File .\deploy\deploy.ps1
 
 Файл службы - `deploy/falcon.service` (его ставит `install-on-board.sh`); он настроен под
 плату с 2 ГБ памяти (ограничение памяти .NET, группа Bluetooth для датчика воздуха).
+
+## Отключить Cloudflare Tunnel
+
+Туннель необязателен: домашняя сеть (HTTPS на 5443) и Tor (порт 5081) работают без него.
+Отключить полностью (на плате от root):
+
+```bash
+B=/root/cloudflared-backup; install -d -m 700 $B
+cp -a /etc/cloudflared/token /etc/systemd/system/cloudflared.service \
+      /etc/apt/sources.list.d/cloudflared.list /usr/share/keyrings/cloudflare-main.gpg $B/
+systemctl disable --now cloudflared cloudflared-update.timer
+apt purge -y cloudflared
+rm -f /etc/apt/sources.list.d/cloudflared.list /usr/share/keyrings/cloudflare-main.gpg
+rm -rf /etc/cloudflared /etc/systemd/system/cloudflared*.service /etc/systemd/system/cloudflared-update.timer
+sed -i 's/^Falcon__Forwarded__Port=5080$/# &/' /etc/falcon/falcon.env   # больше не доверять X-Forwarded-*
+systemctl daemon-reload && systemctl restart falcon
+```
+
+Falcon по-прежнему слушает 127.0.0.1:5080 (только локально, этим пользуются проверки при
+выкатке). Туннель и его публичный адрес остаются в панели Cloudflare (как неработающие):
+удалите их там или верните туннель, снова установив cloudflared (`cloudflared service install
+<токен>`, токен лежит в резервной копии) и раскомментировав `Falcon__Forwarded__Port=5080`.
 
 ## Файлы на внешнем диске
 

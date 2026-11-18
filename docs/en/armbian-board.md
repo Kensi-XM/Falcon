@@ -3,7 +3,7 @@
 # The author's setup: an Armbian board
 
 How Falcon runs at the author's home: an ARM64 board with Armbian, updated from a Windows PC
-over SSH, reachable at home over HTTPS, from outside through Tor and Cloudflare Tunnel, with
+over SSH, reachable at home over HTTPS, from outside through Tor and (optionally) Cloudflare Tunnel, with
 the data on an encrypted volume. The scripts are in `deploy/` and are specific to this
 setup; for a normal installation use [install-linux.md](install-linux.md).
 
@@ -50,6 +50,28 @@ Other switches of `deploy.ps1`:
 
 The service unit is `deploy/falcon.service` (installed by `install-on-board.sh`); it is
 tuned for a 2 GB board (heap limit, Bluetooth group for the air sensor).
+
+## Turning Cloudflare Tunnel off
+
+The tunnel is optional: the home network (HTTPS on 5443) and Tor (port 5081) work without it.
+To switch it off completely (as root on the board):
+
+```bash
+B=/root/cloudflared-backup; install -d -m 700 $B
+cp -a /etc/cloudflared/token /etc/systemd/system/cloudflared.service \
+      /etc/apt/sources.list.d/cloudflared.list /usr/share/keyrings/cloudflare-main.gpg $B/
+systemctl disable --now cloudflared cloudflared-update.timer
+apt purge -y cloudflared
+rm -f /etc/apt/sources.list.d/cloudflared.list /usr/share/keyrings/cloudflare-main.gpg
+rm -rf /etc/cloudflared /etc/systemd/system/cloudflared*.service /etc/systemd/system/cloudflared-update.timer
+sed -i 's/^Falcon__Forwarded__Port=5080$/# &/' /etc/falcon/falcon.env   # stop trusting X-Forwarded-*
+systemctl daemon-reload && systemctl restart falcon
+```
+
+Falcon still listens on 127.0.0.1:5080 (local only, used by the deploy checks). The tunnel and
+its public hostname stay in the Cloudflare dashboard (shown as down): delete them there, or
+bring the tunnel back by installing cloudflared again (`cloudflared service install <token>`,
+the token is in the backup) and uncommenting `Falcon__Forwarded__Port=5080`.
 
 ## Files on an external disk
 
