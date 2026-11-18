@@ -1,5 +1,5 @@
 // Voice messages: recording from the microphone with the browser's own MediaRecorder (no library).
-// Opus at 32 kbit/s: a minute of speech is ~240 KB - fine even over Tor.
+// Opus at 32 kbit/s by default: a minute of speech is ~240 KB - fine even over Tor.
 //
 //   if (voiceSupport() === 'ok') {
 //     const rec = await startRecording((ms, level) => ...);   // asks for the microphone
@@ -10,6 +10,31 @@
 // no duration in their header, and the player needs it before anything is downloaded.
 
 export const MAX_MS = 10 * 60 * 1000; // a recording stops by itself after 10 minutes
+
+// Voice settings of this device (chat settings -> VOICE):
+//   record   - kbit/s of recordings made here (0 = the browser's default quality);
+//   compress - kbit/s the server re-encodes recordings from other apps to (0 = keep as they are);
+//   next     - after a voice message ends: play the next one from others / from anyone / stop.
+export const RECORD_KBPS = [16, 24, 32, 48, 0];
+export const COMPRESS_KBPS = [16, 24, 32, 48, 0];
+export const NEXT_MODES = ['others', 'all', 'off'];
+const PREFS_KEY = 'falcon.chat.voice';
+const DEFAULTS = { record: 32, compress: 24, next: 'others' };
+
+export function voicePrefs() {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') ?? {}; } catch { /* storage blocked / bad JSON */ }
+  return {
+    record: RECORD_KBPS.includes(saved.record) ? saved.record : DEFAULTS.record,
+    compress: COMPRESS_KBPS.includes(saved.compress) ? saved.compress : DEFAULTS.compress,
+    next: NEXT_MODES.includes(saved.next) ? saved.next : DEFAULTS.next,
+  };
+}
+
+export function setVoicePref(key, value) {
+  const prefs = { ...voicePrefs(), [key]: value };
+  try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* storage blocked */ }
+}
 
 // Preferred formats: Chrome/Edge -> WebM, Firefox -> Ogg, Safari -> MP4. The extensions are the
 // ones the server maps to audio/* (FileStorage.ContentTypes).
@@ -78,14 +103,15 @@ export async function voiceFileFrom(file) {
  * called with ms >= MAX_MS once more and the caller should stop.
  * Throws when the microphone is refused or missing (err.name: NotAllowedError, NotFoundError).
  */
-export async function startRecording(onTick) {
+export async function startRecording(onTick, { kbps = 32 } = {}) {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
   });
   const [mime, ext] = FORMATS.find(([m]) => MediaRecorder.isTypeSupported(m)) ?? ['', 'weba'];
   let recorder;
   try {
-    recorder = new MediaRecorder(stream, { ...(mime && { mimeType: mime }), audioBitsPerSecond: 32000 });
+    // kbps 0 = the browser's own default (usually 64-128 kbit/s: better sound, bigger files).
+    recorder = new MediaRecorder(stream, { ...(mime && { mimeType: mime }), ...(kbps > 0 && { audioBitsPerSecond: kbps * 1000 }) });
   } catch (err) {
     stream.getTracks().forEach((track) => track.stop());
     throw err;

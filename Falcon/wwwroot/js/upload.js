@@ -51,7 +51,8 @@ export function chunkSize(serverMax, pref = getChunkPref()) {
 }
 
 /** Uploads one File. scope: 'personal' | 'shared' | 'chat'. Resolves with the file info from the server. */
-export async function uploadFile(file, scope, { onProgress = () => {}, signal } = {}) {
+// query: extra parameters for the "complete" call, e.g. "?voiceKbps=24" (server-side voice compression).
+export async function uploadFile(file, scope, { onProgress = () => {}, signal, query = '' } = {}) {
   const cfg = await uploadConfig();
   if (file.size > cfg.maxFileSize) throw new ApiError(413, t('err.FileTooLarge'), 'FileTooLarge');
 
@@ -65,7 +66,7 @@ export async function uploadFile(file, scope, { onProgress = () => {}, signal } 
       offset = await sendChunk(up.id, start, blob, (sent) => onProgress((start + sent) / file.size), signal);
     }
     onProgress(1);
-    return await api(`/api/uploads/${up.id}/complete`, { method: 'POST' });
+    return await api(`/api/uploads/${up.id}/complete${query}`,{ method: 'POST' });
   } catch (err) {
     // Tell the server to drop the unfinished upload (otherwise the hourly cleanup does it).
     api(`/api/uploads/${up.id}`, { method: 'DELETE' }).catch(() => {});

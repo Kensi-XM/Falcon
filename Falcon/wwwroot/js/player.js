@@ -232,9 +232,15 @@ audio.addEventListener('loadedmetadata', () => {
   if (pendingSeek !== null) { const f = pendingSeek; pendingSeek = null; seekFraction(f); }
   emit();
 });
+// What plays after a single track / the last one of a playlist: fn() starts something and
+// returns true, or returns false (stop). The chat uses it to go on to the next voice message.
+let endHook = () => false;
+export function onEnd(fn) { endHook = fn; }
+
 // End of a track: a playlist goes on with the next one; a single track / the last one stops.
 audio.addEventListener('ended', () => {
   if (next()) return;
+  try { if (endHook()) return; } catch (err) { console.error(err); }
   audio.currentTime = 0;
   state.playing = false;
   emit();

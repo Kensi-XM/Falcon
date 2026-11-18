@@ -9,7 +9,10 @@
 import { h, panel, fmtTime, fmtBytes } from '../dom.js';
 import { uploadConfig, kindTag } from '../upload.js';
 import * as chat from '../chat-session.js';
-import { voiceSupport, startRecording, voiceFileFrom, voiceSeconds, isVoice, fmtDuration, MAX_MS } from '../voice.js';
+import {
+  voiceSupport, startRecording, voiceFileFrom, voiceSeconds, isVoice, fmtDuration, MAX_MS,
+  voicePrefs, setVoicePref, RECORD_KBPS, COMPRESS_KBPS, NEXT_MODES,
+} from '../voice.js';
 import * as audioPlayer from '../player.js';
 import { audioCard } from '../audio-card.js';
 import { viewImages, isPlainClick } from '../viewer.js';
@@ -458,7 +461,9 @@ export async function mount(view, ctx) {
       chat.say(t('upload.tooLarge', { name: file.name, max: fmtBytes(cfg.maxFileSize) }), 'warn');
       return;
     }
-    chat.sendVoice(await voiceFileFrom(file));
+    const voiceFile = await voiceFileFrom(file);
+    // Phone recorders save ~128 kbit/s: the server makes it small Opus (when the setting is on).
+    chat.sendVoice(voiceFile, { kbps: isVoice(voiceFile.name) ? voicePrefs().compress : 0 });
   });
 
   // The "this browser can't record - opening the phone's recorder" note: only the first time on
@@ -487,7 +492,7 @@ export async function mount(view, ctx) {
     voice = attempt;
     renderVoice();
     try {
-      const rec = await startRecording(onVoiceTick);
+      const rec = await startRecording(onVoiceTick, { kbps: voicePrefs().record });
       if (voice !== attempt) { rec.cancel(); return; } // cancelled while the browser asked for the mic
       voice = { mode: 'rec', rec, ms: 0, level: 0 };
       renderVoice();
@@ -897,7 +902,7 @@ export async function mount(view, ctx) {
   }
 
   // ---------- the settings box (⚙) ----------
-  // Tabs ROOM / NOTIFICATIONS / DISPLAY / FORMATTING; inside each, rows "label | control" in a
+  // Tabs ROOM / NOTIFICATIONS / DISPLAY / VOICE / FORMATTING; inside each, rows "label | control" in a
   // grid. Explanations sit behind a "?" per tab instead of filling the box with small print.
   const ns = () => notify.settings();
   const pick = (values, label, current, onchange) => {
@@ -1073,6 +1078,38 @@ export async function mount(view, ctx) {
       row(t('set.days'), daysSwitch),
       row(t('set.hover'), hoverSwitch)));
 
+  // VOICE: recording quality, server compression of recorder-app files, auto-play (voice.js).
+  const voiceHelp = helpBlock(t('set.voice.hint'), t('set.voice.compressHint'), t('set.voice.nextHint'));
+  const kbpsText = (k, zero) => (k ? t('set.voice.kbps', { k, size: k * 7.5 }) : zero); // kbit/s -> KB a minute
+  const vp = voicePrefs();
+  const recordPick = pick(RECORD_KBPS.map((k) => [k, kbpsText(k, t('set.voice.browser'))]), t('set.voice.record'),
+    vp.record, (v) => setVoicePref('record', Number(v)));
+  const compressPick = pick(COMPRESS_KBPS.map((k) => [k, kbpsText(k, t('set.voice.keep'))]), t('set.voice.compress'),
+    vp.compress, (v) => setVoicePref('compress', Number(v)));
+  const compressState = h('span', { class: 'muted set-note' });
+  const nextPick = pick(NEXT_MODES.map((m) => [m, t(`set.voice.next.${m}`)]), t('set.voice.next'),
+    vp.next, (v) => setVoicePref('next', v));
+  const paneVoice = h('div', { class: 'set-pane' },
+    voiceHelp.hint,
+    grid(
+      row(t('set.voice.record'), recordPick),
+      row(t('set.voice.compress'), compressPick, compressState),
+      row(t('set.voice.next'), nextPick)));
+  // Whether the server can compress at all (ffmpeg) - asked once, when the tab is first opened.
+  let voiceServerAsked = false;
+  function checkVoiceServer() {
+    if (voiceServerAsked) return;
+    voiceServerAsked = true;
+    fetch('/api/chat/voice', { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((info) => {
+        if (info?.compress !== false) return;
+        compressPick.disabled = true;
+        compressState.textContent = t('set.voice.noServer');
+      })
+      .catch(() => { voiceServerAsked = false; });
+  }
+
   // FORMATTING: cheat sheet (see INLINE_RE / FENCE_RE).
   const paneFormat = h('div', { class: 'set-pane' },
     h('table', { class: 'md-help' }, h('tbody', null, [
@@ -1088,6 +1125,7 @@ export async function mount(view, ctx) {
     room: { pane: paneRoom, help: roomHelp },
     notify: { pane: paneNotify, help: notifyHelp },
     display: { pane: paneDisplay, help: displayHelp },
+    voice: { pane: paneVoice, help: voiceHelp },
     format: { pane: paneFormat, help: null },
   };
   let setTab = 'room';
@@ -1108,6 +1146,13 @@ export async function mount(view, ctx) {
       setTabBtns[key].setAttribute('aria-selected', String(key === id));
     }
     helpSlot.replaceChildren(setPanes[id].help?.btn ?? '');
+    if (id === 'voice') {
+      const now = voicePrefs(); // may have changed in another tab
+      recordPick.value = now.record;
+      compressPick.value = now.compress;
+      nextPick.value = now.next;
+      checkVoiceServer();
+    }
   }
 
   rules.append(
@@ -1115,7 +1160,7 @@ export async function mount(view, ctx) {
       h('div', { class: 'set-tabs', role: 'tablist' }, Object.values(setTabBtns)),
       helpSlot, closeSet),
     h('div', { class: 'set-room-name' }, '# ', roomTitle),
-    paneRoom, paneNotify, paneDisplay, paneFormat);
+    paneRoom, paneNotify, paneDisplay, paneVoice, paneFormat);
   showSetTab('room');
 
   function toggleRules(open = rules.hidden, tab = null) {
@@ -1395,7 +1440,8 @@ export async function mount(view, ctx) {
     if (a.kind === 'audio' && isVoice(a.name)) {
       // A voice message: the player plus a small download link instead of the long name.
       // The "now playing" bar shows "🎤 <user> · 21:05".
-      const meta = { title: `🎤 ${m?.user ?? ''}`, subtitle: m ? fmtTime(m.time) : '' };
+      // The same meta as chat-session's auto-play of the next voice message.
+      const meta = m ? chat.voiceMeta(m, a) : { title: '🎤' };
       return h('div', { class: 'chat-att' }, voicePlayer(url, voiceSeconds(a.name), meta).el,
         h('a', { class: 'att-caption voice-dl', href: url + '?download=true', download: a.name, title: a.name },
           `⬇ ${fmtBytes(a.size)}`));

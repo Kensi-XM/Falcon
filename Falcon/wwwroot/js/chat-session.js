@@ -17,6 +17,9 @@ import { api, createHub, hubErrorText } from './api.js';
 import { t } from './i18n.js';
 import * as transfers from './transfers.js';
 import * as notify from './notify.js';
+import * as player from './player.js';
+import { fmtTime } from './dom.js';
+import { isVoice, voiceSeconds, voicePrefs } from './voice.js';
 
 const KEEP = 20000;        // messages kept in memory per room (older pages loaded by scrolling up)
 const HISTORY_PAGE = 100;  // messages per page from the server (/history, /older)
@@ -585,10 +588,12 @@ export function detach(item) {
 // the upload finishes - wherever the user is by then. The typed draft is not touched; an
 // open reply goes with the voice message.
 
-export function sendVoice(file) {
+// kbps: ask the server to re-encode it (recordings from other apps; see VoiceCompressor.cs).
+export function sendVoice(file, { kbps = 0 } = {}) {
   const reply = state.draft.replyTo?.room === state.room ? state.draft.replyTo : null;
   if (reply) state.draft.replyTo = null;
-  const voice = { item: transfers.start(file, 'chat'), room: state.room, reply };
+  const query = kbps > 0 ? `?voiceKbps=${kbps}` : '';
+  const voice = { item: transfers.start(file, 'chat', { query }), room: state.room, reply };
   state.voices.push(voice);
   emit('draft');
 
@@ -609,6 +614,37 @@ export function sendVoice(file) {
     }
   });
 }
+
+// ---------- voice messages one after another ----------
+// When a voice message ends, the next one in the same room starts by itself (Telegram-like):
+// the next from other people (default), the next from anyone, or none (chat settings -> VOICE).
+// Lives here, not in the panel, so it goes on while another section is open.
+
+export const voiceUrl = (a) => `/api/chat/files/${a.id}/content`;
+
+/** Player info of a voice message: "🎤 user · 21:05" in the bar; voice = where it is in the chat. */
+export function voiceMeta(m, a) {
+  return {
+    title: `🎤 ${m.user}`,
+    subtitle: fmtTime(m.time),
+    seconds: voiceSeconds(a.name),
+    section: 'chat',
+    voice: { room: m.room, id: m.id },
+  };
+}
+
+const voiceOf = (m) => (m.attachments ?? []).find((a) => a.kind === 'audio' && isVoice(a.name));
+
+player.onEnd(() => {
+  const at = player.state.meta?.voice;
+  const mode = voicePrefs().next;
+  if (!at || mode === 'off') return false;
+  const next = messagesOf(at.room).find((m) => m.id > at.id && voiceOf(m) && (mode === 'all' || m.user !== me?.userName));
+  if (!next) return false;
+  const a = voiceOf(next);
+  player.play(voiceUrl(a), voiceMeta(next, a));
+  return true;
+});
 
 export function cancelVoice(voice) {
   transfers.cancel(voice.item);

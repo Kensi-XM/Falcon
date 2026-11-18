@@ -48,6 +48,7 @@ builder.Services.Configure<FilesOptions>(builder.Configuration.GetSection(FilesO
 builder.Services.AddSingleton<FileStorage>();
 builder.Services.AddHostedService<FileCleanupService>();
 builder.Services.AddHostedService<AudioScanService>(); // tags of audio uploaded before tags were read
+builder.Services.AddSingleton<VoiceCompressor>();     // voice messages from recorder apps -> small Opus (ffmpeg)
 
 // SQLite database: a single file, no separate DB server - ideal for a 2 GB board.
 builder.Services.AddDbContext<FalconDbContext>(options =>

@@ -20,7 +20,7 @@ function emit(item) {
 }
 
 /** Starts uploading a File. Returns the tracking item at once. */
-export function start(file, scope) {
+export function start(file, scope, { query = '' } = {}) {
   const ctrl = new AbortController();
   const item = { id: nextId++, file, scope, progress: 0, state: 'uploading', result: null, error: null, ctrl };
   active.add(item);
@@ -28,6 +28,7 @@ export function start(file, scope) {
   let lastEmit = 0;
   item.promise = uploadFile(file, scope, {
     signal: ctrl.signal,
+    query,
     onProgress: (p) => {
       item.progress = p;
       // Progress events come very often - redraw at most ~5 times a second.

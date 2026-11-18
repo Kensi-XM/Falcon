@@ -164,6 +164,25 @@ folder (keep it with the backup: a new key makes every device subscribe again, w
 itself on its next visit). Falcon contacts only the known push services (Google, Microsoft,
 Mozilla, Apple), so the server needs outgoing HTTPS to them.
 
+## Voice message compression (optional)
+
+Where the browser cannot record (Tor Browser switches the microphone off), voice messages come
+from the phone's recorder app, usually ~128 kbit/s M4A: 4-8 times bigger than a recording made
+in the browser. With [ffmpeg](https://ffmpeg.org/) on the server, Falcon re-encodes such files
+to small Opus (16-48 kbit/s, chosen per device in chat settings → VOICE). Without ffmpeg
+everything works, the files just stay as they are.
+
+| Setting | Default | |
+|---|---|---|
+| `Falcon:Voice:Ffmpeg` | `ffmpeg` (from `PATH`) | full path to ffmpeg, if it is somewhere else |
+
+Install it: Debian / Ubuntu / Armbian `sudo apt install ffmpeg`, Fedora `sudo dnf install
+ffmpeg-free`, Windows `winget install Gyan.FFmpeg` (then restart the Falcon service), Docker:
+add `RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf
+/var/lib/apt/lists/*` to the final stage of the Dockerfile. The log says on the first voice
+message whether it was found. ffmpeg gets only the local file (no network), at most 100 MB and
+2 minutes per file.
+
 ## Data and files
 
 | Setting | Default | |
@@ -199,4 +218,4 @@ settings ([features.md](features.md)):
 - per user, on the server: theme, language, name colour, chat status, chat rooms and their
   auto-delete rules, users and their rights (USERS);
 - per device (in that browser): notifications and sounds, photo / video autoload, message
-  width, time format, day lines, highlight under the mouse, the hidden menu.
+  width, time format, day lines, highlight under the mouse, voice settings, the hidden menu.

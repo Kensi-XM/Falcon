@@ -35,7 +35,10 @@ on the server.
 - **Attachments.** "+" next to the input, drag and drop, or paste. Up to 4 GB per file,
   uploads resume after a dropped connection. Photos, videos and text files show in the chat.
 - **Voice messages.** The microphone button: a short press starts recording, holding records
-  while held. Needs HTTPS (or .onion); otherwise the phone's own recorder app is offered.
+  while held. Needs HTTPS (or .onion); otherwise the phone's own recorder app is offered, and
+  the server makes its big files small (needs ffmpeg: [configuration](configuration.md#voice-message-compression-optional)).
+  When a voice message ends, the next one in the room plays by itself (by default only
+  others' messages, yours are skipped).
 - **Pictures** open over the page: zoom with the wheel, pinch, double click / tap, `+` `-`
   `0` `1`; drag when zoomed; `← →` and swipes go through the pictures of the room; `Esc`, the
   phone's Back or a click next to the picture close it. Ctrl / middle click still opens a new tab.
@@ -79,6 +82,7 @@ Chat settings (⚙) → NOTIFICATIONS:
 | ROOM | members of a closed room (invite, remove, rename, leave, delete), auto-delete rules |
 | NOTIFICATIONS | see above (per device) |
 | DISPLAY | photos / videos load automatically or on tap; message width (whole, ~120, ~90, ~70 characters); time format (21:05, 21:05:33, 17.11 21:05); day lines on / off; highlight under the mouse on / off (all per device) |
+| VOICE | recording quality (16-48 kbit/s or the browser's default); compressing recordings from other apps (16-48 kbit/s or off); after a voice message: play the next from others / from anyone / stop (all per device) |
 | FORMATTING | the formatting cheat sheet |
 
 "?" in the box explains the current tab.

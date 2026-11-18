@@ -183,7 +183,10 @@ public static class UploadEndpoints
         return Results.Ok(new UploadStatus(id, offset + written, storage.Options.ChunkSizeBytes));
     }
 
-    private static async Task<IResult> CompleteAsync(Guid id, ClaimsPrincipal me, FalconDbContext db, FileStorage storage)
+    // voiceKbps: a voice message from a recorder app (the browser could not record, e.g. Tor
+    // Browser) - make it small: Opus at that bitrate (VoiceCompressor; nothing happens without ffmpeg).
+    private static async Task<IResult> CompleteAsync(Guid id, int? voiceKbps, ClaimsPrincipal me, FalconDbContext db,
+        FileStorage storage, VoiceCompressor voices)
     {
         var entry = await FindOwn(db, id, me);
         if (entry is null) return Results.NotFound();
@@ -196,6 +199,8 @@ public static class UploadEndpoints
         File.Move(storage.PartPathFor(id), storage.PathFor(id), overwrite: true);
         entry.Status = FileStatus.Ready;
         entry.CreatedUtc = DateTime.UtcNow;
+        if (voiceKbps is int kbps && entry.Scope == FileScope.Chat && entry.FileName.StartsWith("voice-") && AudioTags.IsAudio(entry))
+            await voices.CompressAsync(entry, storage, kbps);
         // Music: title, artist, cover, length - read once now (only the header is parsed).
         if (AudioTags.IsAudio(entry)) AudioTags.Scan(entry, storage);
         await db.SaveChangesAsync();

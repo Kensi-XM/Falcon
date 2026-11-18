@@ -780,6 +780,9 @@ public sealed class ChatModule : IFalconModule
                 ? storage.Serve(http, entry, download == true)
                 : Results.NotFound());
 
+        // GET /api/chat/voice - can the server make voice messages from recorder apps small (ffmpeg)?
+        api.MapGet("/voice", (VoiceCompressor voices) => new { compress = voices.Available, bitrates = VoiceCompressor.Bitrates });
+
         // ---------- the calendar (chat.js: click a day separator) ----------
 
         // GET /api/chat/days?room=1&tz=180 - the days with messages: [{ day: "2026-11-17", count: 34 }].
