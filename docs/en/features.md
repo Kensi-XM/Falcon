@@ -23,7 +23,9 @@ on the server.
 
 ## Chat
 
-- **Rooms.** MAIN and PRIVATE are open to every chat user. "+" creates a closed room: only its
+- **Rooms.** The room tabs, "+", "● N" and ⚙ sit in the top bar of the page (next to `~/chat`;
+  on a phone next to ☰), so the messages get the whole height. MAIN and PRIVATE are open to
+  every chat user. "+" creates a closed room: only its
   members see its messages, files and music. Its owner and moderators invite and remove people.
 - **Messages.** Reply, edit, copy, delete: tap or click a message, or use the keyboard (`↑ ↓`
   to pick a message, then `R` reply, `E` edit, `C` copy, `Del` delete). `↑` in an empty box
@@ -50,7 +52,7 @@ on the server.
 
 ### Who is online
 
-The "● N" button in the chat bar lists everyone with chat access:
+The "● N" button in the top bar lists everyone with chat access:
 
 - **Detected**: online while Falcon is open and in use (any section, also over Tor), away
   when the tab is hidden or untouched for 5 minutes, offline about a minute after the page is

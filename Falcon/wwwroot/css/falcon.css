@@ -304,14 +304,19 @@ body { background: var(--background-color); }
 .chat-armor pre { margin: 0; padding: 6px 8px; max-height: 240px; overflow: auto; white-space: pre; font-size: .85em; line-height: 1.35; user-select: all; }
 .chat-att { margin: 4px 0 6px; }
 .chat-att .att-load { display: block; margin-bottom: 2px; padding: 2px 10px; }
-/* CHAT header: CHAT [MAIN] [PRIVATE] [~room] [+] ........ [⚙] - one line, also on phones. */
-.terminal-card.panel.chat-card > header { display: flex; align-items: center; gap: 12px; flex-wrap: nowrap; padding: 7px 12px; }
+/* CHAT controls in the page top bar (panels/chat.js): ~/chat [MAIN] [PRIVATE] [~room] [+] [● 3] .... [⚙] LINK
+   - on a phone: ☰ [MAIN] [PRIVATE] ... [⚙] ● (the bar a section fills: #bar-tools / #mobile-tools). */
+.bar-tools { flex: 1; min-width: 0; display: flex; align-items: center; }
+.bar-tools:empty { display: none; }
+body.bar-tools-on .topbar .path { flex: none; }
+.chat-bar { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+
 .chat-rooms { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 /* Every button of the bar the same height (room tabs, "+", "● 3", gear). */
-.chat-card > header .chat-room, .chat-card > header .chat-people-btn, .chat-card > header .chat-gear {
+.chat-bar .chat-room, .chat-bar .chat-people-btn, .chat-bar .chat-gear {
   display: inline-flex; align-items: center; justify-content: center;
   height: 26px; min-width: 26px; padding: 0 12px; line-height: 1; }
-.chat-card > header .chat-room-new, .chat-card > header .chat-gear { padding: 0 8px; }
+.chat-bar .chat-room-new, .chat-bar .chat-gear { padding: 0 8px; }
 .chat-room { padding: 0 8px; font-size: .85em; border: 1px solid transparent; white-space: nowrap; }
 .chat-room.active { border-color: var(--accent); color: var(--accent); }
 .chat-room .badge { margin-left: 6px; padding: 0 5px; background: var(--accent); color: var(--invert-font-color); font-size: .8em; }
@@ -642,10 +647,12 @@ dialog.help table td:first-child { white-space: nowrap; }
   .metrics { grid-template-columns: repeat(2, 1fr); gap: 12px; }
   /* --app-h = visible height (shrinks with the keyboard, see app.js); 48px bar + 24px padding. */
   .chat-card { height: calc(var(--app-h, 100dvh) - 72px - var(--np-space, 0px)); min-height: 200px; }
-  /* A phone: the bar a little tighter, so the rooms still fit on one line. */
-  .terminal-card.panel.chat-card > header { gap: 8px; padding: 6px 8px; }
-  .chat-card > header .chat-room, .chat-card > header .chat-people-btn { padding: 0 9px; }
-  .chat-card > header .chat-room-new, .chat-card > header .chat-gear { padding: 0 7px; }
+  /* A phone: the controls replace the section title in the top bar, a little tighter. */
+  body.bar-tools-on .mobile-title { display: none; }
+  body.bar-tools-on .mobilebar { gap: 6px; }
+  .chat-bar { gap: 6px; }
+  .chat-bar .chat-room, .chat-bar .chat-people-btn { padding: 0 9px; }
+  .chat-bar .chat-room-new, .chat-bar .chat-gear { padding: 0 7px; }
   .chat-form textarea { font-size: 16px; } /* < 16px makes iPhone zoom into the page on focus */
   .chat-form .btn { padding: 4px 10px; }
   .actions .btn { flex: 1 1 auto; }

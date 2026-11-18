@@ -1214,8 +1214,16 @@ export async function mount(view, ctx) {
     renderAll();
   }
   renderMediaBtn();
-  const header = card.querySelector('header');
-  header.append(tabs, peopleBtn, gearBtn);
+  // Room tabs, "● N" and ⚙ live in the page's own top bar (next to "~/chat", or "☰" on a
+  // phone), not in a header of their own: one line less, which matters most on a phone with the
+  // keyboard open. The slot follows the layout when the window crosses the phone width.
+  card.querySelector('header').remove();
+  const chatBar = h('div', { class: 'chat-bar' }, tabs, peopleBtn, gearBtn);
+  const phoneLayout = window.matchMedia('(max-width: 760px)');
+  const placeChatBar = () => document.getElementById(phoneLayout.matches ? 'mobile-tools' : 'bar-tools')?.append(chatBar);
+  placeChatBar();
+  phoneLayout.addEventListener('change', placeChatBar);
+  document.body.classList.add('bar-tools-on');
   card.querySelector('.panel-body').prepend(newRoom, rules, peopleBox, ruleLine);
   view.append(card);
   fitRow(); // the phone layout uses a bigger font - measure again when the window changes
@@ -2044,6 +2052,9 @@ export async function mount(view, ctx) {
     chat.setViewing(false);
     window.visualViewport?.removeEventListener('resize', onViewport);
     listResize.disconnect();
+    phoneLayout.removeEventListener('change', placeChatBar);
+    chatBar.remove();
+    document.body.classList.remove('bar-tools-on');
     window.removeEventListener('resize', fitRow);
     document.removeEventListener('keydown', onEsc);
     document.removeEventListener('keydown', onVoiceKey, true);

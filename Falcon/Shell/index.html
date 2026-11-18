@@ -23,6 +23,7 @@
     <button class="icon-btn" id="menu-btn" type="button" aria-controls="sidebar" aria-expanded="false"
             data-i18n-aria="app.menu">&#9776;</button>
     <span class="mobile-title" id="mobile-title">FALCON</span>
+    <span class="bar-tools" id="mobile-tools"></span>
     <span class="mobile-transfers info" id="mobile-transfers" hidden></span>
     <span class="link-dot muted" id="link-dot" aria-hidden="true">&#9679;</span>
   </header>
@@ -59,6 +60,8 @@
         <button class="side-btn" id="side-btn" type="button" aria-controls="sidebar" aria-expanded="true"
                 data-i18n-aria="app.menuToggle">&#9776;</button>
         <span class="path" id="path">~/</span>
+        <!-- A section may put its own controls here (CHAT: rooms, people, settings). -->
+        <span class="bar-tools" id="bar-tools"></span>
         <span id="link" class="muted" aria-live="polite">LINK: --</span>
         <span id="clock"></span>
       </header>
