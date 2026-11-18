@@ -1,4 +1,4 @@
-# Falcon in Docker (linux/amd64 and linux/arm64). Usage: docs/docker.md
+# Falcon in Docker (linux/amd64 and linux/arm64). Usage: docs/en/docker.md
 #   docker compose up -d            with the docker-compose.yml next to this file
 #   docker build -t falcon .        just the image
 

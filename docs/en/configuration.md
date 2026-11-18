@@ -1,7 +1,9 @@
+**English** · [Русский](../ru/configuration.md)
+
 # Configuration
 
 All settings with their defaults and comments are in
-[`Falcon/appsettings.json`](../Falcon/appsettings.json). Do not edit that file on a server:
+[`Falcon/appsettings.json`](../../Falcon/appsettings.json). Do not edit that file on a server:
 an update replaces it. Set only what you change, in the place your install type uses:
 
 | Install | Where | After a change |
@@ -188,3 +190,13 @@ Mozilla, Apple), so the server needs outgoing HTTPS to them.
 
 `Logging:LogLevel:Default` (`Information`). Where the log goes: Linux `journalctl -u falcon -f`,
 Windows Event Viewer (warnings and errors), Docker `docker compose logs -f`.
+
+## Settings in the app, not here
+
+Some settings belong to a person or a device and are set in Falcon itself, not in the server
+settings ([features.md](features.md)):
+
+- per user, on the server: theme, language, name colour, chat status, chat rooms and their
+  auto-delete rules, users and their rights (USERS);
+- per device (in that browser): notifications and sounds, photo / video autoload, message
+  width, time format, day lines, highlight under the mouse, the hidden menu.

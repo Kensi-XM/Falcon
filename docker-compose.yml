@@ -1,4 +1,4 @@
-# Falcon with Docker Compose. Usage: docs/docker.md
+# Falcon with Docker Compose. Usage: docs/en/docker.md
 #
 #   1. put the first administrator's password into a file .env next to this one:
 #        FALCON_ADMIN_PASSWORD=a-long-passphrase-of-12+-characters
@@ -6,7 +6,7 @@
 #   3. open http://<this computer>:8080 and log in as "admin"
 #
 # Every setting from Falcon/appsettings.json can be set below as an environment variable:
-# "__" separates the levels (Falcon:Modules:Wled -> Falcon__Modules__Wled). docs/configuration.md
+# "__" separates the levels (Falcon:Modules:Wled -> Falcon__Modules__Wled). docs/en/configuration.md
 services:
   falcon:
     image: ghcr.io/kensi-xm/falcon:latest
@@ -26,7 +26,7 @@ services:
       Falcon__Modules__Files: "true"
       Falcon__Modules__Wled: "false"
       # Wled__Host: 192.168.1.50   # with Falcon__Modules__Wled: "true"
-      Falcon__Modules__Air: "false" # Bluetooth sensor: needs the host's D-Bus, see docs/docker.md
+      Falcon__Modules__Air: "false" # Bluetooth sensor: needs the host's D-Bus, see docs/en/docker.md
       # Files__MaxFileSizeMB: "4096"
       # Files__UserQuotaMB: "0"
       # Behind a reverse proxy (nginx, Caddy, Traefik) in another container that sets

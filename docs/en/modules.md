@@ -1,3 +1,5 @@
+**English** · [Русский](../ru/modules.md)
+
 # Adding a module
 
 A module is one section of Falcon: a menu item, its page, its API and, if needed, background
@@ -182,7 +184,7 @@ Put defaults into a section of `Falcon/appsettings.json` and bind it in `AddServ
 services.Configure<NotesOptions>(configuration.GetSection("Notes"));
 ```
 
-Then document the keys in [configuration.md](configuration.md). Users override them like any
+Then document the keys in [configuration.md](configuration.md) (and its Russian copy in `docs/ru`). Users override them like any
 other setting (`Notes__MaxNotes=100`).
 
 ## Checklist
@@ -192,3 +194,4 @@ other setting (`Notes__MaxNotes=100`).
 - [ ] texts in both languages in `i18n.js`
 - [ ] input checked on the server (lengths, ownership: whose data is it?)
 - [ ] `dotnet build` without warnings; tried with a non-admin user who has, and has not, access
+- [ ] the section described in `docs/en/features.md` and `docs/ru/features.md`

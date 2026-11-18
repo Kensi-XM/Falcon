@@ -1,3 +1,5 @@
+**English** · [Русский](../ru/install-windows.md)
+
 # Installing on Windows
 
 Windows 10, 11 or Windows Server, 64-bit. Falcon runs as a Windows service: it starts with
@@ -7,7 +9,7 @@ AIR_MONITOR (Bluetooth sensor) works on Linux only; everything else works on Win
 
 ## 1. Download
 
-From the [Releases](../../../releases) page take `falcon-<version>-win-x64.zip` and unpack it
+From the [Releases](../../../../releases) page take `falcon-<version>-win-x64.zip` and unpack it
 (right click, Extract All).
 
 ## 2. Install
@@ -68,7 +70,7 @@ Errors and warnings go to Event Viewer → Windows Logs → Application.
 
 Run `install.ps1` again with other answers or options, or edit
 `appsettings.Production.json` (JSON, same structure as
-[`appsettings.json`](../Falcon/appsettings.json)) and restart the service. Example:
+[`appsettings.json`](../../Falcon/appsettings.json)) and restart the service. Example:
 
 ```json
 {

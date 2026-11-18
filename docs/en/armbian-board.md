@@ -1,3 +1,5 @@
+**English** · [Русский](../ru/armbian-board.md)
+
 # The author's setup: an Armbian board
 
 How Falcon runs at the author's home: an ARM64 board with Armbian, updated from a Windows PC

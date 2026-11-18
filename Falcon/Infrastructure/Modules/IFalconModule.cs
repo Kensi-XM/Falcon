@@ -17,7 +17,7 @@ public enum ModuleAccess
 ///   2. add it to the FalconModules.Known list;
 ///   3. create wwwroot/js/panels/{Id}.js with the panel UI.
 /// Everything else (the /api/{Id} prefix, permission checks, the menu item, switching it off
-/// with Falcon:Modules:{Id}=false) is wired automatically. Step by step: docs/modules.md.
+/// with Falcon:Modules:{Id}=false) is wired automatically. Step by step: docs/en/modules.md.
 /// </summary>
 public interface IFalconModule
 {

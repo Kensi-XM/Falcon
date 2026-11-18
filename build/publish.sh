@@ -6,8 +6,8 @@
 #   VERSION=1.2.0 ./build/publish.sh        version in the file names (default: from git)
 #
 # Result in artifacts/:
-#   falcon-<version>-linux-x64.tar.gz   ->  unpack, run  sudo ./install.sh      (docs/install-linux.md)
-#   falcon-<version>-win-x64.zip        ->  unpack, run  .\install.ps1 as admin (docs/install-windows.md)
+#   falcon-<version>-linux-x64.tar.gz   ->  unpack, run  sudo ./install.sh      (docs/en/install-linux.md)
+#   falcon-<version>-win-x64.zip        ->  unpack, run  .\install.ps1 as admin (docs/en/install-windows.md)
 # Needs the .NET 10 SDK. On Windows use build\publish.ps1 instead.
 set -euo pipefail
 

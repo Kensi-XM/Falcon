@@ -1,3 +1,5 @@
+**English** · [Русский](../ru/install-linux.md)
+
 # Installing on Linux
 
 For any Linux with systemd on a 64-bit x86 or ARM CPU: Debian, Ubuntu, Raspberry Pi OS
@@ -8,7 +10,7 @@ Prefer containers? See [docker.md](docker.md).
 
 ## 1. Download
 
-From the [Releases](../../../releases) page, take the package for your CPU:
+From the [Releases](../../../../releases) page, take the package for your CPU:
 
 | CPU | Package | Check with `uname -m` |
 |---|---|---|
@@ -93,8 +95,8 @@ or edit `/etc/falcon/falcon.env` and restart. All settings: [configuration.md](c
 ## Updating
 
 Download the new release, unpack it, and run its `install.sh` the same way. The database is
-migrated automatically on the first start. If the new version does not start, the installer
-puts the previous one back.
+migrated automatically on the first start. If the new version (or new settings, e.g. a port
+that is taken) does not start, the installer puts the previous version and settings back.
 
 ## Backup
 

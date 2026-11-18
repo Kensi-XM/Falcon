@@ -95,7 +95,7 @@ if [ ! -f "$env_file" ]; then
   first=yes
   install -m 600 /dev/null "$env_file"
   echo "# Falcon settings: KEY=value, one per line. After a change:  sudo systemctl restart falcon" >> "$env_file"
-  echo "# \"__\" = a level in appsettings.json (Falcon__Modules__Chat = Falcon:Modules:Chat). See docs/configuration.md" >> "$env_file"
+  echo "# \"__\" = a level in appsettings.json (Falcon__Modules__Chat = Falcon:Modules:Chat). See docs/en/configuration.md (Russian: docs/ru)" >> "$env_file"
 else
   # Put back if the new settings keep Falcon from starting (e.g. a port that is taken).
   cp -p "$env_file" "$env_file.bak"

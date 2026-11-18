@@ -1,0 +1,103 @@
+**English** · [Русский](../ru/features.md)
+
+# Using Falcon
+
+What the sections can do and where their settings are. Settings marked *per device* are kept
+in that browser only (a phone and a computer usually want different ones); everything else is
+on the server.
+
+## Everywhere
+
+- **Menu.** On a computer the "☰" button at the top left (or the `\` key) hides the menu, so
+  a section gets the whole width; a dot on it shows unread chat messages. On a phone the menu
+  is a drawer.
+- **Themes and language** (EN / RU): in the account menu at the bottom of the menu.
+  `T` switches the theme, `L` the language.
+- **Keyboard.** `?` shows every shortcut, `1`–`9` open sections (`Alt+1`–`9` even while
+  typing), `/` jumps to the first input field.
+- **Installable app.** In Edge or Chrome over HTTPS: browser menu → "Install Falcon" (on a
+  phone: "Add to phone"). It opens without the browser frame and can receive notifications
+  when it is closed. Not in Tor Browser.
+- **Unread messages** also show in the tab title: `(3) FALCON :: CHAT`, `(@2)` when someone
+  mentioned you.
+
+## Chat
+
+- **Rooms.** MAIN and PRIVATE are open to every chat user. "+" creates a closed room: only its
+  members see its messages, files and music. Its owner and moderators invite and remove people.
+- **Messages.** Reply, edit, copy, delete: tap or click a message, or use the keyboard (`↑ ↓`
+  to pick a message, then `R` reply, `E` edit, `C` copy, `Del` delete). `↑` in an empty box
+  edits your last message. Moderators (a right given in USERS) delete other people's messages,
+  but never an admin's.
+- **Formatting.** ` ```code``` ` blocks with highlighting and a COPY button, `` `code` ``,
+  `||spoiler||`, `**bold**`, `__italic__`, `~~strike~~`. Links become clickable; `@name`
+  mentions a user (in the colour they picked).
+- **Attachments.** "+" next to the input, drag and drop, or paste. Up to 4 GB per file,
+  uploads resume after a dropped connection. Photos, videos and text files show in the chat.
+- **Voice messages.** The microphone button: a short press starts recording, holding records
+  while held. Needs HTTPS (or .onion); otherwise the phone's own recorder app is offered.
+- **Pictures** open over the page: zoom with the wheel, pinch, double click / tap, `+` `-`
+  `0` `1`; drag when zoomed; `← →` and swipes go through the pictures of the room; `Esc`, the
+  phone's Back or a click next to the picture close it. Ctrl / middle click still opens a new tab.
+- **Auto-delete rules** per room: keep only the last N messages and/or delete messages older
+  than a given time. Open rooms: admins and moderators set them; closed rooms: also the owner.
+- **Day lines and calendar.** "Today", "Yesterday", "Mon, 15 November" where a new day starts;
+  the current day stays at the top while scrolling. A click on it opens a calendar of the
+  days with messages; picking one jumps there.
+
+### Who is online
+
+The "● N" button in the chat bar lists everyone with chat access:
+
+- **Detected**: online while Falcon is open and in use (any section, also over Tor), away
+  when the tab is hidden or untouched for 5 minutes, offline about a minute after the page is
+  closed. Offline people show "last seen …".
+- **Set by hand**: online for 10 minutes … 1 day (then back to detected; "+10 min" extends
+  it), away, do not disturb, invisible (others see you as offline).
+
+### Notifications (per device)
+
+Chat settings (⚙) → NOTIFICATIONS:
+
+- **Per room**: every message, only `@me` and replies to my messages, or nothing.
+- **When**: only when I am not looking at that room, or always.
+- **Sound**: pi-lip, marimba, bubbles, glass, string, bells or none, a separate sound for
+  `@me` / replies, volume. Made by the browser, so it also works in Tor Browser. Browsers
+  allow sound only after one click on the page.
+- **System notifications**: in normal browsers and installed apps over HTTPS. A device that
+  switches them on subscribes to push: the server sends notifications through the browser
+  maker's push service (encrypted for the device), so they arrive also when Falcon is closed.
+  What they show: sender and text, only the sender, or nothing. **CHECK** sends a test. Tor
+  Browser has no system notifications.
+- **Do not disturb** (your status) silences everything. Logging out stops this device's
+  pushes; a password reset by the admin stops all of that user's pushes.
+
+### Chat settings (⚙)
+
+| Tab | What |
+|---|---|
+| ROOM | members of a closed room (invite, remove, rename, leave, delete), auto-delete rules |
+| NOTIFICATIONS | see above (per device) |
+| DISPLAY | photos / videos load automatically or on tap; message width (whole, ~120, ~90, ~70 characters); time format (21:05, 21:05:33, 17.11 21:05); day lines on / off; highlight under the mouse on / off (all per device) |
+| FORMATTING | the formatting cheat sheet |
+
+"?" in the box explains the current tab.
+
+## Music
+
+Every music file sent to the chat (in the rooms you see), as one playlist with tags and
+covers. The player keeps playing in other sections; its bar sits under the top bar.
+Keys everywhere: `K` play / pause, `,` `.` back / forward 10 s, `[` `]` previous / next,
+`-` `=` volume, `M` mute; speed 0.5×–2× in the bar.
+
+## Files
+
+Personal folder (only you) and a shared folder (everyone with FILES). Resumable uploads up to
+4 GB, pictures open in the image viewer. The uploader (or, in the shared folder, an admin)
+deletes files.
+
+## Users (admins)
+
+Create accounts (there is no public sign-up), reset passwords, tick which sections each user
+may open and give the chat moderator right. Access changes apply within a minute, also to
+open pages.

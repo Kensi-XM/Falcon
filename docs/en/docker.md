@@ -1,10 +1,12 @@
+**English** · [Русский](../ru/docker.md)
+
 # Running in Docker
 
 The image works on `linux/amd64` and `linux/arm64` (Raspberry Pi 4/5 and other 64-bit boards).
 
 ## Quick start
 
-1. Get [`docker-compose.yml`](../docker-compose.yml) (clone the repository, or download just
+1. Get [`docker-compose.yml`](../../docker-compose.yml) (clone the repository, or download just
    that file into an empty folder).
 2. Next to it create a file `.env` with the first administrator's password (12+ characters):
 
