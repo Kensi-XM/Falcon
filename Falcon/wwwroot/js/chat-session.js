@@ -93,6 +93,7 @@ async function connect() {
   hub.on('roomGone', onRoomGone);
   hub.on('person', onPerson);
   hub.on('presence', onPresence);
+  hub.on('pushSwitch', (on) => notify.serverPushChanged(on)); // an admin switched push on / off
   hub.onreconnecting(() => { setLink('reconnecting'); log('warn', t('hub.reconnecting', { path: '/hubs/chat' })); });
   hub.onreconnected(() => {
     setLink('online');

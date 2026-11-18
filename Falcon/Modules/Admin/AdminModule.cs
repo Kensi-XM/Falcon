@@ -4,7 +4,9 @@ using Falcon.Infrastructure;
 using Falcon.Infrastructure.Auth;
 using Falcon.Infrastructure.Modules;
 using Falcon.Infrastructure.Storage;
+using Falcon.Modules.Chat;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 
 namespace Falcon.Modules.Admin;
@@ -136,7 +138,7 @@ public sealed class AdminModule : IFalconModule
         // at once and forgets every device subscription (on again, each device subscribes anew
         // on its next visit if its system notifications are still on).
         api.MapPut("/server", async (SetServerRequest req, ServerSettings settings, FalconDbContext db, ClaimsPrincipal me,
-            ILogger<AdminModule> logger) =>
+            IHubContext<ChatHub> chatHub, ILogger<AdminModule> logger) =>
         {
             if (req.PushEnabled is bool push && push != settings.PushEnabled)
             {
@@ -144,6 +146,9 @@ public sealed class AdminModule : IFalconModule
                 var removed = push ? 0 : await db.PushSubscriptions.ExecuteDeleteAsync();
                 logger.LogInformation("Push notifications switched {State} by {User} ({Removed} device subscriptions removed)",
                     push ? "on" : "off", me.Identity?.Name, removed);
+                // Open pages learn it at once: a page that left notifications to push would
+                // otherwise stay silent until reloaded (notify.js serverPushChanged).
+                await chatHub.Clients.All.SendAsync("pushSwitch", push);
             }
             return new ServerSettingsDto(settings.PushEnabled, await db.PushSubscriptions.CountAsync());
         });

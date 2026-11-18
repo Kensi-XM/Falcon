@@ -236,6 +236,21 @@ export async function start() {
   try { await subscribePush(); } catch (err) { console.warn('Push subscription failed', err); }
 }
 
+/**
+ * An admin switched push on / off while this page is open (chat hub "pushSwitch"). Off: this
+ * page notifies by itself again (the server already forgot the subscription). On: a device with
+ * system notifications on subscribes again right away.
+ */
+export async function serverPushChanged(on) {
+  serverPush = Boolean(on);
+  if (!serverPush) {
+    pushActive = false;
+    try { await (await registration())?.pushManager.getSubscription().then((s) => s?.unsubscribe()); } catch { /* none */ }
+    return;
+  }
+  await start();
+}
+
 /** The "Check" button: 'push' (sent through the push service), 'page' (shown by the page) or 'failed:<status>'. */
 export async function testNotification() {
   if (pushActive) {
