@@ -107,8 +107,9 @@ deletes files.
 Create accounts (there is no public sign-up), reset passwords, tick which sections each user
 may open and give extra rights: chat moderator, and seeing RESOURCE_MONITOR on the dashboard
 (admins always see it; without the right the dashboard shows only QUICK_ACTIONS and the log).
-Access changes apply within a minute, also to
-open pages.
+On Linux the same from the console: `sudo falcon users`, `sudo falcon passwd NAME` (also when
+the administrator password is forgotten), `sudo falcon useradd NAME`. Access changes apply
+within a minute, also to open pages.
 
 **SERVER** (on the same page): switches for the whole server, kept in `server-settings.json` in
 the data folder.

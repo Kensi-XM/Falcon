@@ -89,7 +89,8 @@ dotnet dotnet-ef migrations add <Имя> --project Falcon
 ```
 
 Они появляются в `artifacts/`: `falcon-<версия>-<платформа>.tar.gz` / `.zip`, в каждом
-программа и её установщик. Версия берётся из `git describe` (или `VERSION=1.2.0`).
+программа и её установщик (для Linux ещё команда `falcon`). Версия берётся из `git describe`
+(или `VERSION=1.2.0`). На Linux `deploy/linux/install.sh`, запущенный из клона, сам собирает программу.
 
 ## Релизы
 

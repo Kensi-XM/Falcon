@@ -85,7 +85,8 @@ Self-contained packages for Linux x64, Linux ARM64 and Windows x64 (.NET include
 ```
 
 They land in `artifacts/`: `falcon-<version>-<platform>.tar.gz` / `.zip`, each with the app
-and its installer. The version comes from `git describe` (or `VERSION=1.2.0`).
+and its installer (Linux: also the `falcon` command). The version comes from `git describe`
+(or `VERSION=1.2.0`). On Linux, `deploy/linux/install.sh` run from a clone builds the app itself.
 
 ## Releases
 

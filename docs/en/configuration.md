@@ -126,7 +126,9 @@ get around the login limits.
 
 ### Tor
 
-Falcon works as a Tor onion service. Point the onion service at the separate Tor port, whose
+Falcon works as a Tor onion service. On Linux `sudo falcon tor` sets it up (installs Tor if
+needed, adds the lines below, prints the address). By hand: point the onion service at the
+separate Tor port, whose
 forwarded headers are never trusted:
 
 ```
@@ -216,7 +218,7 @@ The upload waits for the result, which keeps it under Cloudflare's 100 s request
 
 ## Logging
 
-`Logging:LogLevel:Default` (`Information`). Where the log goes: Linux `journalctl -u falcon -f`,
+`Logging:LogLevel:Default` (`Information`). Where the log goes: Linux `sudo falcon logs`,
 Windows Event Viewer (warnings and errors), Docker `docker compose logs -f`.
 
 ## Settings in the app, not here

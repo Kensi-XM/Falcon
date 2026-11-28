@@ -36,7 +36,7 @@ Pick one:
 | Where | How | Guide |
 |---|---|---|
 | Linux with Docker (any CPU) | `docker compose up -d` | [docker](docs/en/docker.md) |
-| Linux, x64 or ARM64 (Debian, Ubuntu, Raspberry Pi OS, Armbian, Fedora...) | download a release, `sudo bash install.sh` | [install on Linux](docs/en/install-linux.md) |
+| Linux, x64 or ARM64 (Debian, Ubuntu, Raspberry Pi OS, Armbian, Fedora...) | download a release (or clone the repository), `sudo bash install.sh`; later `sudo falcon help` | [install on Linux](docs/en/install-linux.md) |
 | Windows 10/11 | download a release, run `install.ps1` as administrator | [install on Windows](docs/en/install-windows.md) |
 | Any OS, for development | `dotnet run --project Falcon` | [development](docs/en/development.md) |
 
@@ -44,7 +44,8 @@ Ready-made packages are on the [Releases](../../releases) page; they include eve
 (.NET is not needed on the target machine).
 
 The installers ask a few questions (port, sections, administrator password) or take
-everything as command-line options, so they work in scripts too.
+everything as command-line options, so they work in scripts too. On Linux the `falcon` command
+then does the rest: settings, passwords, accounts, logs, Tor, backups.
 
 ## Documentation
 
@@ -69,7 +70,7 @@ Falcon/                 the app
   Shell/                index.html, login.html (filled in by Infrastructure/Web/PageShell.cs)
   wwwroot/              browser side: css, js, js/panels/<module>.js, sw.js, fonts, icons
 build/                  publish.sh / publish.ps1 - release packages for every platform
-deploy/linux/           install.sh - Linux installer (systemd service)
+deploy/linux/           install.sh - Linux installer (systemd service); falcon - the console command
 deploy/windows/         install.ps1 - Windows installer (Windows service)
 deploy/                 the rest: the author's Armbian board scripts (docs/en/armbian-board.md)
 docs/en, docs/ru        documentation in English and Russian

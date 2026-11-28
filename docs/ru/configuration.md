@@ -127,7 +127,9 @@ server {
 
 ### Tor
 
-Falcon работает как onion-сервис Tor. Направьте onion-сервис на отдельный порт для Tor,
+Falcon работает как onion-сервис Tor. На Linux это настраивает `sudo falcon tor` (ставит Tor,
+если нужно, добавляет строки ниже, показывает адрес). Вручную: направьте onion-сервис на
+отдельный порт для Tor,
 заголовкам с которого Falcon никогда не доверяет:
 
 ```
@@ -219,7 +221,7 @@ push-сервисам (Google, Microsoft, Mozilla, Apple), поэтому сер
 
 ## Журнал
 
-`Logging:LogLevel:Default` (`Information`). Где журнал: Linux `journalctl -u falcon -f`,
+`Logging:LogLevel:Default` (`Information`). Где журнал: Linux `sudo falcon logs`,
 Windows - «Просмотр событий» (предупреждения и ошибки), Docker `docker compose logs -f`.
 
 ## Настройки внутри приложения

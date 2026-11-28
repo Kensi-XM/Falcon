@@ -36,7 +36,7 @@
 | Где | Как | Инструкция |
 |---|---|---|
 | Linux с Docker (любой процессор) | `docker compose up -d` | [Docker](docs/ru/docker.md) |
-| Linux, x64 или ARM64 (Debian, Ubuntu, Raspberry Pi OS, Armbian, Fedora...) | скачать релиз, `sudo bash install.sh` | [установка на Linux](docs/ru/install-linux.md) |
+| Linux, x64 или ARM64 (Debian, Ubuntu, Raspberry Pi OS, Armbian, Fedora...) | скачать релиз (или клонировать репозиторий), `sudo bash install.sh`; потом `sudo falcon help` | [установка на Linux](docs/ru/install-linux.md) |
 | Windows 10/11 | скачать релиз, запустить `install.ps1` от имени администратора | [установка на Windows](docs/ru/install-windows.md) |
 | Любая система, для разработки | `dotnet run --project Falcon` | [разработка](docs/ru/development.md) |
 
@@ -44,7 +44,8 @@
 целевой компьютер не нужно).
 
 Установщики задают несколько вопросов (порт, разделы, пароль администратора) или принимают
-всё параметрами командной строки, так что работают и в скриптах.
+всё параметрами командной строки, так что работают и в скриптах. На Linux остальное делает
+команда `falcon`: настройки, пароли, аккаунты, журнал, Tor, резервные копии.
 
 ## Документация
 
@@ -69,7 +70,7 @@ Falcon/                 программа
   Shell/                index.html, login.html (их заполняет Infrastructure/Web/PageShell.cs)
   wwwroot/              часть в браузере: css, js, js/panels/<модуль>.js, sw.js, шрифты, иконки
 build/                  publish.sh / publish.ps1 - пакеты для всех платформ
-deploy/linux/           install.sh - установщик для Linux (служба systemd)
+deploy/linux/           install.sh - установщик для Linux (служба systemd); falcon - команда для консоли
 deploy/windows/         install.ps1 - установщик для Windows (служба Windows)
 deploy/                 остальное: скрипты для платы автора (docs/ru/armbian-board.md)
 docs/en, docs/ru        документация на английском и русском
