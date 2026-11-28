@@ -174,6 +174,26 @@ sudo falcon uninstall --backup          # с любым из вариантов:
 
 Не трогается никогда: клон, из которого собран Falcon, .NET SDK, ffmpeg - это ваше.
 
+### Удалить все следы
+
+`falcon-cleanup.sh` (рядом с `install.sh` - в пакете и в `deploy/linux/`) работает сам по себе -
+и когда команды `falcon` уже нет: после старой версии, недоустановки, скриптов платы автора или
+Docker. Показывает, что нашёл, предлагает резервную копию и спрашивает один раз:
+
+```bash
+sudo bash falcon-cleanup.sh --dry-run      # только показать, что есть
+sudo bash falcon-cleanup.sh                # копия? затем ввести "yes"
+sudo bash falcon-cleanup.sh --keep-data    # всё, кроме базы и файлов
+sudo bash falcon-cleanup.sh --yes --backup # без вопросов, сначала архив (--backup=ПАПКА)
+```
+
+Находит службу и её дополнения, `/opt/falcon*`, `/etc/falcon`, `/etc/falcon-tls`,
+`/var/lib/falcon` (зашифрованный контейнер `/var/lib/falcon.luks` сначала отключается и
+закрывается), команды `falcon` / `falcon-lock` / `falcon-unlock`, пользователя `falcon`, строки
+Falcon в `/etc/tor/torrc` и его ключ onion-адреса, сам Tor, если его поставил Falcon и больше он
+никому не нужен, а также контейнеры и том данных Falcon в Docker. Другие onion-сервисы, другие
+контейнеры, клон, .NET SDK, ffmpeg и cloudflared остаются.
+
 ## Tor
 
 `sudo falcon tor` (или вопрос установщика) ставит Tor, если его нет, добавляет onion-сервис

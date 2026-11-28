@@ -38,8 +38,8 @@ for rid in "${rids[@]}"; do
       (cd "$out" && rm -f "$name.zip" && zip -qr "$name.zip" "$name")
       ;;
     *)
-      cp "$root/deploy/linux/install.sh" "$root/deploy/linux/falcon" "$root/deploy/setup-https.sh" "$stage/"
-      chmod 755 "$stage/install.sh" "$stage/falcon" "$stage/setup-https.sh" "$stage/app/Falcon"
+      cp "$root/deploy/linux/install.sh" "$root/deploy/linux/falcon" "$root/deploy/linux/falcon-cleanup.sh" "$root/deploy/setup-https.sh" "$stage/"
+      chmod 755 "$stage/install.sh" "$stage/falcon" "$stage/falcon-cleanup.sh" "$stage/setup-https.sh" "$stage/app/Falcon"
       tar -czf "$out/$name.tar.gz" -C "$out" "$name"
       ;;
   esac

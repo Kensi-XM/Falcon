@@ -176,6 +176,26 @@ Always removed: the service, the app (`/opt/falcon`), the `falcon` command. Aske
 
 Never touched: the clone Falcon was built from, the .NET SDK, ffmpeg - they are yours.
 
+### Removing every trace
+
+`falcon-cleanup.sh` (next to `install.sh`, in the package and in `deploy/linux/`) works on its
+own - also when the `falcon` command is gone, after an old version, a half-finished install, the
+author's board scripts or Docker. It lists what it finds, offers a backup and asks once:
+
+```bash
+sudo bash falcon-cleanup.sh --dry-run      # only show what is there
+sudo bash falcon-cleanup.sh                # backup? then type "yes"
+sudo bash falcon-cleanup.sh --keep-data    # everything except the database and files
+sudo bash falcon-cleanup.sh --yes --backup # no questions, archive first (--backup=FOLDER)
+```
+
+It finds the service and its drop-ins, `/opt/falcon*`, `/etc/falcon`, `/etc/falcon-tls`,
+`/var/lib/falcon` (an encrypted container `/var/lib/falcon.luks` is unmounted and closed
+first), the `falcon` / `falcon-lock` / `falcon-unlock` commands, the `falcon` user, Falcon's
+lines in `/etc/tor/torrc` and its onion key, Tor itself when Falcon installed it and nothing
+else uses it, and Falcon's Docker containers and data volume. Other onion services, other
+Docker containers, the clone, the .NET SDK, ffmpeg and cloudflared stay.
+
 ## Tor
 
 `sudo falcon tor` (or the installer's question) installs Tor when it is missing, adds Falcon's
