@@ -163,7 +163,9 @@ body { background: var(--background-color); }
 .brand .cursor { animation: blink 1s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 
-.whoami { color: var(--secondary-color); font-size: .9em; word-break: break-all; }
+/* Breaks between the name and "[root]" first; a very long name may still break inside. */
+.whoami { color: var(--secondary-color); font-size: .9em; min-width: 0; overflow-wrap: anywhere; }
+.whoami-role { white-space: nowrap; }
 .whoami b { color: var(--ok); font-weight: 400; }
 
 /* Account block at the bottom of the sidebar: "admin@falcon  ⚙", settings folded inside. */

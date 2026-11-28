@@ -464,7 +464,8 @@ function prefetchPanels() {
 }
 
 function renderUser() {
-  $('whoami').replaceChildren(h('b', null, me.userName), '@falcon', me.isAdmin ? ' [root]' : '');
+  // "[root]" is one piece: it moves to the next line whole, never as "[roo" + "t]".
+  $('whoami').replaceChildren(h('b', null, me.userName), '@falcon', me.isAdmin ? ' ' : '', me.isAdmin ? h('span', { class: 'whoami-role' }, '[root]') : '');
 }
 
 function renderMenu() {
