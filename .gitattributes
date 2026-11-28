@@ -5,3 +5,4 @@
 *.woff2 binary
 # Packages built on Windows (build/publish.ps1) are also run on Linux; the image is built there.
 Dockerfile text eol=lf
+deploy/linux/falcon text eol=lf

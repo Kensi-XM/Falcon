@@ -8,7 +8,7 @@ an update replaces it. Set only what you change, in the place your install type 
 
 | Install | Where | After a change |
 |---|---|---|
-| Linux (`install.sh`) | `/etc/falcon/falcon.env`, one `KEY=value` per line | `sudo systemctl restart falcon` |
+| Linux (`install.sh`) | `/etc/falcon/falcon.conf`, one `Key = value` per line (`sudo falcon config`) | `sudo falcon restart` |
 | Windows (`install.ps1`) | `C:\Program Files\Falcon\appsettings.Production.json` (JSON) | `Restart-Service Falcon` |
 | Docker | `environment:` in `docker-compose.yml` | `docker compose up -d` |
 | Development | `Falcon/appsettings.Development.json` or command line | restart `dotnet run` |
@@ -18,6 +18,7 @@ the command line, and by `__` (two underscores) in environment variables:
 
 ```
 appsettings JSON      { "Falcon": { "Modules": { "Wled": false } } }
+falcon.conf (Linux)   Falcon:Modules:Wled = false
 environment variable  Falcon__Modules__Wled=false
 command line          ./Falcon --Falcon:Modules:Wled=false
 ```

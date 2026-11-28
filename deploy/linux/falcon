@@ -1,0 +1,102 @@
+#!/bin/bash
+# Falcon's console helper, installed as /usr/local/bin/falcon by install.sh. Run with sudo.
+#
+#   sudo falcon status            is it running, address, onion address
+#   sudo falcon users             list accounts
+#   sudo falcon passwd NAME       new password for an account (asked twice; --random generates one)
+#   sudo falcon useradd NAME      new account (--admin, --modules chat,files, --random)
+#   sudo falcon config            edit the settings file, then restart
+#   sudo falcon restart | start | stop
+#   sudo falcon logs              follow the log (Ctrl+C to leave)
+#   sudo falcon tor               reach Falcon over Tor: sets up an onion service, shows the address
+#   sudo falcon backup [FOLDER]   archive of the data, settings and onion key (default: current folder)
+set -euo pipefail
+
+app_dir=/opt/falcon
+conf=/etc/falcon/falcon.conf
+data_dir=/var/lib/falcon
+tor_dir=/var/lib/tor/falcon
+
+die() { echo "!! $*" >&2; exit 1; }
+need_root() { [ "$(id -u)" = 0 ] || die "run with sudo:  sudo falcon $*"; }
+
+# A setting from falcon.conf ("Key = value").
+conf_get() { [ -f "$conf" ] && sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$conf" | tail -1 || true; }
+http_port() { conf_get 'Kestrel:Endpoints:Http:Url' | grep -oE '[0-9]+$' || echo 5080; }
+tor_port() { conf_get 'Kestrel:Endpoints:Tor:Url' | grep -oE '[0-9]+$' || echo 5081; }
+
+# The Falcon program in console mode, as the service user, with the service's settings.
+run_app() {
+  [ -x "$app_dir/Falcon" ] || die "Falcon is not installed ($app_dir/Falcon missing)"
+  cd "$app_dir"
+  runuser -u falcon -- env ASPNETCORE_ENVIRONMENT=Production DOTNET_PRINT_TELEMETRY_MESSAGE=false \
+    FALCON_CONFIG="$conf" Falcon__DataDirectory="$data_dir" "$app_dir/Falcon" "$@"
+}
+
+status() {
+  if systemctl is-active -q falcon; then echo "Falcon: running"; else echo "Falcon: NOT running  (sudo falcon logs)"; fi
+  local ip port https_port
+  ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+  port=$(http_port)
+  https_port=$(conf_get 'Falcon:Https:Port')
+  case "$(conf_get 'Kestrel:Endpoints:Http:Url')" in
+    *127.0.0.1*) echo "  address: http://127.0.0.1:$port  (this computer only)";;
+    *) echo "  address: http://${ip:-<this computer>}:$port";;
+  esac
+  [ -n "$https_port" ] && echo "  https:   https://${ip:-<this computer>}:$https_port"
+  [ -f "$tor_dir/hostname" ] && echo "  tor:     http://$(cat "$tor_dir/hostname")"
+  echo "  settings: $conf   data: $data_dir   logs: sudo falcon logs"
+}
+
+# An onion service for Falcon in Tor's own settings (only Falcon's block; nothing else is touched).
+tor_setup() {
+  local torrc=/etc/tor/torrc port
+  port=$(tor_port)
+  if ! command -v tor >/dev/null; then
+    if command -v apt-get >/dev/null; then
+      echo "== Installing Tor"
+      apt-get install -y tor >/dev/null
+    else
+      die "Tor is not installed - install the 'tor' package, then run: sudo falcon tor"
+    fi
+  fi
+  [ -f "$torrc" ] || touch "$torrc"
+  if ! grep -q "^HiddenServiceDir $tor_dir/\?$" "$torrc"; then
+    echo "== Adding Falcon's onion service to $torrc"
+    printf '\n# Falcon (sudo falcon tor)\nHiddenServiceDir %s/\nHiddenServicePort 80 127.0.0.1:%s\n' "$tor_dir" "$port" >> "$torrc"
+  fi
+  # Tor's service is "tor" on Debian / Ubuntu (it starts tor@default), "tor" elsewhere too.
+  systemctl enable tor >/dev/null 2>&1 || true
+  systemctl restart tor
+  echo "== Waiting for the onion address"
+  for _ in $(seq 1 60); do [ -s "$tor_dir/hostname" ] && break; sleep 1; done
+  [ -s "$tor_dir/hostname" ] || die "no address yet - Tor may still be connecting: run 'sudo falcon tor' again in a minute (log: journalctl -u tor@default)"
+  echo "   http://$(cat "$tor_dir/hostname")"
+  echo "   (a new address needs 1-3 minutes before Tor Browser finds it; keep $tor_dir in backups: it holds the address key)"
+}
+
+backup() {
+  local dest=${1:-.} file
+  file="$dest/falcon-backup-$(date +%F-%H%M).tar.gz"
+  echo "== Stopping Falcon for a consistent copy"
+  systemctl stop falcon
+  tar -czf "$file" --ignore-failed-read -C / "${data_dir#/}" "etc/falcon" $( [ -d "$tor_dir" ] && echo "${tor_dir#/}" ) 2>/dev/null || true
+  systemctl start falcon
+  chmod 600 "$file"
+  echo "   $file  ($(du -h "$file" | cut -f1))"
+}
+
+cmd=${1:-help}
+[ $# -gt 0 ] && shift
+case "$cmd" in
+  status)   status;;
+  users|passwd|useradd) need_root "$cmd"; run_app "$cmd" "$@";;
+  config)   need_root config; "${EDITOR:-nano}" "$conf"
+            read -rp "Restart Falcon to apply? [Y/n]: " a; [[ ${a:-y} =~ ^[YyДд] ]] && systemctl restart falcon && echo "restarted";;
+  start|stop|restart) need_root "$cmd"; systemctl "$cmd" falcon;;
+  logs)     journalctl -u falcon -f;;
+  tor)      need_root tor; tor_setup;;
+  backup)   need_root backup; backup "$@";;
+  help|-h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//';;
+  *)        die "unknown command '$cmd' - see: falcon help";;
+esac

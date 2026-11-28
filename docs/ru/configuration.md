@@ -9,7 +9,7 @@
 
 | Установка | Где | После изменения |
 |---|---|---|
-| Linux (`install.sh`) | `/etc/falcon/falcon.env`, по одной строке `КЛЮЧ=значение` | `sudo systemctl restart falcon` |
+| Linux (`install.sh`) | `/etc/falcon/falcon.conf`, по одной строке `Ключ = значение` (`sudo falcon config`) | `sudo falcon restart` |
 | Windows (`install.ps1`) | `C:\Program Files\Falcon\appsettings.Production.json` (JSON) | `Restart-Service Falcon` |
 | Docker | `environment:` в `docker-compose.yml` | `docker compose up -d` |
 | Разработка | `Falcon/appsettings.Development.json` или командная строка | перезапустить `dotnet run` |
@@ -19,6 +19,7 @@
 
 ```
 appsettings JSON        { "Falcon": { "Modules": { "Wled": false } } }
+falcon.conf (Linux)      Falcon:Modules:Wled = false
 переменная окружения    Falcon__Modules__Wled=false
 командная строка        ./Falcon --Falcon:Modules:Wled=false
 ```

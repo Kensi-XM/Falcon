@@ -79,7 +79,15 @@ else
 fi
 
 # ---- Falcon settings ----
-add_env() { grep -q "^$1=" "$env" || { echo "$1=$2" >> "$env"; changed=yes; }; }
+# Installed with install.sh: falcon.conf ("Key = value"); the author's board: falcon.env.
+conf=/etc/falcon/falcon.conf
+if [ -f "$conf" ]; then
+  add_env() { local key=${1//__/:}; grep -q "^[[:space:]]*$key[[:space:]]*=" "$conf" || { echo "$key = $2" >> "$conf"; changed=yes; }; }
+  http_url=$(sed -n 's/^[[:space:]]*Kestrel:Endpoints:Http:Url[[:space:]]*=[[:space:]]*//p' "$conf" | tail -1)
+else
+  add_env() { grep -q "^$1=" "$env" || { echo "$1=$2" >> "$env"; changed=yes; }; }
+  http_url=$(grep -m1 '^Kestrel__Endpoints__Http__Url=' "$env" | cut -d= -f2- || true)
+fi
 add_env Kestrel__Endpoints__Https__Url "https://0.0.0.0:$port"
 add_env Kestrel__Endpoints__Https__Certificate__Path "$dir/falcon.crt"
 add_env Kestrel__Endpoints__Https__Certificate__KeyPath "$dir/falcon.key"
@@ -94,7 +102,7 @@ fi
 ip=$(echo $ips | awk '{print $1}')
 echo
 echo "== HTTPS: https://$ip:$port"
-http_port=$(grep -m1 '^Kestrel__Endpoints__Http__Url=' "$env" | grep -oE '[0-9]+$' || echo 5080)
+http_port=$(echo "$http_url" | grep -oE '[0-9]+$' || echo 5080)
 echo "   CA certificate to install on each device: http://$ip:${http_port:-5080}/falcon-ca.crt"
 echo "   Check that the downloaded file has this SHA-256 fingerprint:"
 openssl x509 -in falcon-ca.crt -noout -fingerprint -sha256 | cut -d= -f2

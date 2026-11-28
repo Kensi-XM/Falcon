@@ -8,9 +8,9 @@ memory is enough. .NET does not need to be installed: the package contains every
 
 Prefer containers? See [docker.md](docker.md).
 
-## 1. Download
+## 1. Get Falcon
 
-From the [Releases](../../../../releases) page, take the package for your CPU:
+**A release package** - from the [Releases](../../../../releases) page, for your CPU:
 
 | CPU | Package | Check with `uname -m` |
 |---|---|---|
@@ -18,11 +18,15 @@ From the [Releases](../../../../releases) page, take the package for your CPU:
 | ARM 64-bit (Raspberry Pi 3/4/5, Orange Pi, most boards) | `falcon-<version>-linux-arm64.tar.gz` | `aarch64` |
 
 ```bash
-tar -xzf falcon-*-linux-*.tar.gz
-cd falcon-*/
+tar -xzf falcon-*-linux-*.tar.gz && cd falcon-*/
 ```
 
-(Or build the package yourself: [development.md](development.md#packages).)
+**Or the repository** - with the [.NET 10 SDK](https://dot.net) installed, the installer builds
+Falcon itself (a few minutes the first time):
+
+```bash
+git clone <repository> Falcon && cd Falcon/deploy/linux
+```
 
 ## 2. Install
 
@@ -32,24 +36,27 @@ sudo bash install.sh
 
 It asks:
 
-- the **port** (default 5080);
+- the **port** (default 5080; a port that is taken - or one Tor uses, like 9050 - is refused);
 - whether other devices on the network may open Falcon (no = this computer only, e.g. when
   a reverse proxy runs in front of it);
 - which **sections** to switch on (CHAT, MUSIC, FILES, LED_CONTROL, AIR_MONITOR) and, for
   the device sections, the device address;
-- the first **administrator**: name and password (or it generates a password and shows it once);
-- whether to set up **HTTPS** for the home network ([configuration.md](configuration.md#https-on-the-home-network)).
+- on a new install (no database yet): the first **administrator** - name and password; an
+  empty password makes the installer generate one and show it once;
+- whether to set up **HTTPS** for the home network (needed for voice messages and installing
+  the app; [configuration.md](configuration.md#https-on-the-home-network));
+- whether to make Falcon reachable **over Tor** too (it installs Tor if needed and prints the
+  `.onion` address).
 
 Then it installs Falcon as a service that starts with the computer, waits until Falcon
-answers and prints the address. Open it in a browser and log in.
+answers and prints the addresses. Open one in a browser and log in.
 
 ### Without questions
 
-Every answer can be given as an option, e.g. for scripts or Ansible:
-
 ```bash
+sudo bash install.sh --yes                     # all defaults; the admin password is generated and shown
 sudo FALCON_ADMIN_PASSWORD='a long passphrase' bash install.sh --yes \
-    --port 8080 --modules chat,music,files --admin admin
+    --port 8080 --modules chat,music,files --admin admin --tor
 ```
 
 `sudo bash install.sh --help` lists all options:
@@ -62,8 +69,27 @@ sudo FALCON_ADMIN_PASSWORD='a long passphrase' bash install.sh --yes \
 | `--wled-host IP`, `--air-mac MAC` | device addresses |
 | `--admin NAME` | first administrator (password from `FALCON_ADMIN_PASSWORD`, else generated) |
 | `--https` | also set up HTTPS with Falcon's own certificate |
+| `--tor` / `--no-tor` | also set up a Tor onion service / don't ask |
 | `--yes` | no questions |
-| `--uninstall` | remove the service and the app, keep the data |
+| `--uninstall` | remove the service, the app and the `falcon` command, keep the data |
+
+## The `falcon` command
+
+Everything after the installation is done with one command (as root):
+
+```bash
+sudo falcon status            # running? addresses (network, HTTPS, Tor)
+sudo falcon config            # edit the settings file, then restart
+sudo falcon restart           # also: start, stop
+sudo falcon logs              # live log (Ctrl+C to leave)
+sudo falcon users             # accounts: role, sections
+sudo falcon passwd NAME       # new password (asked twice; --random generates one); logs it out everywhere
+sudo falcon useradd NAME      # new account: --admin, --modules chat,files, --random
+sudo falcon tor               # reach Falcon over Tor: sets up the onion service, shows the address
+sudo falcon backup [FOLDER]   # archive of the data, settings and onion key
+```
+
+A forgotten administrator password is no problem: `sudo falcon passwd admin`.
 
 ## Where things are
 
@@ -71,52 +97,67 @@ sudo FALCON_ADMIN_PASSWORD='a long passphrase' bash install.sh --yes \
 |---|---|
 | `/opt/falcon` | the app (replaced on every update) |
 | `/var/lib/falcon` | database, keys, uploaded files: **back this up** |
-| `/etc/falcon/falcon.env` | settings, `KEY=value` (root only) |
+| `/etc/falcon/falcon.conf` | settings, `Key = value` (`sudo falcon config`) |
+| `/etc/falcon/falcon.env` | secrets only (root): the first admin password, until Falcon has started once |
+| `/usr/local/bin/falcon` | the `falcon` command |
+| `/var/lib/tor/falcon` | the onion address key (after `falcon tor`) |
 | `falcon.service` | the systemd service, runs as the unprivileged user `falcon` with a read-only system around it |
 
-## Everyday commands
+## Settings
 
-```bash
-systemctl status falcon             # running?
-journalctl -u falcon -f             # live log (failed logins: journalctl -u falcon | grep "Failed login")
-sudo systemctl restart falcon       # after changing /etc/falcon/falcon.env
+`/etc/falcon/falcon.conf` is a plain text file with comments; the installer writes the usual
+settings into it:
+
+```ini
+# Web page: 0.0.0.0 = the whole home network, 127.0.0.1 = this computer only
+Kestrel:Endpoints:Http:Url = http://0.0.0.0:5080
+Falcon:Modules:Chat = true
+Falcon:Modules:Wled = false
+# Wled:Host = 192.168.1.50
 ```
 
-## Changing settings
-
-Either run the installer again with new answers or options (it keeps everything else):
+Keys are the ones of `appsettings.json` with `:` between levels; every setting is in
+[configuration.md](configuration.md). Edit with `sudo falcon config` (it offers to restart),
+or run the installer again with options - it keeps everything else:
 
 ```bash
 sudo bash install.sh --modules chat,music,files,wled --wled-host 192.168.1.50
 ```
 
-or edit `/etc/falcon/falcon.env` and restart. All settings: [configuration.md](configuration.md).
+Older versions kept the settings in `falcon.env` as `KEY=value`; the installer moves them to
+`falcon.conf` on the next run.
 
 ## Updating
 
-Download the new release, unpack it, and run its `install.sh` the same way. The database is
-migrated automatically on the first start. If the new version (or new settings, e.g. a port
-that is taken) does not start, the installer puts the previous version and settings back.
+Get the new release (or `git pull` in the repository) and run `install.sh` the same way. The
+database is migrated automatically on the first start. If the new version (or new settings,
+e.g. a port that is taken) does not start, the installer puts the previous version and
+settings back.
 
 ## Backup
 
-Stop Falcon for a consistent copy of the database, copy the data folder, start it again:
-
 ```bash
-sudo systemctl stop falcon
-sudo tar -czf falcon-backup-$(date +%F).tar.gz -C /var/lib falcon
-sudo systemctl start falcon
+sudo falcon backup ~/
 ```
 
-The settings in `/etc/falcon` are worth keeping too. To restore, put the folder back
-(owner `falcon`, mode 700) before starting Falcon.
+It stops Falcon for a moment (a consistent copy of the database) and archives `/var/lib/falcon`,
+`/etc/falcon` and the onion key. To restore, put the folders back (data: owner `falcon`, mode
+700) before starting Falcon.
 
 ## Removing
 
 ```bash
-sudo bash install.sh --uninstall                       # service and app; data and settings stay
+sudo bash install.sh --uninstall                       # service, app, falcon command; data and settings stay
 sudo rm -rf /var/lib/falcon /etc/falcon && sudo userdel falcon   # everything
 ```
+
+## Tor
+
+`sudo falcon tor` (or the installer's question) installs Tor when it is missing, adds Falcon's
+onion service to `/etc/tor/torrc` - only its own three lines, other onion services and bridges
+stay - and prints the `.onion` address. A new address needs 1-3 minutes before Tor Browser
+finds it. Falcon gets onion visitors on its own port 5081 (this computer only) and never trusts
+headers coming from there. Tor's own port 9050 is not involved.
 
 ## Air sensor (AIR_MONITOR)
 

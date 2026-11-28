@@ -2,6 +2,7 @@ using System.Threading.RateLimiting;
 using Falcon.Data;
 using Falcon.Infrastructure;
 using Falcon.Infrastructure.Auth;
+using Falcon.Infrastructure.Cli;
 using Falcon.Infrastructure.Modules;
 using Falcon.Infrastructure.Storage;
 using Falcon.Infrastructure.Web;
@@ -14,6 +15,11 @@ using Microsoft.EntityFrameworkCore;
 // =====================================================================
 // 1. BUILDER: register services (what the app CAN do).
 // =====================================================================
+// Console commands ("falcon passwd NAME", "falcon users"...): the same settings and database,
+// no web server (Infrastructure/Cli/FalconCli.cs).
+var cli = FalconCli.Parse(args);
+if (cli is not null) args = [];
+
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
     Args = args,
@@ -26,6 +32,25 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         ? null
         : AppContext.BaseDirectory,
 });
+
+// The settings file of an installed Falcon (Linux: /etc/falcon/falcon.conf, see install.sh),
+// named by FALCON_CONFIG. Plain "Key = value" lines, keys as in appsettings.json with ":"
+// between levels, e.g.  Falcon:Modules:Chat = true. It comes after appsettings.json and before
+// environment variables: those still win (secrets in falcon.env, older installs).
+if (Environment.GetEnvironmentVariable("FALCON_CONFIG") is { Length: > 0 } confFile)
+{
+    var sources = builder.Configuration.Sources;
+    var envAt = sources.ToList().FindIndex(s =>
+        s is Microsoft.Extensions.Configuration.EnvironmentVariables.EnvironmentVariablesConfigurationSource { Prefix: null or "" });
+    builder.Configuration.AddIniFile(confFile, optional: true, reloadOnChange: false);
+    if (envAt >= 0)
+    {
+        var ini = sources[^1];
+        sources.RemoveAt(sources.Count - 1);
+        sources.Insert(envAt, ini);
+    }
+}
+if (cli is not null) builder.Logging.ClearProviders(); // console commands print their own lines
 
 // Stop quickly: by default the host waits 30 s for open connections (chat WebSockets never
 // close by themselves), while systemd on Armbian kills the process after 10 s - every update
@@ -156,6 +181,12 @@ builder.Services.AddSingleton<PageShell>();
 // 2. APP: the request pipeline (the order of the middleware matters!).
 // =====================================================================
 var app = builder.Build();
+
+if (cli is not null)
+{
+    Environment.ExitCode = await FalconCli.RunAsync(app.Services, cli, dataDir);
+    return;
+}
 
 await DbInitializer.InitializeAsync(app.Services, app.Configuration, app.Logger);
 

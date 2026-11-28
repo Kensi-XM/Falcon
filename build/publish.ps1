@@ -39,7 +39,7 @@ foreach ($rid in $Runtime) {
         if (Test-Path $zip) { Remove-Item $zip }
         Compress-Archive -Path $stage -DestinationPath $zip
     } else {
-        Copy-Item (Join-Path $root 'deploy\linux\install.sh'), (Join-Path $root 'deploy\setup-https.sh') $stage
+        Copy-Item (Join-Path $root 'deploy\linux\install.sh'), (Join-Path $root 'deploy\linux\falcon'), (Join-Path $root 'deploy\setup-https.sh') $stage
         # tar from Windows keeps no Unix rights; install.sh sets them on the target.
         tar -czf (Join-Path $out "$name.tar.gz") -C $out $name
         if ($LASTEXITCODE -ne 0) { throw "Packing $rid failed" }

@@ -1,29 +1,34 @@
 #!/bin/bash
 # Falcon installer for Linux with systemd: Debian, Ubuntu, Raspberry Pi OS, Armbian, Fedora,
-# Arch... on x64 or ARM64. Run it from the unpacked release folder:
+# Arch... on x64 or ARM64. Run it from the unpacked release folder - or from a clone of the
+# repository (deploy/linux/install.sh): it then builds Falcon first (needs the .NET 10 SDK).
 #
-#   sudo bash install.sh                 asks a few questions (port, sections, admin password)
-#   sudo bash install.sh --help          all options, e.g. for scripts:
-#   sudo bash install.sh --yes --port 8080 --modules chat,music,files
+#   sudo bash install.sh                 asks a few questions (port, sections, admin, HTTPS, Tor)
+#   sudo bash install.sh --yes           no questions: defaults (admin password generated and shown)
+#   sudo bash install.sh --help          all options, e.g.
+#   sudo bash install.sh --yes --port 8080 --modules chat,music,files --tor
 #
 # Run it again with a newer release to update: the database, files and settings are kept.
-# Run it again with options to change settings, or edit /etc/falcon/falcon.env and restart.
+# Afterwards everything is done with the "falcon" command:
+#
+#   sudo falcon status | config | restart | logs | users | passwd NAME | useradd NAME | tor | backup
 #
 #   app      /opt/falcon                 (replaced on every update)
 #   data     /var/lib/falcon             (database, keys, uploaded files - back this up)
-#   settings /etc/falcon/falcon.env      (KEY=value, readable by root only)
-#   logs     journalctl -u falcon -f
+#   settings /etc/falcon/falcon.conf     (Key = value; edit with: sudo falcon config)
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 app_dir=/opt/falcon
 conf_dir=/etc/falcon
-env_file=$conf_dir/falcon.env
+conf_file=$conf_dir/falcon.conf
+env_file=$conf_dir/falcon.env          # secrets only (the first admin's password, until first start)
 unit_file=/etc/systemd/system/falcon.service
+helper=/usr/local/bin/falcon
 data_dir=/var/lib/falcon
 optional="chat music files wled air"   # sections that can be switched off (see appsettings.json)
 
-port=; listen=; modules=; admin=; wled_host=; air_mac=; https=no; ask=auto; uninstall=no
+port=; listen=; modules=; admin=; wled_host=; air_mac=; https=no; tor=ask; ask=auto; uninstall=no
 
 usage() {
   cat <<'EOF'
@@ -43,10 +48,13 @@ Falcon installer.  sudo bash install.sh [options]
   --air-mac MAC      Bluetooth address of the Qingping sensor (bluetoothctl devices)
   --admin NAME       name of the first administrator (new install only; default admin)
                      password: asked, or taken from FALCON_ADMIN_PASSWORD, or generated
-  --https            also set up HTTPS for the home network (own certificate, setup-https.sh)
+  --https            also set up HTTPS for the home network (own certificate)
+  --tor / --no-tor   also make Falcon reachable over Tor (an onion address), or don't ask
   --yes, -y          no questions: options and defaults only
-  --uninstall        remove the service and the app (data and settings stay)
+  --uninstall        remove the service, the app and the falcon command (data and settings stay)
   --help, -h         this text
+
+Later: sudo falcon help   (passwords, accounts, settings, logs, Tor, backups)
 EOF
 }
 
@@ -63,6 +71,8 @@ while [ $# -gt 0 ]; do
         --admin) admin=$val;; --wled-host) wled_host=$val;; --air-mac) air_mac=$val;;
       esac;;
     --https) https=yes;;
+    --tor) tor=yes;;
+    --no-tor) tor=no;;
     -y|--yes) ask=no;;
     --uninstall) uninstall=yes;;
     -h|--help) usage; exit 0;;
@@ -77,40 +87,16 @@ command -v systemctl >/dev/null || die "systemd is needed (systemctl not found)"
 # ---------- uninstall ----------
 if [ $uninstall = yes ]; then
   systemctl disable --now falcon 2>/dev/null || true
-  rm -f "$unit_file"
+  rm -f "$unit_file" "$helper"
   systemctl daemon-reload
   rm -rf "$app_dir" "$app_dir.old" "$app_dir.new"
   echo "== Falcon removed. Kept: data in $data_dir, settings in $conf_dir, user 'falcon'."
   echo "   To remove everything:  sudo rm -rf $data_dir $conf_dir && sudo userdel falcon"
+  [ -d /var/lib/tor/falcon ] && echo "   Tor: remove the '# Falcon' lines from /etc/tor/torrc and /var/lib/tor/falcon"
   exit 0
 fi
 
-[ -f "$here/app/Falcon" ] || die "app/Falcon not found next to install.sh - run it from the unpacked release folder"
 [ $ask = auto ] && { [ -t 0 ] && ask=yes || ask=no; }
-
-# ---------- settings file ----------
-install -d -m 755 "$conf_dir"
-first=no
-if [ ! -f "$env_file" ]; then
-  first=yes
-  install -m 600 /dev/null "$env_file"
-  echo "# Falcon settings: KEY=value, one per line. After a change:  sudo systemctl restart falcon" >> "$env_file"
-  echo "# \"__\" = a level in appsettings.json (Falcon__Modules__Chat = Falcon:Modules:Chat). See docs/en/configuration.md (Russian: docs/ru)" >> "$env_file"
-else
-  # Put back if the new settings keep Falcon from starting (e.g. a port that is taken).
-  cp -p "$env_file" "$env_file.bak"
-fi
-
-get_env() { grep -m1 "^$1=" "$env_file" 2>/dev/null | cut -d= -f2- | sed 's/^"\(.*\)"$/\1/' || true; }
-set_env() {
-  local tmp
-  tmp=$(mktemp)
-  grep -v "^$1=" "$env_file" > "$tmp" || true
-  printf '%s=%s\n' "$1" "$2" >> "$tmp"
-  cat "$tmp" > "$env_file"   # keeps owner and rights of the file
-  rm -f "$tmp"
-}
-del_env() { local tmp; tmp=$(mktemp); grep -v "^$1=" "$env_file" > "$tmp" || true; cat "$tmp" > "$env_file"; rm -f "$tmp"; }
 
 # yes/no question; $2 = default (y or n)
 confirm() {
@@ -122,23 +108,152 @@ confirm() {
 }
 ask_value() { local answer; read -rp "$1 [$2]: " answer; echo "${answer:-$2}"; }
 
+# ---------- the app: from the release package, or built from this repository ----------
+app_src=$here/app
+helper_src=$here/falcon
+https_script=$here/setup-https.sh
+build_tmp=
+cleanup() { [ -n "$build_tmp" ] && rm -rf "$build_tmp"; return 0; }
+trap cleanup EXIT
+
+if [ ! -f "$app_src/Falcon" ]; then   # -f: packages built on Windows keep no execute bit
+  repo=$(cd "$here/../.." && pwd)
+  [ -f "$repo/Falcon/Falcon.csproj" ] ||
+    die "app/Falcon not found next to install.sh - run it from the unpacked release folder (or from a clone of the repository)"
+  case "$(uname -m)" in
+    x86_64|amd64) rid=linux-x64;;
+    aarch64|arm64) rid=linux-arm64;;
+    *) die "no build for $(uname -m) - Falcon runs on x64 and ARM64";;
+  esac
+  # Built as the user who ran sudo: their .NET SDK (often in ~/.dotnet) and their NuGet cache.
+  builder=${SUDO_USER:-root}
+  runuser -u "$builder" -- bash -lc 'command -v dotnet >/dev/null' ||
+    die "building from the repository needs the .NET 10 SDK (https://dot.net) - or download a release package"
+  build_tmp=$(mktemp -d)
+  chown "$builder" "$build_tmp"
+  echo "== Building Falcon ($rid) - the first build takes a few minutes"
+  runuser -u "$builder" -- bash -lc "cd '$repo' && dotnet publish Falcon/Falcon.csproj -c Release -r $rid --self-contained \
+    -o '$build_tmp/app' -p:DebugType=none -nologo -v:q" || die "the build failed (see above)"
+  app_src=$build_tmp/app
+  helper_src=$repo/deploy/linux/falcon
+  https_script=$repo/deploy/setup-https.sh
+fi
+[ -f "$helper_src" ] || die "the 'falcon' helper is missing next to install.sh"
+
+# ---------- service user (owns the data; reads the settings) ----------
+if ! id falcon >/dev/null 2>&1; then
+  echo "== Creating system user 'falcon'"
+  useradd --system --home-dir "$data_dir" --no-create-home --shell "$(command -v nologin || echo /bin/false)" falcon
+fi
+
+# ---------- settings file ----------
+install -d -m 755 "$conf_dir"
+new_conf=no
+if [ ! -f "$conf_file" ]; then
+  new_conf=yes
+  install -m 640 -o root -g falcon /dev/null "$conf_file"
+  cat > "$conf_file" <<'EOF'
+# Falcon settings.  Edit:  sudo falcon config      (or edit this file, then: sudo falcon restart)
+# One setting per line:  Key = value  - the keys of appsettings.json with ":" between levels.
+# All settings: docs/en/configuration.md (Russian: docs/ru/configuration.md) in the repository.
+
+# ---- Network ----
+# Web page: 0.0.0.0 = the whole home network, 127.0.0.1 = this computer only (behind a proxy).
+Kestrel:Endpoints:Http:Url = http://0.0.0.0:5080
+# Tor delivers onion visitors here (this computer only; sudo falcon tor sets it up).
+Kestrel:Endpoints:Tor:Url = http://127.0.0.1:5081
+
+# ---- Sections: true = on, false = off (DASHBOARD and USERS are always on; MUSIC needs CHAT) ----
+Falcon:Modules:Chat = true
+Falcon:Modules:Music = true
+Falcon:Modules:Files = true
+Falcon:Modules:Wled = false
+Falcon:Modules:Air = false
+
+# ---- Devices (for LED_CONTROL and AIR_MONITOR) ----
+# Wled:Host = 192.168.1.50
+# Air:DeviceMac = CC:B5:D1:00:00:00
+
+# ---- Files ----
+# Files:StoragePath = /mnt/usb/falcon-files     (uploaded files on another disk; run install.sh again after)
+# Files:MaxFileSizeMB = 4096
+EOF
+fi
+chown root:falcon "$conf_file"; chmod 640 "$conf_file"
+cp -p "$conf_file" "$conf_file.bak"   # put back if the new settings keep Falcon from starting
+
+conf_get() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$conf_file" | tail -1; }
+conf_set() {   # replaces the line with that key, or adds it at the end
+  local tmp; tmp=$(mktemp)
+  if grep -q "^[[:space:]]*$1[[:space:]]*=" "$conf_file"; then
+    awk -v k="$1" -v v="$2" '{ key = $0; sub(/[ \t]*=.*/, "", key); sub(/^[ \t]+/, "", key)
+      if (key == k && $0 !~ /^[ \t]*#/) { if (!done) print k " = " v; done = 1 } else print }' "$conf_file" > "$tmp"
+  else
+    cat "$conf_file" > "$tmp"; printf '%s = %s\n' "$1" "$2" >> "$tmp"
+  fi
+  cat "$tmp" > "$conf_file"; rm -f "$tmp"   # keeps owner and rights
+}
+
+# Secrets file (root only, read by systemd). Older versions kept every setting here: those move
+# to falcon.conf, so there is one place to look.
+[ -f "$env_file" ] || install -m 600 /dev/null "$env_file"
+env_get() { grep -m1 "^$1=" "$env_file" 2>/dev/null | cut -d= -f2- | sed 's/^"\(.*\)"$/\1/' || true; }
+env_set() { local tmp; tmp=$(mktemp); grep -v "^$1=" "$env_file" > "$tmp" || true; printf '%s=%s\n' "$1" "$2" >> "$tmp"; cat "$tmp" > "$env_file"; rm -f "$tmp"; }
+env_del() { local tmp; tmp=$(mktemp); grep -v "^$1=" "$env_file" > "$tmp" || true; cat "$tmp" > "$env_file"; rm -f "$tmp"; }
+cp -p "$env_file" "$env_file.bak"
+moved=0
+while IFS= read -r line; do
+  [[ $line =~ ^([A-Za-z0-9_]+)=(.*)$ ]] || continue
+  key=${BASH_REMATCH[1]}; value=${BASH_REMATCH[2]}
+  [[ $key == Falcon__InitialAdmin__Password ]] && continue
+  value=${value#\"}; value=${value%\"}
+  conf_set "${key//__/:}" "$value"
+  env_del "$key"
+  moved=$((moved + 1))
+done < "$env_file.bak"
+if [ $moved -gt 0 ]; then
+  echo "== Moved $moved setting(s) from $env_file to $conf_file"
+fi
+sed -i '/^# Falcon settings: KEY=value/d; /^# "__" = a level/d' "$env_file"   # comments of older versions
+if ! grep -q '^# Secrets' "$env_file"; then   # (sed '1i' does nothing on an empty file)
+  tmp=$(mktemp); { echo '# Secrets for Falcon (root only): just the first admin password, until the first start. Settings: falcon.conf'; cat "$env_file"; } > "$tmp"
+  cat "$tmp" > "$env_file"; rm -f "$tmp"
+fi
+
 # ---------- address and port ----------
-current_url=$(get_env Kestrel__Endpoints__Http__Url)
+# Port in use by something else than Falcon? (ss shows the owner as root)
+port_taken() { ss -ltnpH "sport = :$1" 2>/dev/null | grep -v '"Falcon"' | grep -q .; }
+port_problem() {
+  [[ $1 =~ ^[0-9]+$ ]] && [ "$1" -ge 1 ] && [ "$1" -le 65535 ] || { echo "not a port number"; return; }
+  [ "$1" = "$(conf_get 'Kestrel:Endpoints:Tor:Url' | grep -oE '[0-9]+$' || echo 5081)" ] && { echo "Falcon's own Tor port"; return; }
+  case "$1" in 9050|9051|9150) echo "a Tor port (Tor uses it itself)"; return;; esac
+  port_taken "$1" && { echo "already used by another program"; return; }
+  true
+}
+current_url=$(conf_get 'Kestrel:Endpoints:Http:Url')
 cur_port=5080; cur_listen=0.0.0.0
 if [[ $current_url =~ ^http://([^:/]+):([0-9]+) ]]; then cur_listen=${BASH_REMATCH[1]}; cur_port=${BASH_REMATCH[2]}; fi
-if [ $ask = yes ] && [ -z "$port" ]; then port=$(ask_value "Port for Falcon" "$cur_port"); fi
+if [ $ask = yes ] && [ -z "$port" ]; then
+  while :; do
+    port=$(ask_value "Port for Falcon" "$cur_port")
+    problem=$(port_problem "$port")
+    [ -z "$problem" ] && break
+    echo "   $port: $problem - pick another one"
+  done
+fi
+port=${port:-$cur_port}
+problem=$(port_problem "$port"); [ -z "$problem" ] || die "port $port: $problem (--port N)"
 if [ $ask = yes ] && [ -z "$listen" ]; then
   if confirm "Open Falcon to other devices on the network? (no = this computer only, e.g. behind a proxy)" \
       "$([ "$cur_listen" = 127.0.0.1 ] && echo n || echo y)"; then listen=0.0.0.0; else listen=127.0.0.1; fi
 fi
-port=${port:-$cur_port}; listen=${listen:-$cur_listen}
-[[ $port =~ ^[0-9]+$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || die "bad port: $port"
-set_env Kestrel__Endpoints__Http__Url "http://$listen:$port"
+listen=${listen:-$cur_listen}
+conf_set 'Kestrel:Endpoints:Http:Url' "http://$listen:$port"
 
 # ---------- sections ----------
 is_on() {  # current state of a section: from the settings file, else the default for new installs
   local v
-  v=$(get_env "Falcon__Modules__${1^}")
+  v=$(conf_get "Falcon:Modules:${1^}")
   if [ -n "$v" ]; then [ "$v" = true ]; else [[ " chat music files " == *" $1 "* ]]; fi
 }
 declare -A want
@@ -163,9 +278,9 @@ else
       esac
       if confirm "  $q?" "$([ "${want[$m]}" = true ] && echo y || echo n)"; then
         want[$m]=true
-        # the device's address right away (empty = fill in later)
-        [ $m = wled ] && wled_host=$(ask_value "    WLED controller address (IP or name)" "${wled_host:-$(get_env Wled__Host)}")
-        [ $m = air ] && air_mac=$(ask_value "    sensor's Bluetooth address (bluetoothctl devices)" "${air_mac:-$(get_env Air__DeviceMac)}")
+        # the device's address right away (empty = fill in later with: sudo falcon config)
+        [ $m = wled ] && wled_host=$(ask_value "    WLED controller address (IP or name)" "${wled_host:-$(conf_get 'Wled:Host')}")
+        [ $m = air ] && air_mac=$(ask_value "    sensor's Bluetooth address (bluetoothctl devices)" "${air_mac:-$(conf_get 'Air:DeviceMac')}")
       else
         want[$m]=false
       fi
@@ -173,26 +288,28 @@ else
   fi
 fi
 [ "${want[chat]}" = true ] || want[music]=false
-for m in $optional; do set_env "Falcon__Modules__${m^}" "${want[$m]}"; done
+for m in $optional; do conf_set "Falcon:Modules:${m^}" "${want[$m]}"; done
 
 if [ "${want[wled]}" = true ]; then
-  [ -n "$wled_host" ] || wled_host=$(get_env Wled__Host)
-  if [ -n "$wled_host" ]; then set_env Wled__Host "$wled_host"
-  else echo "   note: LED_CONTROL needs the controller's address: Wled__Host=... in $env_file"; fi
+  [ -n "$wled_host" ] || wled_host=$(conf_get 'Wled:Host')
+  if [ -n "$wled_host" ]; then conf_set 'Wled:Host' "$wled_host"
+  else echo "   note: LED_CONTROL needs the controller's address: Wled:Host = ... (sudo falcon config)"; fi
 fi
 if [ "${want[air]}" = true ]; then
-  [ -n "$air_mac" ] || air_mac=$(get_env Air__DeviceMac)
-  if [ -n "$air_mac" ]; then set_env Air__DeviceMac "$air_mac"
-  else echo "   note: AIR_MONITOR needs the sensor's address: Air__DeviceMac=... in $env_file"; fi
-  set_env Air__Mode Ble
+  [ -n "$air_mac" ] || air_mac=$(conf_get 'Air:DeviceMac')
+  if [ -n "$air_mac" ]; then conf_set 'Air:DeviceMac' "$air_mac"
+  else echo "   note: AIR_MONITOR needs the sensor's address: Air:DeviceMac = ... (sudo falcon config)"; fi
+  conf_set 'Air:Mode' Ble
 fi
 
-# ---------- first administrator (new install only) ----------
+# ---------- first administrator (no database yet = new install) ----------
+first=no
+[ -f "$data_dir/falcon.db" ] || first=yes
 generated=
-if [ $first = yes ] || [ -n "$(get_env Falcon__InitialAdmin__Password)" ]; then
-  admin=${admin:-$(get_env Falcon__InitialAdmin__UserName)}
+if [ $first = yes ]; then
+  admin=${admin:-$(conf_get 'Falcon:InitialAdmin:UserName')}
   admin=${admin:-admin}
-  password=${FALCON_ADMIN_PASSWORD:-$(get_env Falcon__InitialAdmin__Password)}
+  password=${FALCON_ADMIN_PASSWORD:-$(env_get Falcon__InitialAdmin__Password)}
   if [ -z "$password" ] && [ $ask = yes ]; then
     admin=$(ask_value "Administrator name" "$admin")
     while :; do
@@ -205,28 +322,34 @@ if [ $first = yes ] || [ -n "$(get_env Falcon__InitialAdmin__Password)" ]; then
     done
   fi
   if [ -z "$password" ]; then
-    password=$(tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 20 || true)
+    password=$(tr -dc 'A-HJ-NP-Za-km-z2-9' < /dev/urandom | head -c 20 || true)
     generated=$password
   fi
   [[ $admin =~ ^[A-Za-z0-9._@+-]+$ ]] || die "administrator name: only latin letters, digits and . _ @ + -"
   [ ${#password} -ge 12 ] || die "the administrator password must have at least 12 characters"
-  set_env Falcon__InitialAdmin__UserName "$admin"
-  # Quoted for systemd: a password may contain spaces, # or quotes.
+  conf_set 'Falcon:InitialAdmin:UserName' "$admin"
+  # Quoted for systemd: a password may contain spaces, # or quotes. Removed after the first start.
   escaped=${password//\\/\\\\}; escaped=${escaped//\"/\\\"}
-  set_env Falcon__InitialAdmin__Password "\"$escaped\""
+  env_set Falcon__InitialAdmin__Password "\"$escaped\""
 fi
 
-# ---------- service user and folders ----------
-if ! id falcon >/dev/null 2>&1; then
-  echo "== Creating system user 'falcon'"
-  useradd --system --home-dir "$data_dir" --no-create-home --shell "$(command -v nologin || echo /bin/false)" falcon
+# ---------- optional: HTTPS and Tor (asked now, done after the start) ----------
+if [ $https = no ] && [ $ask = yes ] && [ "$listen" != 127.0.0.1 ] && [ -z "$(conf_get 'Falcon:Https:Port')" ]; then
+  confirm "Set up HTTPS for the home network (needed for voice messages and the app; own certificate, installed once on each device)?" n && https=yes
 fi
+if [ $tor = ask ]; then
+  tor=no
+  if [ $ask = yes ] && [ ! -d /var/lib/tor/falcon ]; then
+    confirm "Make Falcon reachable over Tor too (an onion address; installs Tor if needed)?" n && tor=yes
+  fi
+fi
+
 # The air sensor talks to BlueZ over D-Bus; the "bluetooth" group may use it.
 groups=
 if [ "${want[air]}" = true ] && getent group bluetooth >/dev/null; then groups=bluetooth; fi
 
-# Uploaded files on another disk (Files__StoragePath) must be writable for the service too.
-storage=$(get_env Files__StoragePath)
+# Uploaded files on another disk (Files:StoragePath) must be writable for the service too.
+storage=$(conf_get 'Files:StoragePath')
 rw_paths=$data_dir
 if [ -n "$storage" ]; then
   install -d -m 700 -o falcon -g falcon "$storage"
@@ -236,7 +359,7 @@ fi
 echo "== Installing service"
 cat > "$unit_file" <<EOF
 # Written by Falcon's install.sh - run it again instead of editing (changes would be lost).
-# Settings: $env_file        Logs: journalctl -u falcon -f
+# Settings: $conf_file (sudo falcon config)        Logs: sudo falcon logs
 [Unit]
 Description=Falcon home dashboard
 After=network-online.target bluetooth.target
@@ -257,7 +380,8 @@ TimeoutStopSec=30
 Environment=ASPNETCORE_ENVIRONMENT=Production
 Environment=DOTNET_PRINT_TELEMETRY_MESSAGE=false
 Environment=Falcon__DataDirectory=$data_dir
-EnvironmentFile=$env_file
+Environment=FALCON_CONFIG=$conf_file
+EnvironmentFile=-$env_file
 
 # Data (database with password hashes, keys, files) readable by the service only.
 StateDirectory=falcon
@@ -295,10 +419,12 @@ EOF
 systemctl daemon-reload
 systemctl enable falcon >/dev/null 2>&1
 
+install -m 755 "$helper_src" "$helper"
+
 # ---------- the app: new version next to the old one, switch, roll back if it fails ----------
 echo "== Installing the app into $app_dir"
 rm -rf "$app_dir.new"
-cp -a "$here/app" "$app_dir.new"
+cp -a "$app_src" "$app_dir.new"
 chown -R root:root "$app_dir.new"
 chmod -R u=rwX,go=rX "$app_dir.new"
 chmod 755 "$app_dir.new/Falcon"
@@ -329,44 +455,40 @@ done
 if [ "$code" != 200 ]; then
   echo "!! Falcon did not start (HTTP $code). Last log lines:"
   journalctl -u falcon -n 30 --no-pager | grep -vi "EntityFrameworkCore.Migrations" || true
-  if [ -d "$app_dir.old" ] || [ -f "$env_file.bak" ]; then
-    echo "!! Going back to the previous version and settings"
-    systemctl stop falcon || true
-    if [ -d "$app_dir.old" ]; then rm -rf "$app_dir"; mv "$app_dir.old" "$app_dir"; fi
-    if [ -f "$env_file.bak" ]; then cat "$env_file.bak" > "$env_file"; rm -f "$env_file.bak"; fi
-    systemctl reset-failed falcon 2>/dev/null || true
-    systemctl start falcon || true
-  fi
+  echo "!! Going back to the previous version and settings"
+  systemctl stop falcon || true
+  if [ -d "$app_dir.old" ]; then rm -rf "$app_dir"; mv "$app_dir.old" "$app_dir"; fi
+  cat "$conf_file.bak" > "$conf_file"; cat "$env_file.bak" > "$env_file"
+  rm -f "$conf_file.bak" "$env_file.bak"
+  if [ $new_conf = yes ] && [ ! -d "$app_dir" ]; then rm -f "$conf_file"; fi
+  systemctl reset-failed falcon 2>/dev/null || true
+  [ -d "$app_dir" ] && systemctl start falcon || true
   exit 1
 fi
-rm -rf "$app_dir.old" "$env_file.bak"
+rm -rf "$app_dir.old" "$conf_file.bak" "$env_file.bak"
 
 # Falcon answers only after creating the administrator: the password is not needed in the
-# settings file any more (it is in the database, hashed). Change it later in USERS.
-del_env Falcon__InitialAdmin__Password
+# settings any more (it is in the database, hashed). Change it with: sudo falcon passwd NAME
+env_del Falcon__InitialAdmin__Password
 
-if [ $https = no ] && [ $ask = yes ] && [ "$listen" != 127.0.0.1 ] && [ -z "$(get_env Falcon__Https__Port)" ]; then
-  confirm "Set up HTTPS for the home network (own certificate, installed once on each device)?" n && https=yes
-fi
 if [ $https = yes ]; then
   command -v openssl >/dev/null || die "HTTPS needs openssl (apt install openssl)"
-  bash "$here/setup-https.sh"
+  bash "$https_script"
 fi
+tor_ok=yes
+if [ $tor = yes ]; then "$helper" tor || tor_ok=no; fi
 
 # ---------- done ----------
-ip=$(hostname -I 2>/dev/null | awk '{print $1}')
 echo
 echo "== Falcon is running"
-https_port=$(get_env Falcon__Https__Port)
-if [ "$listen" = 127.0.0.1 ]; then echo "   http://127.0.0.1:$port   (this computer only)"
-elif [ -n "$https_port" ]; then echo "   https://${ip:-<this computer>}:$https_port   (http://...:$port redirects there)"
-else echo "   http://${ip:-<this computer>}:$port"; fi
+"$helper" status | sed 1d
 echo "   sections: $(for m in $optional; do [ "${want[$m]}" = true ] && printf '%s ' "$m"; done)"
 if [ -n "$generated" ]; then
   echo "   administrator: $admin   password: $generated"
-  echo "   (shown only now - write it down; change it in USERS -> password)"
+  echo "   (shown only now - write it down; change it with: sudo falcon passwd $admin)"
 elif [ $first = yes ]; then
   echo "   administrator: $admin"
 fi
-echo "   settings: sudo nano $env_file  then  sudo systemctl restart falcon"
-echo "   logs:     journalctl -u falcon -f"
+[ $tor_ok = no ] && echo "   Tor: not ready yet - run 'sudo falcon tor' again in a minute"
+echo
+echo "   sudo falcon help         everything else: settings, passwords, accounts, logs, Tor, backups"
