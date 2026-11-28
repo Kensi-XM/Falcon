@@ -29,6 +29,7 @@ data_dir=/var/lib/falcon
 optional="chat music files wled air"   # sections that can be switched off (see appsettings.json)
 
 port=; listen=; modules=; admin=; wled_host=; air_mac=; https=no; tor=ask; ask=auto; uninstall=no
+uninstall_opts=()
 
 usage() {
   cat <<'EOF'
@@ -51,7 +52,11 @@ Falcon installer.  sudo bash install.sh [options]
   --https            also set up HTTPS for the home network (own certificate)
   --tor / --no-tor   also make Falcon reachable over Tor (an onion address), or don't ask
   --yes, -y          no questions: options and defaults only
-  --uninstall        remove the service, the app and the falcon command (data and settings stay)
+  --uninstall        remove Falcon (same as: sudo falcon uninstall): asks whether to remove the
+                     data, settings, HTTPS certificates, onion service and Tor too
+    --purge          with --uninstall: remove all of that (one question to confirm)
+    --backup[=DIR]   with --uninstall: archive the data first (default: your home folder)
+                     with --yes: no questions (only the service, app and command; with --purge: all)
   --help, -h         this text
 
 Later: sudo falcon help   (passwords, accounts, settings, logs, Tor, backups)
@@ -75,6 +80,8 @@ while [ $# -gt 0 ]; do
     --no-tor) tor=no;;
     -y|--yes) ask=no;;
     --uninstall) uninstall=yes;;
+    --purge) uninstall_opts+=(--purge);;
+    --backup) uninstall_opts+=("--backup${val:+=$val}");;
     -h|--help) usage; exit 0;;
     *) die "unknown option $arg (see --help)";;
   esac
@@ -85,15 +92,13 @@ done
 command -v systemctl >/dev/null || die "systemd is needed (systemctl not found)"
 
 # ---------- uninstall ----------
+# The "falcon" command does it (one place for the rules): the installed one, else the copy here.
 if [ $uninstall = yes ]; then
-  systemctl disable --now falcon 2>/dev/null || true
-  rm -f "$unit_file" "$helper"
-  systemctl daemon-reload
-  rm -rf "$app_dir" "$app_dir.old" "$app_dir.new"
-  echo "== Falcon removed. Kept: data in $data_dir, settings in $conf_dir, user 'falcon'."
-  echo "   To remove everything:  sudo rm -rf $data_dir $conf_dir && sudo userdel falcon"
-  [ -d /var/lib/tor/falcon ] && echo "   Tor: remove the '# Falcon' lines from /etc/tor/torrc and /var/lib/tor/falcon"
-  exit 0
+  [ $ask = no ] && uninstall_opts+=(--yes)
+  for h in "$helper" "$here/falcon"; do
+    [ -f "$h" ] && exec bash "$h" uninstall "${uninstall_opts[@]}"
+  done
+  die "the 'falcon' helper is missing - nothing to run the uninstall with"
 fi
 
 [ $ask = auto ] && { [ -t 0 ] && ask=yes || ask=no; }

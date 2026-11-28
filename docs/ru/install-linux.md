@@ -70,7 +70,7 @@ sudo FALCON_ADMIN_PASSWORD='длинная фраза-пароль' bash install
 | `--https` | заодно настроить HTTPS с собственным сертификатом Falcon |
 | `--tor` / `--no-tor` | заодно настроить onion-сервис Tor / не спрашивать |
 | `--yes` | без вопросов |
-| `--uninstall` | удалить службу, программу и команду `falcon`, данные оставить |
+| `--uninstall` | удалить Falcon: спросит про данные, настройки, Tor (`--purge` - всё, `--backup` - сначала копия); см. [Удаление](#удаление) |
 
 ## Команда `falcon`
 
@@ -87,6 +87,7 @@ sudo falcon useradd ИМЯ       # новый аккаунт: --admin, --modules
 sudo falcon tor               # открыть Falcon через Tor: настроить onion-сервис, показать адрес
 sudo falcon backup [ПАПКА]    # архив данных, настроек и ключа onion-адреса
 sudo falcon update            # установлен из git-клона: git pull, сборка, установка, перезапуск (-f: собрать всё равно)
+sudo falcon uninstall         # удалить Falcon: спросит про данные, настройки, Tor (--purge, --yes, --backup)
 ```
 
 Забытый пароль администратора - не беда: `sudo falcon passwd admin`.
@@ -150,9 +151,28 @@ sudo falcon backup ~/
 ## Удаление
 
 ```bash
-sudo bash install.sh --uninstall                       # служба, программа, команда falcon; данные и настройки остаются
-sudo rm -rf /var/lib/falcon /etc/falcon && sudo userdel falcon   # всё целиком
+sudo falcon uninstall                   # спросит, что удалить, кроме службы и программы
+sudo falcon uninstall --purge           # всё, что принёс Falcon (один вопрос для подтверждения)
+sudo falcon uninstall --yes             # без вопросов: служба, программа и команда; данные остаются
+sudo falcon uninstall --purge --yes     # всё и без вопросов (для скриптов)
+sudo falcon uninstall --backup          # с любым из вариантов: сначала архив данных (--backup=ПАПКА)
 ```
+
+`sudo bash install.sh --uninstall` делает то же самое (тоже с `--purge`, `--backup`, `--yes`).
+
+Удаляется всегда: служба, программа (`/opt/falcon`), команда `falcon`. По очереди спрашивается
+(с `--purge` - всё сразу):
+
+- **данные** (аккаунты, сообщения, файлы в `/var/lib/falcon`) - и сделать ли сначала резервную
+  копию; вместе с данными удаляется и системный пользователь `falcon`;
+- **настройки** (`/etc/falcon`);
+- **сертификаты HTTPS** (`/etc/falcon-tls`);
+- **onion-сервис** Falcon: только его строки в `/etc/tor/torrc` и его ключ (адрес `.onion`
+  пропадёт); другие onion-сервисы, мосты и настройки остаются;
+- **сам Tor** - только если его поставил Falcon (`sudo falcon tor`) и другие onion-сервисы им
+  не пользуются.
+
+Не трогается никогда: клон, из которого собран Falcon, .NET SDK, ffmpeg - это ваше.
 
 ## Tor
 

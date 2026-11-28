@@ -11,12 +11,17 @@
 #   sudo falcon tor               reach Falcon over Tor: sets up an onion service, shows the address
 #   sudo falcon backup [FOLDER]   archive of the data, settings and onion key (default: current folder)
 #   sudo falcon update [-f]       installed from a git clone: pull, rebuild, install, restart
+#   sudo falcon uninstall         remove Falcon; asks about data, settings, Tor (--purge = all, --yes, --backup)
 set -euo pipefail
 
 app_dir=/opt/falcon
 conf=/etc/falcon/falcon.conf
 data_dir=/var/lib/falcon
 tor_dir=/var/lib/tor/falcon
+torrc=/etc/tor/torrc
+tls_dir=/etc/falcon-tls
+installed=/etc/falcon/installed-packages   # packages Falcon installed itself (e.g. tor)
+unit=/etc/systemd/system/falcon.service
 
 die() { echo "!! $*" >&2; exit 1; }
 need_root() { [ "$(id -u)" = 0 ] || die "run with sudo:  sudo falcon $*"; }
@@ -51,12 +56,14 @@ status() {
 
 # An onion service for Falcon in Tor's own settings (only Falcon's block; nothing else is touched).
 tor_setup() {
-  local torrc=/etc/tor/torrc port
+  local port
   port=$(tor_port)
   if ! command -v tor >/dev/null; then
     if command -v apt-get >/dev/null; then
       echo "== Installing Tor"
       apt-get install -y tor >/dev/null
+      # Remembered: "falcon uninstall" offers to remove what Falcon itself installed, nothing else.
+      echo tor >> "$installed"
     else
       die "Tor is not installed - install the 'tor' package, then run: sudo falcon tor"
     fi
@@ -108,6 +115,129 @@ backup() {
   echo "   $file  ($(du -h "$file" | cut -f1))"
 }
 
+# ---------- uninstall ----------
+# Always: the service, the app and this command. On request (questions, or --purge): the data,
+# the settings, the HTTPS certificates, Falcon's onion service, packages Falcon installed itself
+# (Tor - only when no other onion service uses it) and the "falcon" system user.
+# Never: the clone it was built from, the .NET SDK, ffmpeg - those are yours.
+#   sudo falcon uninstall                    asks what else to remove
+#   sudo falcon uninstall --purge            everything Falcon brought (asks once to confirm)
+#   sudo falcon uninstall --yes              no questions: only the service, the app and the command
+#   sudo falcon uninstall --purge --yes      everything, no questions (scripts)
+#   --backup[=FOLDER]                        an archive of the data first (default: your home folder)
+
+# Removes only Falcon's block from torrc: "# Falcon..." comment, its HiddenServiceDir line and the
+# HiddenServicePort lines right after it. Other onion services, bridges etc. stay as they are.
+torrc_without_falcon() {
+  awk -v dir="$tor_dir" '
+    { line[NR] = $0 }
+    END {
+      for (i = 1; i <= NR; i++) {
+        if (line[i] ~ "^HiddenServiceDir[ \t]+" dir "/?[ \t]*$") {
+          drop[i] = 1
+          for (j = i + 1; j <= NR && line[j] ~ /^HiddenServicePort[ \t]/; j++) drop[j] = 1
+          if (i > 1 && line[i - 1] ~ /^# *Falcon/) {
+            drop[i - 1] = 1
+            if (i > 2 && line[i - 2] ~ /^[ \t]*$/) drop[i - 2] = 1
+          }
+        }
+      }
+      for (i = 1; i <= NR; i++) if (!drop[i]) print line[i]
+    }' "$torrc"
+}
+
+uninstall() {
+  local purge=no yes=no do_backup=no backup_dir="" rm_data=no rm_conf=no rm_tls=no rm_onion=no rm_tor=no
+  for a in "$@"; do
+    case "$a" in
+      --purge) purge=yes;;
+      --yes|-y) yes=yes;;
+      --backup) do_backup=yes;;
+      --backup=*) do_backup=yes; backup_dir=${a#--backup=};;
+      *) die "unknown option $a (see: falcon help)";;
+    esac
+  done
+  local home; home=$(getent passwd "${SUDO_USER:-root}" | cut -d: -f6)
+  backup_dir=${backup_dir:-${home:-/root}}
+  local src; src=$(cat /etc/falcon/source 2>/dev/null || true)
+  local tor_ours=no other_onions=0
+  grep -qx tor "$installed" 2>/dev/null && tor_ours=yes
+  [ -f "$torrc" ] && other_onions=$(torrc_without_falcon | grep -c '^HiddenServiceDir' || true)
+
+  ask() {   # $1 question, $2 default y/n -> 0 = yes
+    local answer hint=Y/n
+    [ "$2" = n ] && hint=y/N
+    read -rp "$1 [$hint]: " answer
+    [[ ${answer:-$2} =~ ^[YyДд] ]]
+  }
+
+  if [ $purge = yes ]; then
+    rm_data=yes; rm_conf=yes; rm_tls=yes; rm_onion=yes
+    [ $tor_ours = yes ] && [ "$other_onions" = 0 ] && rm_tor=yes
+  elif [ $yes = no ]; then
+    echo "== Uninstall Falcon: the service, the app ($app_dir) and the falcon command go. Also remove:"
+    [ -d "$data_dir" ] && ask "  the DATA - accounts, messages, uploaded files ($data_dir)?" n && rm_data=yes
+    [ $rm_data = yes ] && [ $do_backup = no ] && ask "    make a backup of it first (into $backup_dir)?" y && do_backup=yes
+    [ -d /etc/falcon ] && ask "  the settings (/etc/falcon)?" n && rm_conf=yes
+    [ -d "$tls_dir" ] && ask "  the HTTPS certificates ($tls_dir; devices would need the new one)?" n && rm_tls=yes
+    { [ -d "$tor_dir" ] || grep -q "^HiddenServiceDir $tor_dir" "$torrc" 2>/dev/null; } &&
+      ask "  Falcon's Tor onion service (the .onion address is lost for good)?" n && rm_onion=yes
+    if [ $rm_onion = yes ] && [ $tor_ours = yes ]; then
+      if [ "$other_onions" = 0 ]; then ask "  Tor itself (installed by Falcon, nothing else uses it)?" y && rm_tor=yes
+      else echo "  (Tor stays: $other_onions other onion service(s) use it)"; fi
+    fi
+  fi
+
+  if [ $yes = no ]; then
+    echo
+    echo "Will remove: service, app, falcon command$( [ $rm_data = yes ] && printf ', DATA')$( [ $rm_conf = yes ] && printf ', settings')$( [ $rm_tls = yes ] && printf ', HTTPS certificates')$( [ $rm_onion = yes ] && printf ', onion service')$( [ $rm_tor = yes ] && printf ', Tor')$( [ $rm_data = yes ] && printf ", user falcon")"
+    [ $do_backup = yes ] && echo "Backup first into: $backup_dir"
+    ask "Go ahead?" "$([ $rm_data = yes ] && echo n || echo y)" || { echo "nothing removed"; return 0; }
+  fi
+
+  if [ $do_backup = yes ] && [ -d "$data_dir" ]; then
+    systemctl start falcon 2>/dev/null || true   # backup() stops and starts it
+    backup "$backup_dir"
+  fi
+
+  echo "== Removing the service and the app"
+  systemctl disable --now falcon 2>/dev/null || true
+  rm -f "$unit"; rm -rf /etc/systemd/system/falcon.service.d
+  systemctl daemon-reload
+  systemctl reset-failed falcon 2>/dev/null || true
+  rm -rf "$app_dir" "$app_dir.old" "$app_dir.new"
+
+  if [ $rm_onion = yes ]; then
+    echo "== Removing Falcon's onion service"
+    if [ -f "$torrc" ]; then
+      local tmp; tmp=$(mktemp); torrc_without_falcon > "$tmp"; cat "$tmp" > "$torrc"; rm -f "$tmp"
+    fi
+    rm -rf "$tor_dir"
+    if [ $rm_tor = yes ]; then
+      echo "== Removing Tor (Falcon installed it)"
+      systemctl disable --now tor 2>/dev/null || true
+      apt-get purge -y -q tor tor-geoipdb >/dev/null 2>&1 || true
+      apt-get autoremove -y -q >/dev/null 2>&1 || true
+    elif systemctl is-active -q tor 2>/dev/null; then
+      systemctl restart tor || true
+    fi
+  fi
+  [ $rm_tls = yes ] && { echo "== Removing HTTPS certificates"; rm -rf "$tls_dir"; }
+  [ $rm_data = yes ] && { echo "== Removing the data"; rm -rf "$data_dir"; }
+  [ $rm_conf = yes ] && { echo "== Removing the settings"; rm -rf /etc/falcon; }
+  if [ $rm_data = yes ] && id falcon >/dev/null 2>&1; then
+    userdel falcon 2>/dev/null || true
+  fi
+  rm -f /usr/local/bin/falcon
+
+  echo
+  echo "== Falcon removed"
+  [ $rm_data = no ] && [ -d "$data_dir" ] && echo "   kept: data in $data_dir (remove: sudo rm -rf $data_dir && sudo userdel falcon)"
+  [ $rm_conf = no ] && [ -d /etc/falcon ] && echo "   kept: settings in /etc/falcon"
+  [ $rm_onion = no ] && [ -d "$tor_dir" ] && echo "   kept: onion address key in $tor_dir and Falcon's lines in $torrc"
+  echo "   not touched (yours): ${src:+the clone $src, }the .NET SDK, ffmpeg - remove them yourself if no longer needed"
+}
+
 cmd=${1:-help}
 [ $# -gt 0 ] && shift
 case "$cmd" in
@@ -120,6 +250,7 @@ case "$cmd" in
   tor)      need_root tor; tor_setup;;
   backup)   need_root backup; backup "$@";;
   update)   need_root update; update "$@";;
-  help|-h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//';;
+  uninstall) need_root uninstall; uninstall "$@";;
+  help|-h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//';;
   *)        die "unknown command '$cmd' - see: falcon help";;
 esac

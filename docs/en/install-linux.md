@@ -71,7 +71,7 @@ sudo FALCON_ADMIN_PASSWORD='a long passphrase' bash install.sh --yes \
 | `--https` | also set up HTTPS with Falcon's own certificate |
 | `--tor` / `--no-tor` | also set up a Tor onion service / don't ask |
 | `--yes` | no questions |
-| `--uninstall` | remove the service, the app and the `falcon` command, keep the data |
+| `--uninstall` | remove Falcon: asks about data, settings, Tor (`--purge` = all of it, `--backup` first); see [Removing](#removing) |
 
 ## The `falcon` command
 
@@ -88,6 +88,7 @@ sudo falcon useradd NAME      # new account: --admin, --modules chat,files, --ra
 sudo falcon tor               # reach Falcon over Tor: sets up the onion service, shows the address
 sudo falcon backup [FOLDER]   # archive of the data, settings and onion key
 sudo falcon update            # installed from a git clone: git pull, rebuild, install, restart (-f: rebuild anyway)
+sudo falcon uninstall         # remove Falcon: asks about data, settings, Tor (--purge, --yes, --backup)
 ```
 
 A forgotten administrator password is no problem: `sudo falcon passwd admin`.
@@ -152,9 +153,28 @@ It stops Falcon for a moment (a consistent copy of the database) and archives `/
 ## Removing
 
 ```bash
-sudo bash install.sh --uninstall                       # service, app, falcon command; data and settings stay
-sudo rm -rf /var/lib/falcon /etc/falcon && sudo userdel falcon   # everything
+sudo falcon uninstall                   # asks what to remove besides the service and the app
+sudo falcon uninstall --purge           # everything Falcon brought (one question to confirm)
+sudo falcon uninstall --yes             # no questions: the service, the app and the command; data stays
+sudo falcon uninstall --purge --yes     # everything, no questions (scripts)
+sudo falcon uninstall --backup          # with any of these: an archive of the data first (--backup=FOLDER)
 ```
+
+`sudo bash install.sh --uninstall` does the same (also with `--purge`, `--backup`, `--yes`).
+
+Always removed: the service, the app (`/opt/falcon`), the `falcon` command. Asked one by one
+(all of them with `--purge`):
+
+- the **data** (accounts, messages, files in `/var/lib/falcon`) - and whether to make a backup
+  first; with the data the `falcon` system user goes too;
+- the **settings** (`/etc/falcon`);
+- the **HTTPS certificates** (`/etc/falcon-tls`);
+- Falcon's **onion service**: only its own lines in `/etc/tor/torrc` and its key (the `.onion`
+  address is lost); other onion services, bridges and settings stay;
+- **Tor itself** - only if Falcon installed it (`sudo falcon tor`) and no other onion service
+  uses it.
+
+Never touched: the clone Falcon was built from, the .NET SDK, ffmpeg - they are yours.
 
 ## Tor
 
