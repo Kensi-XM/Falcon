@@ -87,6 +87,7 @@ sudo falcon passwd NAME       # new password (asked twice; --random generates on
 sudo falcon useradd NAME      # new account: --admin, --modules chat,files, --random
 sudo falcon tor               # reach Falcon over Tor: sets up the onion service, shows the address
 sudo falcon backup [FOLDER]   # archive of the data, settings and onion key
+sudo falcon update            # installed from a git clone: git pull, rebuild, install, restart (-f: rebuild anyway)
 ```
 
 A forgotten administrator password is no problem: `sudo falcon passwd admin`.
@@ -129,7 +130,11 @@ Older versions kept the settings in `falcon.env` as `KEY=value`; the installer m
 
 ## Updating
 
-Get the new release (or `git pull` in the repository) and run `install.sh` the same way. The
+**Installed from a git clone:** `sudo falcon update` - it pulls the clone as its owner, shows
+the new commits, rebuilds Falcon and installs it (nothing to do = "up to date"). The clone is
+remembered in `/etc/falcon/source`.
+
+**Installed from a release package:** get the new release and run its `install.sh` the same way. The
 database is migrated automatically on the first start. If the new version (or new settings,
 e.g. a port that is taken) does not start, the installer puts the previous version and
 settings back.
