@@ -10,6 +10,7 @@
 #   sudo falcon logs              follow the log (Ctrl+C to leave)
 #   sudo falcon tor               reach Falcon over Tor: sets up an onion service, shows the address
 #   sudo falcon backup [FOLDER]   archive of the data, settings and onion key (default: current folder)
+#   sudo falcon update [-f]       installed from a git clone: pull, rebuild, install, restart
 set -euo pipefail
 
 app_dir=/opt/falcon
@@ -75,6 +76,27 @@ tor_setup() {
   echo "   (a new address needs 1-3 minutes before Tor Browser finds it; keep $tor_dir in backups: it holds the address key)"
 }
 
+# Like vfdstat-update: pull the clone Falcon was installed from, rebuild, install (settings and
+# data stay; install.sh rolls back if the new version does not start).
+update() {
+  local src owner old new
+  src=$(cat /etc/falcon/source 2>/dev/null) ||
+    die "Falcon was installed from a release package - get the new one and run its install.sh (git updates need an install from a clone: sudo bash deploy/linux/install.sh)"
+  [ -d "$src/.git" ] || die "$src is not a git clone (any more)"
+  owner=$(stat -c %U "$src")
+  # As the owner, in their login environment: their git settings and keys, no root-owned files.
+  as_owner() { runuser -l "$owner" -c "cd '$src' && $1"; }
+  old=$(as_owner 'git rev-parse HEAD')
+  as_owner 'git pull --ff-only -q' || die "git pull failed (local changes in $src? see: git -C $src status)"
+  new=$(as_owner 'git rev-parse HEAD')
+  if [ "$old" = "$new" ] && [ "${1:-}" != "-f" ]; then
+    echo "up to date: $(as_owner 'git log -1 --format="%h %s"')   (-f rebuilds anyway)"
+    return 0
+  fi
+  [ "$old" != "$new" ] && as_owner "git log --oneline $old..$new"
+  bash "$src/deploy/linux/install.sh" --yes
+}
+
 backup() {
   local dest=${1:-.} file
   file="$dest/falcon-backup-$(date +%F-%H%M).tar.gz"
@@ -97,6 +119,7 @@ case "$cmd" in
   logs)     journalctl -u falcon -f;;
   tor)      need_root tor; tor_setup;;
   backup)   need_root backup; backup "$@";;
-  help|-h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//';;
+  update)   need_root update; update "$@";;
+  help|-h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//';;
   *)        die "unknown command '$cmd' - see: falcon help";;
 esac

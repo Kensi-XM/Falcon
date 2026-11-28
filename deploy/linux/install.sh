@@ -113,6 +113,7 @@ app_src=$here/app
 helper_src=$here/falcon
 https_script=$here/setup-https.sh
 build_tmp=
+from_repo=          # set when built from a clone: "sudo falcon update" pulls and rebuilds it
 cleanup() { [ -n "$build_tmp" ] && rm -rf "$build_tmp"; return 0; }
 trap cleanup EXIT
 
@@ -125,15 +126,17 @@ if [ ! -f "$app_src/Falcon" ]; then   # -f: packages built on Windows keep no ex
     aarch64|arm64) rid=linux-arm64;;
     *) die "no build for $(uname -m) - Falcon runs on x64 and ARM64";;
   esac
-  # Built as the user who ran sudo: their .NET SDK (often in ~/.dotnet) and their NuGet cache.
-  builder=${SUDO_USER:-root}
-  runuser -u "$builder" -- bash -lc 'command -v dotnet >/dev/null' ||
-    die "building from the repository needs the .NET 10 SDK (https://dot.net) - or download a release package"
+  # Built as the owner of the clone, in their own login environment (-l: their HOME, so their
+  # .NET SDK in ~/.dotnet, their NuGet cache) - never root-owned files in their folder.
+  builder=$(stat -c %U "$repo")
+  runuser -l "$builder" -c 'command -v dotnet >/dev/null' 2>/dev/null ||
+    die "building from the repository needs the .NET 10 SDK for user '$builder' (https://dot.net) - or download a release package"
   build_tmp=$(mktemp -d)
   chown "$builder" "$build_tmp"
-  echo "== Building Falcon ($rid) - the first build takes a few minutes"
-  runuser -u "$builder" -- bash -lc "cd '$repo' && dotnet publish Falcon/Falcon.csproj -c Release -r $rid --self-contained \
+  echo "== Building Falcon ($rid) as $builder - the first build takes a few minutes"
+  runuser -l "$builder" -c "cd '$repo' && dotnet publish Falcon/Falcon.csproj -c Release -r $rid --self-contained \
     -o '$build_tmp/app' -p:DebugType=none -nologo -v:q" || die "the build failed (see above)"
+  from_repo=$repo
   app_src=$build_tmp/app
   helper_src=$repo/deploy/linux/falcon
   https_script=$repo/deploy/setup-https.sh
@@ -466,6 +469,9 @@ if [ "$code" != 200 ]; then
   exit 1
 fi
 rm -rf "$app_dir.old" "$conf_file.bak" "$env_file.bak"
+
+# Where "sudo falcon update" finds the clone (installed from a release package: no git updates).
+if [ -n "$from_repo" ]; then echo "$from_repo" > "$conf_dir/source"; else rm -f "$conf_dir/source"; fi
 
 # Falcon answers only after creating the administrator: the password is not needed in the
 # settings any more (it is in the database, hashed). Change it with: sudo falcon passwd NAME
