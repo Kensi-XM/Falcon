@@ -50,8 +50,18 @@ export async function mount(view, ctx) {
 
   // ---------- sign in ----------
   function showLogin(message = '') {
-    const user = h('input', { type: 'text', autocomplete: 'username', placeholder: t('mx.user'), 'aria-label': t('mx.user') });
-    const pass = h('input', { type: 'password', autocomplete: 'current-password', placeholder: t('mx.password'), 'aria-label': t('mx.password') });
+    // The browser keeps Falcon's own login for this address and would offer it here (and offer
+    // to overwrite it with the Matrix one). Browsers ignore autocomplete="off" on password
+    // fields, so the Matrix password is a plain text field with hidden characters: no password
+    // manager treats it as a login. Where hiding is not supported (some Firefox / Tor Browser
+    // versions) it stays a real password field - never readable on screen.
+    const hidable = CSS.supports('-webkit-text-security', 'disc');
+    const plain = { autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', 'data-lpignore': 'true', 'data-1p-ignore': 'true' };
+    const user = h('input', { type: 'text', name: 'mx-account', ...plain, placeholder: t('mx.user'), 'aria-label': t('mx.user') });
+    const pass = h('input', {
+      type: hidable ? 'text' : 'password', name: 'mx-secret', class: hidable ? 'mx-secret' : null, ...plain,
+      ...(hidable ? {} : { autocomplete: 'new-password' }), placeholder: t('mx.password'), 'aria-label': t('mx.password'),
+    });
     const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, t('mx.signIn'));
     const form = h('form', {
       class: 'mx-login',
