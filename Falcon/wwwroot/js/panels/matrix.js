@@ -1,5 +1,5 @@
-// MATRIX: a Matrix client inside Falcon (stage 1: sign in, rooms, messages, sending; encryption
-// works - this browser becomes one more device of the account).
+// MATRIX: a Matrix client inside Falcon (sign in, rooms, messages, sending, SETTINGS with the
+// recovery key; encryption works - this browser becomes one more device of the account).
 //
 // matrix-js-sdk with its Rust crypto (js/vendor/matrix, built by tools/matrix-bundle) is loaded
 // only when this section opens. It talks to the homeserver through Falcon
@@ -42,7 +42,8 @@ export async function mount(view, ctx) {
 
   const body = h('div', { class: 'mx-body' });
   const note = h('p', { class: 'muted mx-note', 'aria-live': 'polite' });
-  const card = panel('MATRIX', body, note);
+  const card = panel('MATRIX', body);
+  card.querySelector('header').remove(); // the section's name is in the top bar already: all the height for the rooms
   card.classList.add('mx-card');
   view.append(card);
   const say = (text, cls = 'muted') => { note.className = `${cls} mx-note`; note.textContent = text ? `> ${text}` : ''; };
@@ -89,7 +90,7 @@ export async function mount(view, ctx) {
         }
       },
     }, h('p', { class: 'muted' }, t('mx.loginHint', { server: cfg.serverName || t('mx.yourServer') })), user, pass, submit);
-    body.replaceChildren(form);
+    body.replaceChildren(form, note);
     say(message, message ? 'err' : 'muted');
     user.focus();
   }
@@ -159,7 +160,14 @@ export async function mount(view, ctx) {
       if (room?.roomId === roomId && !toStart) renderTimeline(true);
       renderRooms();
     });
-    on(client, s.MatrixEventEvent.Decrypted, (ev) => { if (!stopped && ev.getRoomId() === roomId) renderTimeline(false); });
+    // A message decrypted later (keys arrived): its room's line in the list shows the text too.
+    let roomsTimer = 0;
+    on(client, s.MatrixEventEvent.Decrypted, (ev) => {
+      if (stopped) return;
+      if (ev.getRoomId() === roomId) renderTimeline(false);
+      clearTimeout(roomsTimer);
+      roomsTimer = setTimeout(() => { if (!stopped) renderRooms(); }, 200);
+    });
     on(client, s.RoomEvent.Name, () => { if (!stopped) renderRooms(); });
     showRoomsLayout(session);
     await client.startClient({ initialSyncLimit: 30, lazyLoadMembers: true });
@@ -182,18 +190,41 @@ export async function mount(view, ctx) {
     showLogin();
   }
 
-  // ---------- layout: rooms | messages ----------
+  // ---------- layout (Discord-like) ----------
+  // Computer: rooms on the left with my user bar (name, device state, ⚙) at their foot; the room
+  // or SETTINGS on the right. Phone: one screen at a time - the room list, a room (‹ back),
+  // or settings - switched by data-view on .mx-app ("rooms" | "room" | "settings").
+  const wide = window.matchMedia('(min-width: 761px)');
+  const app = h('div', { class: 'mx-app', 'data-view': 'rooms' });
+  const setView = (v) => { app.dataset.view = v; };
+
   const roomList = h('div', { class: 'mx-rooms', role: 'listbox', 'aria-label': t('mx.rooms') });
-  const roomTitle = h('div', { class: 'mx-room-title' });
+  const roomName = h('span', { class: 'mx-head-name' });
+  const roomInfo = h('span', { class: 'muted mx-head-info' });
+  const backBtn = h('button', { class: 'mx-back', type: 'button', 'aria-label': t('mx.back'), onclick: () => { setView('rooms'); renderRooms(); } }, '‹');
+  const roomHead = h('div', { class: 'mx-head' }, backBtn, roomName, roomInfo);
   const timeline = h('div', { class: 'mx-timeline' });
   const olderBtn = h('button', { class: 'btn btn-ghost mx-older', type: 'button', onclick: () => loadOlder() }, t('mx.older'));
+  const scroller = h('div', { class: 'mx-scroll' }, olderBtn, timeline);
   const input = h('textarea', { rows: 1, placeholder: t('mx.message'), 'aria-label': t('mx.message') });
   const sendBtn = h('button', { class: 'btn btn-primary', type: 'submit' }, t('chat.send'));
   const form = h('form', { class: 'chat-form mx-form', onsubmit: (e) => { e.preventDefault(); send(); } }, input, sendBtn);
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
-  const whoami = h('span', { class: 'muted mx-me' });
+  const emptyMain = h('div', { class: 'muted mx-empty' }, t('mx.pickRoom'));
+
+  // My user bar at the foot of the room list.
+  const meAvatar = h('span', { class: 'mx-avatar mx-me-avatar' });
+  const meName = h('span', { class: 'mx-me-name' });
+  const meSub = h('span', { class: 'muted mx-me-sub' });
+  const meDot = h('span', { class: 'mx-dot', 'aria-hidden': 'true' });
+  const gearBtn = h('button', { class: 'mx-gear', type: 'button', title: t('mx.settings'), 'aria-label': t('mx.settings'), onclick: () => openSettings() }, '⚙');
+  const userBar = h('div', { class: 'mx-userbar' }, meAvatar, h('span', { class: 'mx-me-text' }, meName, meSub), meDot, gearBtn);
+
+  const side = h('aside', { class: 'mx-side' }, h('div', { class: 'mx-side-head' }, t('mx.rooms')), roomList, userBar);
+  const chatPane = h('div', { class: 'mx-chat' }, roomHead, h('div', { class: 'mx-notes' }), scroller, form);
+  const main = h('section', { class: 'mx-main' }, chatPane, emptyMain); // + the status line (showRoomsLayout)
 
   // Encryption did not start: said once, plainly, and it stays (not a note that the next one replaces).
   function cryptoBanner() {
@@ -201,33 +232,36 @@ export async function mount(view, ctx) {
     return h('div', { class: 'err mx-crypto-off' }, `🔓 ${t('mx.cryptoFailed')}: ${cryptoError.message}`);
   }
 
+  const initial = (text) => (text || '?').replace(/^[@#!]/, '').trim().charAt(0).toUpperCase() || '?';
+
   function showRoomsLayout(session) {
-    whoami.textContent = `${session.userId} · ${session.deviceId}`;
-    secBox.hidden = true;
-    secBtn.setAttribute('aria-expanded', 'false');
-    body.replaceChildren(
-      h('div', { class: 'mx-top' }, whoami,
-        h('span', { class: 'mx-top-actions' }, secBtn,
-          h('button', { class: 'btn btn-ghost', type: 'button', onclick: signOut }, t('mx.signOut')))),
-      secBox,
-      h('div', { class: 'mx-layout' },
-        roomList,
-        h('div', { class: 'mx-main' }, roomTitle, cryptoBanner(), trustNote,
-          h('div', { class: 'mx-scroll' }, olderBtn, timeline), form)));
+    meAvatar.textContent = initial(session.userId);
+    meName.textContent = session.userId.replace(/^@/, '').split(':')[0];
+    meSub.textContent = session.userId;
+    chatPane.querySelector('.mx-notes').replaceChildren(...[cryptoBanner(), trustNote].filter(Boolean));
+    main.append(note); // the status line, also with no room open (it sat under the sign-in form until now)
+    settingsPane.hidden = true;
+    app.replaceChildren(side, main, settingsPane);
+    body.replaceChildren(app);
+    showChat();
+    setView('rooms');
   }
 
-  // ---------- SECURITY: recovery key, this device's verification, key backup ----------
-  // The same as Element's "Verify with Recovery Key": the recovery key (or security phrase)
-  // opens the account's secret storage on the server; from it this device takes
+  /** The right side: the open room, or "pick a room". */
+  function showChat() {
+    const has = Boolean(roomId);
+    chatPane.hidden = !has;
+    emptyMain.hidden = has;
+  }
+
+  // ---------- SETTINGS: account and security ----------
+  // SECURITY is the same as Element's "Verify with Recovery Key": the recovery key (or security
+  // phrase) opens the account's secret storage on the server; from it this device takes
   //   - the cross-signing keys: it signs itself = "verified" for everyone, and
   //   - the key backup's key: the keys of older messages come down and they become readable.
   // The key is used for these steps only and never stored.
   let ssKey = null;
   const trustNote = h('div', { class: 'warn mx-trust', hidden: true });
-  const secBtn = h('button', {
-    class: 'btn btn-ghost', type: 'button', 'aria-expanded': 'false', title: t('mx.sec.title'),
-    onclick: () => toggleSecurity(),
-  }, t('mx.sec.button'));
   const secStatus = h('div', { class: 'mx-sec-status' });
   const secInput = h('input', {
     type: CSS.supports('-webkit-text-security', 'disc') ? 'text' : 'password', class: 'mx-secret',
@@ -236,20 +270,47 @@ export async function mount(view, ctx) {
   });
   const secGo = h('button', { class: 'btn btn-primary', type: 'submit' }, t('mx.sec.go'));
   const secProgress = h('p', { class: 'muted mx-sec-progress', 'aria-live': 'polite' });
-  const secBox = h('form', {
-    class: 'chat-rules mx-security', hidden: true,
-    onsubmit: (e) => { e.preventDefault(); useRecovery(secInput.value); },
-  },
-  h('div', { class: 'set-head' }, `# ${t('mx.sec.title')}`),
-  secStatus,
-  h('p', { class: 'muted set-hint' }, t('mx.sec.hint')),
-  h('div', { class: 'mx-sec-row' }, secInput, secGo),
-  secProgress);
+  const accountInfo = h('div', { class: 'mx-sec-status' });
+  const settingsPane = h('section', { class: 'mx-settings', hidden: true },
+    h('div', { class: 'mx-head' },
+      h('button', { class: 'mx-back', type: 'button', 'aria-label': t('mx.back'), onclick: () => closeSettings() }, '‹'),
+      h('span', { class: 'mx-head-name' }, t('mx.settings')),
+      h('button', { class: 'mx-close', type: 'button', title: t('chat.rule.cancel'), 'aria-label': t('chat.rule.cancel'), onclick: () => closeSettings() }, '×')),
+    h('div', { class: 'mx-settings-body' },
+      h('div', { class: 'mx-set-section' },
+        h('div', { class: 'mx-set-title' }, t('mx.set.account')),
+        accountInfo,
+        h('div', null, h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => signOut() }, t('mx.signOut')))),
+      h('form', {
+        class: 'mx-set-section',
+        onsubmit: (e) => { e.preventDefault(); useRecovery(secInput.value); },
+      },
+      h('div', { class: 'mx-set-title' }, t('mx.sec.title')),
+      secStatus,
+      h('p', { class: 'muted set-hint' }, t('mx.sec.hint')),
+      h('div', { class: 'mx-sec-row' }, secInput, secGo),
+      secProgress)));
 
-  function toggleSecurity(open = secBox.hidden) {
-    secBox.hidden = !open;
-    secBtn.setAttribute('aria-expanded', String(open));
-    if (open) { refreshTrust(); secInput.focus(); }
+  let viewBeforeSettings = 'rooms';
+  function openSettings() {
+    viewBeforeSettings = app.dataset.view === 'settings' ? viewBeforeSettings : app.dataset.view;
+    settingsPane.hidden = false;
+    main.hidden = wide.matches; // the computer: settings take the right side
+    gearBtn.classList.add('active');
+    setView('settings');
+    const row = (label, text) => h('div', null, h('span', { class: 'muted' }, `${label}: `), text);
+    accountInfo.replaceChildren(
+      row(t('mx.set.user'), client?.getUserId() ?? ''),
+      row(t('mx.set.device'), client?.getDeviceId() ?? ''));
+    refreshTrust();
+    secInput.focus();
+  }
+
+  function closeSettings() {
+    settingsPane.hidden = true;
+    main.hidden = false;
+    gearBtn.classList.remove('active');
+    setView(viewBeforeSettings === 'settings' ? 'rooms' : viewBeforeSettings);
   }
 
   /** What is true now: this device verified? backup on? recovery set up for the account? */
@@ -257,6 +318,7 @@ export async function mount(view, ctx) {
     const crypto = client?.getCrypto();
     if (!crypto) {
       secStatus.replaceChildren(h('p', { class: 'err' }, t('mx.cryptoFailed')));
+      meDot.className = 'mx-dot err';
       return;
     }
     try {
@@ -274,9 +336,12 @@ export async function mount(view, ctx) {
         row(t('mx.sec.backup'), Boolean(backupVersion),
           backupVersion ? t('mx.sec.backupOn', { v: backupVersion }) : backupInfo ? t('mx.sec.backupOff') : t('mx.sec.backupNone')),
         row(t('mx.sec.recovery'), Boolean(keyId), keyId ? t('mx.sec.recoveryYes') : t('mx.sec.recoveryNo')));
+      // The dot in my user bar: green = this device is verified, yellow = not yet.
+      meDot.className = `mx-dot ${verified ? 'ok' : 'warn'}`;
+      meDot.title = verified ? t('mx.sec.verified') : t('mx.sec.notVerified');
       trustNote.hidden = verified;
       trustNote.replaceChildren(`⚠ ${t('mx.sec.unverifiedNote')} `,
-        h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => toggleSecurity(true) }, t('mx.sec.button')));
+        h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => openSettings() }, t('mx.sec.button')));
     } catch (err) {
       secStatus.replaceChildren(h('p', { class: 'err' }, err.message));
     }
@@ -327,34 +392,70 @@ export async function mount(view, ctx) {
       secGo.disabled = false;
       refreshTrust();
       renderTimeline(false);
+      renderRooms();
     }
   }
 
+  // ---------- rooms ----------
   const joinedRooms = () => client.getRooms()
     .filter((r) => r.getMyMembership() === 'join' || r.getMyMembership() === 'invite')
     .sort((a, b) => (b.getLastActiveTimestamp() || 0) - (a.getLastActiveTimestamp() || 0));
 
   function openFirst() {
+    if (!wide.matches) return; // a phone starts with the room list
     const first = joinedRooms().find((r) => r.getMyMembership() === 'join');
     if (first) openRoom(first.roomId);
   }
 
+  /** "21:05" today, "17.11" earlier. */
+  function listTime(ts) {
+    if (!ts) return '';
+    const d = new Date(ts);
+    const today = new Date();
+    return d.toDateString() === today.toDateString()
+      ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+      : `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`;
+  }
+
+  /** The last message of a room, as one line for the list. */
+  function preview(room) {
+    const events = room.getLiveTimeline().getEvents();
+    for (let i = events.length - 1; i >= 0; i--) {
+      const ev = events[i];
+      if (ev.getType() !== 'm.room.message' && ev.getType() !== 'm.room.encrypted') continue;
+      const who = (room.getMember(ev.getSender())?.name ?? ev.getSender()).replace(/^@/, '').split(':')[0];
+      if (ev.isDecryptionFailure() || ev.getType() === 'm.room.encrypted') return `${who}: 🔒`;
+      const c = ev.getContent();
+      const text = c.msgtype === 'm.text' || c.msgtype === 'm.notice' ? c.body
+        : `[${(c.msgtype || '').replace('m.', '')}]`;
+      return `${who}: ${(text ?? '').replace(/\s+/g, ' ')}`;
+    }
+    return '';
+  }
+
   function renderRooms() {
     if (!client) return;
+    const current = app.dataset.view === 'room' || wide.matches ? roomId : null;
     roomList.replaceChildren(...joinedRooms().map((r) => {
       const invite = r.getMyMembership() === 'invite';
       const unread = r.getUnreadNotificationCount('total') || 0;
-      const btn = h('button', {
-        class: `mx-room${r.roomId === roomId ? ' active' : ''}${invite ? ' invite' : ''}`, type: 'button',
-        role: 'option', 'aria-selected': String(r.roomId === roomId),
+      const name = r.name || r.roomId;
+      return h('button', {
+        class: `mx-room${r.roomId === current ? ' active' : ''}${invite ? ' invite' : ''}${unread ? ' unread' : ''}`, type: 'button',
+        role: 'option', 'aria-selected': String(r.roomId === current),
         onclick: () => (invite ? accept(r.roomId) : openRoom(r.roomId)),
       },
-      h('span', { class: 'mx-room-name' }, (r.hasEncryptionStateEvent() ? '🔒 ' : '') + (r.name || r.roomId)),
-      invite ? h('span', { class: 'warn' }, ` ${t('mx.invite')}`) : null,
-      unread ? h('span', { class: 'badge' }, String(unread)) : null);
-      return btn;
+      h('span', { class: 'mx-avatar' }, initial(name)),
+      h('span', { class: 'mx-room-text' },
+        h('span', { class: 'mx-room-line' },
+          h('span', { class: 'mx-room-name' }, name),
+          h('span', { class: 'muted mx-room-time' }, listTime(r.getLastActiveTimestamp()))),
+        h('span', { class: 'mx-room-line' },
+          h('span', { class: `mx-room-preview ${invite ? 'warn' : 'muted'}` },
+            invite ? t('mx.invite') : `${r.hasEncryptionStateEvent() ? '🔒 ' : ''}${preview(r)}`),
+          unread ? h('span', { class: 'badge' }, String(unread)) : null)));
     }));
-    if (!roomList.childElementCount) roomList.append(h('p', { class: 'muted' }, t('mx.noRooms')));
+    if (!roomList.childElementCount) roomList.append(h('p', { class: 'muted mx-empty' }, t('mx.noRooms')));
   }
 
   async function accept(id) {
@@ -363,11 +464,16 @@ export async function mount(view, ctx) {
 
   function openRoom(id) {
     roomId = id;
+    if (!settingsPane.hidden) closeSettings();
     const room = client.getRoom(id);
-    roomTitle.textContent = room ? `# ${room.name}${room.hasEncryptionStateEvent() ? `  ·  ${t('mx.encrypted')}` : ''}` : '';
+    roomName.textContent = room ? `# ${room.name}` : '';
+    const members = room?.getJoinedMemberCount() ?? 0;
+    roomInfo.textContent = room ? [room.hasEncryptionStateEvent() ? `🔒 ${t('mx.encrypted')}` : '', t('mx.members', { n: members })].filter(Boolean).join(' · ') : '';
+    showChat();
+    setView('room');
     renderRooms();
     renderTimeline(true);
-    input.focus();
+    if (wide.matches) input.focus();
   }
 
   // ---------- messages ----------

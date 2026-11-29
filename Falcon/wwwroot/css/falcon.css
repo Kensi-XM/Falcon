@@ -1085,42 +1085,91 @@ dialog.img-viewer::backdrop { background: rgb(0 0 0 / .7); }
 .chat-cal .cal-note { font-size: .8em; text-align: center; margin-top: 4px; }
 .chat-cal .cal-note:empty { display: none; }
 
-/* ---------- MATRIX (panels/matrix.js): rooms on the left, messages on the right ---------- */
+/* ---------- MATRIX (panels/matrix.js), Discord-like ----------
+   computer:  [ ROOMS list            ][ # room · 🔒 · 3 members          ]
+              [ ...                   ][ messages                         ]
+              [ (A) kensi  ● ⚙        ][ message...                 SEND ]
+   phone:     one screen at a time (data-view): the room list, a room (‹ back), settings. */
 .mx-card { display: flex; flex-direction: column; height: calc(100vh - 90px - var(--np-space, 0px)); min-height: 320px; }
-.mx-card > .panel-body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.mx-card > .panel-body { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 0; }
 .mx-body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-.mx-note { margin: 6px 0 0; min-height: 1.2em; }
-.mx-login { display: flex; flex-direction: column; gap: 8px; max-width: 360px; }
+.mx-note { margin: 0; padding: 0 12px; min-height: 1.2em; font-size: .85em; }
+.mx-login { display: flex; flex-direction: column; gap: 8px; max-width: 380px; margin: 24px auto 8px; padding: 0 12px; width: 100%; }
+.mx-body > .mx-note { max-width: 380px; margin: 0 auto; width: 100%; }
 .mx-secret { -webkit-text-security: disc; text-security: disc; }   /* the Matrix password: hidden, but no "password" for password managers */
-.mx-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-.mx-me { font-size: .85em; overflow-wrap: anywhere; }
-.mx-top-actions { display: flex; gap: 6px; flex: none; }
-.mx-top-actions .btn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
-.mx-security { margin-bottom: 8px; }
-.mx-sec-status { display: flex; flex-direction: column; gap: 2px; font-size: .9em; }
-.mx-sec-row { display: flex; gap: 8px; flex-wrap: wrap; }
-.mx-sec-row input { flex: 1 1 18em; margin: 0; }
-.mx-sec-progress { margin: 0; min-height: 1.2em; }
-.mx-trust { border: 1px solid var(--warn); padding: 4px 8px; margin-bottom: 6px; font-size: .85em; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.mx-trust[hidden] { display: none; }
-.mx-layout { flex: 1; display: grid; grid-template-columns: minmax(160px, 240px) 1fr; gap: 12px; min-height: 0; }
-.mx-rooms { overflow-y: auto; border-right: 1px solid var(--border); padding-right: 8px; display: flex; flex-direction: column; gap: 2px; }
-.mx-room { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; background: none; border: 1px solid transparent;
-  color: var(--font-color); font: inherit; font-size: .9em; padding: 4px 6px; cursor: pointer; }
+
+.mx-app { flex: 1; display: grid; grid-template-columns: minmax(200px, 280px) 1fr; min-height: 0; }
+.mx-side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); background: var(--block-background-color); }
+.mx-side-head { padding: 10px 12px 6px; color: var(--secondary-color); font-size: .8em; letter-spacing: 1px; text-transform: uppercase; }
+.mx-rooms { flex: 1; overflow-y: auto; padding: 0 6px 6px; display: flex; flex-direction: column; gap: 2px; }
+.mx-room { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: none; border: 1px solid transparent;
+  color: var(--font-color); font: inherit; padding: 6px 8px; cursor: pointer; }
 .mx-room:hover { background: var(--code-bg-color); }
-.mx-room.active { border-color: var(--accent); color: var(--accent); }
+.mx-room.active { background: var(--code-bg-color); border-color: var(--accent); }
+.mx-room.unread .mx-room-name { color: var(--accent); }
+.mx-avatar { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px;
+  background: var(--border); color: var(--accent); font-weight: 700; }
+.mx-room-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.mx-room-line { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .mx-room-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mx-room .badge { padding: 0 5px; background: var(--accent); color: var(--invert-font-color); font-size: .8em; }
-.mx-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-.mx-room-title { color: var(--accent); margin-bottom: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mx-crypto-off { border: 1px solid var(--err); padding: 4px 8px; margin-bottom: 6px; font-size: .85em; overflow-wrap: anywhere; }
-.mx-scroll { flex: 1; overflow-y: auto; min-height: 0; margin-bottom: 8px; }
+.mx-room-time { flex: none; font-size: .75em; }
+.mx-room-preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .8em; }
+.mx-room .badge { flex: none; padding: 0 6px; background: var(--accent); color: var(--invert-font-color); font-size: .75em; }
+
+/* My user bar at the foot of the room list. */
+.mx-userbar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--border); }
+.mx-me-avatar { width: 30px; height: 30px; }
+.mx-me-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
+.mx-me-name { color: var(--ok); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx-me-sub { font-size: .75em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--secondary-color); }
+.mx-dot.ok { background: var(--ok); }
+.mx-dot.warn { background: var(--warn); }
+.mx-dot.err { background: var(--err); }
+.mx-gear, .mx-close, .mx-back { flex: none; background: none; border: 1px solid transparent; color: var(--secondary-color);
+  font: inherit; font-size: 1.1em; line-height: 1; padding: 4px 7px; cursor: pointer; }
+.mx-gear:hover, .mx-gear.active, .mx-close:hover, .mx-back:hover { color: var(--accent); border-color: var(--border); }
+
+/* The room (or settings) on the right. */
+.mx-main, .mx-settings { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.mx-main[hidden], .mx-settings[hidden], .mx-chat[hidden], .mx-empty[hidden] { display: none; }
+.mx-chat { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.mx-empty { margin: auto; padding: 20px; text-align: center; }
+.mx-head { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border); min-height: 46px; }
+.mx-head-name { color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx-head-info { font-size: .8em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mx-close { margin-left: auto; }
+.mx-back { display: none; font-size: 1.4em; padding: 0 8px; }
+.mx-notes { padding: 0 12px; }
+.mx-notes:empty { display: none; }
+.mx-crypto-off { border: 1px solid var(--err); padding: 4px 8px; margin-top: 8px; font-size: .85em; overflow-wrap: anywhere; }
+.mx-trust { border: 1px solid var(--warn); padding: 4px 8px; margin-top: 8px; font-size: .85em; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.mx-trust[hidden] { display: none; }
+.mx-scroll { flex: 1; overflow-y: auto; min-height: 0; padding: 8px 12px; }
 .mx-older { display: block; margin: 0 auto 8px; font-size: .8em; padding: 0 10px; }
 .mx-timeline .who { color: var(--accent); }
 .mx-event { font-size: .85em; padding: 1px 0 1px 8px; }
+.mx-form { padding: 8px 12px 12px; }
+
+/* SETTINGS */
+.mx-settings-body { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 14px; }
+.mx-set-section { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--border); padding: 10px 12px; }
+.mx-set-title { color: var(--accent); font-size: .85em; letter-spacing: 1px; text-transform: uppercase; }
+.mx-sec-status { display: flex; flex-direction: column; gap: 2px; font-size: .9em; overflow-wrap: anywhere; }
+.mx-sec-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.mx-sec-row input { flex: 1 1 18em; margin: 0; }
+.mx-sec-progress { margin: 0; min-height: 1.2em; }
+
 @media (max-width: 760px) {
   .mx-card { height: calc(var(--app-h, 100dvh) - 72px - var(--np-space, 0px)); min-height: 200px; }
-  .mx-layout { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-  .mx-rooms { flex-direction: row; overflow-x: auto; border-right: none; border-bottom: 1px solid var(--border); padding: 0 0 6px; }
-  .mx-room { width: auto; flex: none; }
+  .mx-app { grid-template-columns: 1fr; }
+  .mx-side { border-right: none; }
+  /* One screen at a time. */
+  .mx-app[data-view="rooms"] > .mx-main, .mx-app[data-view="rooms"] > .mx-settings { display: none; }
+  .mx-app[data-view="room"] > .mx-side, .mx-app[data-view="room"] > .mx-settings { display: none; }
+  .mx-app[data-view="settings"] > .mx-side, .mx-app[data-view="settings"] > .mx-main { display: none; }
+  .mx-back { display: inline-block; }
+  .mx-close { display: none; }
+  .mx-room { padding: 8px; }
+  .mx-avatar { width: 40px; height: 40px; }
 }
