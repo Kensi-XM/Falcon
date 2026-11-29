@@ -1,0 +1,15 @@
+{
+  "name": "falcon-matrix-bundle",
+  "private": true,
+  "description": "Bundles matrix-js-sdk (with its Rust/WASM crypto) into Falcon/wwwroot/js/vendor/matrix - see build.sh",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "matrix-js-sdk": "latest"
+  },
+  "devDependencies": {
+    "esbuild": "latest"
+  }
+}

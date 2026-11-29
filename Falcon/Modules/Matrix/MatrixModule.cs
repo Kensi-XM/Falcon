@@ -1,0 +1,173 @@
+using System.Net;
+using Falcon.Infrastructure;
+using Falcon.Infrastructure.Modules;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Options;
+
+namespace Falcon.Modules.Matrix;
+
+/// <summary>"Matrix" in appsettings.json: where the Matrix homeserver (Continuwuity, Synapse...) answers.</summary>
+public sealed class MatrixOptions
+{
+    public const string Section = "Matrix";
+
+    /// <summary>The homeserver's client API as Falcon reaches it, usually on the same machine.</summary>
+    public string Homeserver { get; set; } = "http://127.0.0.1:8008";
+
+    /// <summary>The server name in user IDs (@name:server_name). Empty = asked from the homeserver.</summary>
+    public string ServerName { get; set; } = "";
+
+    /// <summary>Largest request passed on (file uploads into rooms).</summary>
+    public int MaxUploadMB { get; set; } = 100;
+}
+
+/// <summary>
+/// MATRIX: a Matrix client inside Falcon (wwwroot/js/panels/matrix.js, matrix-js-sdk with its
+/// Rust crypto). Messages are encrypted and decrypted in the browser; Falcon only passes the
+/// requests on to the homeserver:
+///
+///   browser -> /api/matrix/hs/_matrix/client/... -> Falcon (MATRIX access) -> Homeserver
+///
+/// So the same page works on the home network, over Falcon's .onion and without any public
+/// address for the homeserver, with no CORS set-up - and only Falcon users with the MATRIX
+/// section reach the homeserver through it. Matrix itself still checks its own login.
+/// </summary>
+public sealed class MatrixModule : IFalconModule
+{
+    public string Id => "matrix";
+    public string Title => "MATRIX";
+    public ModuleAccess Access => ModuleAccess.Granted;
+
+    public void AddServices(IServiceCollection services, IConfiguration configuration)
+    {
+        services.Configure<MatrixOptions>(configuration.GetSection(MatrixOptions.Section));
+        services.AddHttpClient(nameof(MatrixModule), c => c.Timeout = TimeSpan.FromMinutes(5)) // /sync waits up to 30 s
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false, // a redirect would be the browser's business, not Falcon's
+                UseCookies = false,
+                AutomaticDecompression = DecompressionMethods.None, // bytes pass through as they are
+            });
+    }
+
+    public void MapEndpoints(RouteGroupBuilder api)
+    {
+        // GET /api/matrix/config -> where the page's Matrix client talks to (always through Falcon).
+        api.MapGet("/config", (IOptions<MatrixOptions> options) =>
+            new { baseUrl = "/api/matrix/hs", serverName = options.Value.ServerName });
+
+        // Everything the Matrix client sends: /api/matrix/hs/_matrix/client/v3/sync, ...
+        api.Map("/hs/{**path}", ProxyAsync);
+    }
+
+    // ---------- the pass-through ----------
+
+    private const string Prefix = "/api/matrix/hs/";
+
+    // Only the client and media APIs: no admin, federation or key-server endpoints.
+    private static readonly string[] AllowedPaths = ["_matrix/client/", "_matrix/media/"];
+
+    // Request headers passed on. Not the Falcon cookie, not X-Forwarded-*, nothing else.
+    private static readonly string[] RequestHeaders =
+        ["Authorization", "Accept", "Accept-Language", "If-None-Match", "If-Modified-Since", "Range"];
+
+    // Response headers never passed back (hop-by-hop, cookies, server identity, CORS).
+    private static readonly HashSet<string> DroppedResponseHeaders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Connection", "Keep-Alive", "Transfer-Encoding", "Upgrade", "Proxy-Authenticate", "Trailer",
+        "Set-Cookie", "Server", "Strict-Transport-Security", "Alt-Svc",
+        "Access-Control-Allow-Origin", "Access-Control-Allow-Methods", "Access-Control-Allow-Headers",
+        "Access-Control-Allow-Credentials", "Access-Control-Expose-Headers", "Access-Control-Max-Age",
+    };
+
+    // Media of these types may be shown in the page; anything else is a download.
+    private static readonly string[] InlineMedia = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif",
+        "audio/", "video/", "text/plain"];
+
+    private static async Task ProxyAsync(HttpContext http, IHttpClientFactory clients, IOptions<MatrixOptions> options,
+        ILoggerFactory loggers)
+    {
+        // The path exactly as the browser sent it (still URL-encoded: room IDs like !abc%3Aserver).
+        var raw = http.Features.Get<IHttpRequestFeature>()?.RawTarget ?? "";
+        var rest = raw.StartsWith(Prefix, StringComparison.Ordinal) ? raw[Prefix.Length..] : "";
+        var pathPart = rest.Split('?', 2)[0];
+        if (!AllowedPaths.Any(p => pathPart.StartsWith(p, StringComparison.Ordinal)) ||
+            pathPart.Contains("..") || pathPart.Contains('\\') ||
+            pathPart.Contains("%2e", StringComparison.OrdinalIgnoreCase) || pathPart.Contains("%5c", StringComparison.OrdinalIgnoreCase))
+        {
+            await Error(http, StatusCodes.Status404NotFound, "M_UNRECOGNIZED", "Not passed on by Falcon");
+            return;
+        }
+
+        var home = new Uri(options.Value.Homeserver.TrimEnd('/') + "/");
+        if (!Uri.TryCreate(home, rest, out var target) || target.Scheme != home.Scheme ||
+            target.Host != home.Host || target.Port != home.Port)
+        {
+            await Error(http, StatusCodes.Status400BadRequest, "M_UNRECOGNIZED", "Bad path");
+            return;
+        }
+
+        // Uploads into rooms (photos, files) can be bigger than Kestrel's default 30 MB.
+        if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+            limit.MaxRequestBodySize = options.Value.MaxUploadMB * 1024L * 1024;
+
+        using var request = new HttpRequestMessage(new HttpMethod(http.Request.Method), target);
+        var hasBody = !HttpMethods.IsGet(http.Request.Method) && !HttpMethods.IsHead(http.Request.Method) &&
+                      !HttpMethods.IsOptions(http.Request.Method);
+        if (hasBody)
+        {
+            request.Content = new StreamContent(http.Request.Body);
+            if (http.Request.ContentType is { } type) request.Content.Headers.TryAddWithoutValidation("Content-Type", type);
+            if (http.Request.ContentLength is { } length) request.Content.Headers.ContentLength = length;
+        }
+        foreach (var name in RequestHeaders)
+            if (http.Request.Headers.TryGetValue(name, out var value))
+                request.Headers.TryAddWithoutValidation(name, (IEnumerable<string>)value!);
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await clients.CreateClient(nameof(MatrixModule))
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, http.RequestAborted);
+        }
+        catch (OperationCanceledException) when (http.RequestAborted.IsCancellationRequested)
+        {
+            return; // the page went away (a /sync it no longer waits for)
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            loggers.CreateLogger<MatrixModule>().LogWarning("Matrix homeserver {Server} unreachable: {Message}", home, ex.Message);
+            await Error(http, StatusCodes.Status502BadGateway, "M_UNKNOWN", "The Matrix server does not answer");
+            return;
+        }
+
+        using (response)
+        {
+            http.Response.StatusCode = (int)response.StatusCode;
+            foreach (var (name, values) in response.Headers.Concat(response.Content.Headers))
+                if (!DroppedResponseHeaders.Contains(name))
+                    http.Response.Headers[name] = values.ToArray();
+
+            // Media is other people's files, served from Falcon's own address: it must never run
+            // as a page here (an uploaded .html or .svg with a script). Sandboxed, no scripts,
+            // and anything but plain pictures / sound / video / text is a download.
+            if (pathPart.Contains("/media/", StringComparison.Ordinal))
+            {
+                http.Response.Headers.ContentSecurityPolicy =
+                    "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox";
+                var type = response.Content.Headers.ContentType?.MediaType ?? "";
+                if (!InlineMedia.Any(t => type.StartsWith(t, StringComparison.OrdinalIgnoreCase)))
+                    http.Response.Headers.ContentDisposition = "attachment";
+            }
+
+            await response.Content.CopyToAsync(http.Response.Body, http.RequestAborted);
+        }
+    }
+
+    /// <summary>An error in the shape Matrix clients expect.</summary>
+    private static Task Error(HttpContext http, int status, string code, string message)
+    {
+        http.Response.StatusCode = status;
+        return http.Response.WriteAsJsonAsync(new { errcode = code, error = message });
+    }
+}

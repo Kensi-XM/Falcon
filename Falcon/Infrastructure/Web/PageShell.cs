@@ -117,7 +117,9 @@ public sealed partial class PageShell(IWebHostEnvironment env, ILogger<PageShell
 
         html = html.Replace("</head>", head + "</head>");
 
-        var scriptSrc = importMapHash is null ? "'self'" : $"'self' 'sha256-{importMapHash}'";
+        // 'wasm-unsafe-eval': compiling WebAssembly from Falcon's own files (the MATRIX section's
+        // encryption, Rust compiled to WASM). It does not allow eval() or scripts from elsewhere.
+        var scriptSrc = (importMapHash is null ? "'self'" : $"'self' 'sha256-{importMapHash}'") + " 'wasm-unsafe-eval'";
         var csp = SecurityHeaders.ContentSecurityPolicy.Replace("default-src 'self';",
             $"default-src 'self'; script-src {scriptSrc};");
         return new Page(html, csp);
