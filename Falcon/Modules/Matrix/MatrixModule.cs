@@ -1,6 +1,7 @@
 using System.Net;
 using Falcon.Infrastructure;
 using Falcon.Infrastructure.Modules;
+using Falcon.Infrastructure.Storage;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
 
@@ -54,10 +55,49 @@ public sealed class MatrixModule : IFalconModule
     {
         // GET /api/matrix/config -> where the page's Matrix client talks to (always through Falcon).
         api.MapGet("/config", (IOptions<MatrixOptions> options) =>
-            new { baseUrl = "/api/matrix/hs", serverName = options.Value.ServerName });
+            new { baseUrl = "/api/matrix/hs", serverName = options.Value.ServerName, maxUploadMB = options.Value.MaxUploadMB });
 
         // Everything the Matrix client sends: /api/matrix/hs/_matrix/client/v3/sync, ...
         api.Map("/hs/{**path}", ProxyAsync);
+
+        // POST /api/matrix/voice (body: a recording) -> the same sound as Opus in Ogg, or 204 when
+        // that cannot be done here (no ffmpeg, busy): the page then sends the recording as it is.
+        api.MapPost("/voice", VoiceAsync);
+    }
+
+    // ---------- voice messages ----------
+    // Edge and Chrome record WebM only, which Element on phones (iOS above all) may not play; Ogg
+    // plays everywhere. The recording is converted before it is encrypted - Falcon sees the sound
+    // for these seconds, but Falcon is what serves this page's code anyway: no new party is trusted.
+    // Nothing is kept: both files are deleted before the answer goes out.
+    private const int MaxVoiceBytes = 40 * 1024 * 1024;
+
+    private static async Task VoiceAsync(HttpContext http, VoiceCompressor compressor)
+    {
+        if (!compressor.Available) { http.Response.StatusCode = StatusCodes.Status204NoContent; return; }
+        if (http.Request.ContentLength is > MaxVoiceBytes) { http.Response.StatusCode = StatusCodes.Status413PayloadTooLarge; return; }
+        if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit) limit.MaxRequestBodySize = MaxVoiceBytes;
+
+        var input = Path.Combine(Path.GetTempPath(), $"falcon-mxvoice-{Guid.NewGuid():N}.in");
+        var output = Path.ChangeExtension(input, ".ogg");
+        try
+        {
+            await using (var file = File.Create(input))
+                await http.Request.Body.CopyToAsync(file, http.RequestAborted);
+            var kbps = int.TryParse(http.Request.Query["kbps"], out var k) && VoiceCompressor.Bitrates.Contains(k) ? k : 32;
+            if (!await compressor.ToOggAsync(input, output, kbps, "matrix voice message"))
+            {
+                http.Response.StatusCode = StatusCodes.Status204NoContent;
+                return;
+            }
+            http.Response.ContentType = "audio/ogg";
+            await http.Response.SendFileAsync(output, http.RequestAborted);
+        }
+        finally
+        {
+            foreach (var path in new[] { input, output })
+                try { File.Delete(path); } catch (IOException) { /* gone already */ }
+        }
     }
 
     // ---------- the pass-through ----------

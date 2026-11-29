@@ -192,8 +192,9 @@ public sealed partial class PageShell(IWebHostEnvironment env, ILogger<PageShell
 public static class SecurityHeaders
 {
     public const string ContentSecurityPolicy =
-        // media-src blob: = listening to a just-recorded voice message before sending it
-        // (a blob: URL can only be made by this page itself).
-        "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; " +
+        // media-src blob: = listening to a just-recorded voice message before sending it, and MATRIX
+        // audio/video; img-src blob: = MATRIX pictures (decrypted in the page, shown from memory).
+        // A blob: URL can only be made by this page itself.
+        "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; " +
         "connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 }

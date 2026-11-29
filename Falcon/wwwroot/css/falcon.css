@@ -1173,3 +1173,8 @@ dialog.img-viewer::backdrop { background: rgb(0 0 0 / .7); }
   .mx-room { padding: 8px; }
   .mx-avatar { width: 40px; height: 40px; }
 }
+
+/* MATRIX files: dropping files onto a room, the ▶ button of a voice message before it loads */
+.mx-chat.mx-drop { outline: 1px dashed var(--accent); outline-offset: -4px; }
+.mx-msg .chat-att { margin-top: 2px; }
+.mx-play { font-variant-numeric: tabular-nums; }

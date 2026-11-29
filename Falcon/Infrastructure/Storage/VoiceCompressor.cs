@@ -88,14 +88,40 @@ public sealed class VoiceCompressor
     /// </summary>
     public async Task<bool> CompressAsync(FileEntry entry, FileStorage storage, int kbps)
     {
-        if (!Available || !Bitrates.Contains(kbps) || entry.Size > MaxInputBytes) return false;
-        if (!await _oneAtATime.WaitAsync(QueueWait))
-        {
-            _logger.LogInformation("Voice {File} kept as it is: other voice messages are being compressed", entry.FileName);
-            return false;
-        }
+        if (entry.Size > MaxInputBytes) return false;
         var input = storage.PathFor(entry.Id);
         var output = input + ".voice.tmp";
+        try
+        {
+            if (!await ToOggAsync(input, output, kbps, entry.FileName)) return false;
+            var info = new FileInfo(output);
+            if (info.Length >= entry.Size) return false;
+
+            File.Move(output, input, overwrite: true);
+            _logger.LogInformation("Voice {File}: {Before} -> {After} bytes", entry.FileName, entry.Size, info.Length);
+            entry.Size = info.Length;
+            entry.FileName = Path.ChangeExtension(entry.FileName, ".oga");
+            entry.ContentType = "audio/ogg";
+            return true;
+        }
+        finally
+        {
+            try { File.Delete(output); } catch (IOException) { /* gone already */ }
+        }
+    }
+
+    /// <summary>
+    /// Re-encodes a recording file to Opus in Ogg (mono, kbps) - the voice format every Matrix app
+    /// plays. False when ffmpeg is missing, busy for too long, or fails; the caller keeps the original.
+    /// </summary>
+    public async Task<bool> ToOggAsync(string input, string output, int kbps, string what)
+    {
+        if (!Available || !Bitrates.Contains(kbps) || new FileInfo(input).Length > MaxInputBytes) return false;
+        if (!await _oneAtATime.WaitAsync(QueueWait))
+        {
+            _logger.LogInformation("Voice {File} kept as it is: other voice messages are being compressed", what);
+            return false;
+        }
         try
         {
             var (code, errors) = await Task.Run(() => Run(
@@ -110,27 +136,20 @@ public sealed class VoiceCompressor
                 "-f", "ogg", "-y", output,
             ], Timeout));
             var info = new FileInfo(output);
-            if (code != 0 || !info.Exists || info.Length == 0 || info.Length >= entry.Size)
+            if (code != 0 || !info.Exists || info.Length == 0)
             {
-                if (code != 0) _logger.LogWarning("Voice compression of {File} failed: {Errors}", entry.FileName, errors.Trim());
+                if (code != 0) _logger.LogWarning("Voice compression of {File} failed: {Errors}", what, errors.Trim());
                 return false;
             }
-
-            File.Move(output, input, overwrite: true);
-            _logger.LogInformation("Voice {File}: {Before} -> {After} bytes", entry.FileName, entry.Size, info.Length);
-            entry.Size = info.Length;
-            entry.FileName = Path.ChangeExtension(entry.FileName, ".oga");
-            entry.ContentType = "audio/ogg";
             return true;
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Voice compression of {File} failed", entry.FileName);
+            _logger.LogWarning(ex, "Voice compression of {File} failed", what);
             return false;
         }
         finally
         {
-            try { File.Delete(output); } catch (IOException) { /* gone already */ }
             _oneAtATime.Release();
         }
     }

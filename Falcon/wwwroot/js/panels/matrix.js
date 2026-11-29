@@ -9,9 +9,32 @@
 // The session (user, device, access token) is kept per Falcon user in localStorage, so the
 // next visit opens straight into the rooms. SIGN OUT ends it on the homeserver too and wipes
 // this browser's keys for it.
-import { h, panel, fmtTime } from '../dom.js';
+import { h, panel, fmtTime, fmtBytes } from '../dom.js';
+import { viewImages, isPlainClick } from '../viewer.js';
+import { audioCard } from '../audio-card.js';
+import * as player from '../player.js';
+import { voiceSupport, voicePrefs, startRecording, fmtDuration, MAX_MS } from '../voice.js';
+import { sendFile, mediaUrl, saveMedia, safeType } from '../matrix-media.js';
 
 const sessionKey = (falconUser) => `falcon.matrix.session.${falconUser}`;
+
+// Messages with a file, and what they are called in the room list ("[picture]").
+const KINDS = { 'm.image': 'image', 'm.video': 'video', 'm.audio': 'audio', 'm.file': 'file' };
+// A voice message: m.audio with the voice mark (MSC3245 - what Element sends and shows as voice).
+const isVoiceMsg = (c) => c.msgtype === 'm.audio' && ('org.matrix.msc3245.voice' in c || 'org.matrix.msc3245.voice.v2' in c);
+
+function micIcon() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const d of ['M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z', 'M5 11a7 7 0 0 0 14 0', 'M12 18v3']) {
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', d);
+    svg.append(path);
+  }
+  return svg;
+}
 
 // matrix-js-sdk sends every request with credentials: 'omit' (Matrix itself logs in with a
 // token header). Ours go to Falcon first, which also checks the Falcon login (its cookie):
@@ -208,9 +231,32 @@ export async function mount(view, ctx) {
   const scroller = h('div', { class: 'mx-scroll' }, olderBtn, timeline);
   const input = h('textarea', { rows: 1, placeholder: t('mx.message'), 'aria-label': t('mx.message') });
   const sendBtn = h('button', { class: 'btn btn-primary', type: 'submit' }, t('chat.send'));
-  const form = h('form', { class: 'chat-form mx-form', onsubmit: (e) => { e.preventDefault(); send(); } }, input, sendBtn);
+  // Files: "+", pasting a picture into the input, or dropping files onto the room.
+  const fileInput = h('input', {
+    type: 'file', multiple: true, hidden: true,
+    onchange: () => { const files = [...fileInput.files]; fileInput.value = ''; sendFiles(files); },
+  });
+  const attachBtn = h('button', {
+    class: 'btn btn-ghost attach-btn', type: 'button', title: t('chat.attach'), 'aria-label': t('chat.attach'),
+    onclick: () => fileInput.click(),
+  }, '+');
+  const voiceSupported = voiceSupport();
+  const voiceBar = h('div', { class: 'voice-bar', hidden: true });
+  const micBtn = h('button', {
+    class: `btn btn-ghost mic-btn${voiceSupported === 'ok' ? '' : ' off'}`, type: 'button', 'aria-label': t('chat.voice.record'),
+    title: voiceSupported === 'ok' ? t('mx.voice.hint') : t(`chat.voice.${voiceSupported}`),
+    onclick: () => startVoice(),
+  }, micIcon());
+  const form = h('form', { class: 'chat-form mx-form', onsubmit: (e) => { e.preventDefault(); send(); } },
+    attachBtn, input, voiceBar, micBtn, sendBtn, fileInput);
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+  });
+  input.addEventListener('paste', (e) => {
+    const files = [...(e.clipboardData?.files ?? [])];
+    if (!files.length) return;
+    e.preventDefault();
+    sendFiles(files);
   });
   const emptyMain = h('div', { class: 'muted mx-empty' }, t('mx.pickRoom'));
 
@@ -224,6 +270,28 @@ export async function mount(view, ctx) {
 
   const side = h('aside', { class: 'mx-side' }, h('div', { class: 'mx-side-head' }, t('mx.rooms')), roomList, userBar);
   const chatPane = h('div', { class: 'mx-chat' }, roomHead, h('div', { class: 'mx-notes' }), scroller, form);
+  const hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes('Files');
+  chatPane.addEventListener('dragover', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    chatPane.classList.add('mx-drop');
+  });
+  chatPane.addEventListener('dragleave', (e) => { if (!chatPane.contains(e.relatedTarget)) chatPane.classList.remove('mx-drop'); });
+  chatPane.addEventListener('drop', (e) => {
+    chatPane.classList.remove('mx-drop');
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    sendFiles([...e.dataTransfer.files]);
+  });
+
+  // The messages stay at the bottom while pictures load in (and the input grows), unless the
+  // user has scrolled up to read.
+  let pinned = true;
+  scroller.addEventListener('scroll', () => { pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40; }, { passive: true });
+  const pinObserver = new ResizeObserver(() => { if (pinned) scroller.scrollTop = scroller.scrollHeight; });
+  pinObserver.observe(timeline);
+  pinObserver.observe(scroller);
+  offs.push(() => pinObserver.disconnect());
   const main = h('section', { class: 'mx-main' }, chatPane, emptyMain); // + the status line (showRoomsLayout)
 
   // Encryption did not start: said once, plainly, and it stays (not a note that the next one replaces).
@@ -427,7 +495,8 @@ export async function mount(view, ctx) {
       if (ev.isDecryptionFailure() || ev.getType() === 'm.room.encrypted') return `${who}: 🔒`;
       const c = ev.getContent();
       const text = c.msgtype === 'm.text' || c.msgtype === 'm.notice' ? c.body
-        : `[${(c.msgtype || '').replace('m.', '')}]`;
+        : KINDS[c.msgtype] ? `[${t(`mx.kind.${isVoiceMsg(c) ? 'voice' : KINDS[c.msgtype]}`)}]`
+          : `[${(c.msgtype || '').replace('m.', '')}]`;
       return `${who}: ${(text ?? '').replace(/\s+/g, ' ')}`;
     }
     return '';
@@ -487,13 +556,15 @@ export async function mount(view, ctx) {
     }
     if (type === 'm.room.message') {
       const c = ev.getContent();
-      const text = c.msgtype === 'm.text' || c.msgtype === 'm.notice' || c.msgtype === 'm.emote'
-        ? (c.msgtype === 'm.emote' ? `* ${sender} ${c.body}` : c.body)
-        : `[${(c.msgtype || '').replace('m.', '')}${c.body ? `: ${c.body}` : ''}]`;
       // Our own message on its way, or one that could not be sent (it is not in the room).
       const state = ev.status === 'not_sent' ? h('span', { class: 'err' }, ` ✗ ${t('mx.notSent')}`)
         : ev.status ? h('span', { class: 'muted' }, ' …') : null;
-      return h('div', { class: 'chat-msg mx-msg' }, time, h('b', { class: 'who' }, `<${sender}> `), h('span', { class: 'msg-text' }, text ?? ''), state);
+      const who = h('b', { class: 'who' }, `<${sender}> `);
+      if (KINDS[c.msgtype]) return h('div', { class: 'chat-msg mx-msg' }, time, who, state, attachment(ev, c, sender));
+      const text = c.msgtype === 'm.text' || c.msgtype === 'm.notice' || c.msgtype === 'm.emote'
+        ? (c.msgtype === 'm.emote' ? `* ${sender} ${c.body}` : c.body)
+        : `[${(c.msgtype || '').replace('m.', '')}${c.body ? `: ${c.body}` : ''}]`;
+      return h('div', { class: 'chat-msg mx-msg' }, time, who, h('span', { class: 'msg-text' }, text ?? ''), state);
     }
     if (type === 'm.room.encrypted') {
       return h('div', { class: 'chat-msg mx-msg' }, time, h('b', { class: 'who' }, `<${sender}> `),
@@ -530,7 +601,227 @@ export async function mount(view, ctx) {
     olderBtn.disabled = false;
   }
 
+  // ---------- files in messages ----------
+  // Pictures and videos load by themselves when small and not over Tor (.onion); otherwise a
+  // "show" button - nothing is downloaded until it is pressed. Sound loads on ▶. Every file
+  // comes down once per page (matrix-media.js keeps it), decrypted here in encrypted rooms.
+  const overTor = location.hostname.endsWith('.onion');
+  const AUTO_BYTES = 3 * 1024 * 1024;
+  const maxUpload = (cfg.maxUploadMB || 100) * 1024 * 1024;
+  const attNodes = new Map(); // event + file -> its element, kept across re-renders (a playing video plays on)
+
+  function attachment(ev, c, sender) {
+    const key = `${ev.getId()}|${c.file?.url ?? c.url ?? ''}`;
+    let node = attNodes.get(key);
+    if (!node) {
+      node = buildAttachment(ev, c, sender);
+      attNodes.set(key, node);
+    }
+    return node;
+  }
+
+  function buildAttachment(ev, c, sender) {
+    const name = String(c.filename || c.body || 'file');
+    const size = Number(c.info?.size) || 0;
+    const box = h('div', { class: 'chat-att' });
+    const caption = h('a', {
+      class: 'att-caption', href: '#', title: name,
+      onclick: (e) => {
+        e.preventDefault();
+        saveMedia(client, c, name).catch((err) => say(`${t('mx.fileFailed')}: ${err.message}`, 'err'));
+      },
+    }, `⬇ ${name}${size ? ` (${fmtBytes(size)})` : ''}`);
+    // Only pictures / sound / video of the safe kinds are shown here; anything else is a file.
+    const shown = safeType(c.info?.mimetype) !== 'application/octet-stream';
+    const kind = !shown ? 'file' : c.msgtype === 'm.image' ? 'image' : c.msgtype === 'm.video' ? 'video' : c.msgtype === 'm.audio' ? 'audio' : 'file';
+    if (kind === 'file') { box.append(caption); return box; }
+
+    const failed = (err, retry) => {
+      console.warn('Matrix media', err);
+      box.replaceChildren(h('button', { class: 'btn btn-ghost att-load err', type: 'button', onclick: retry },
+        `✗ ${t('chat.media.retry')}`), caption);
+    };
+
+    if (kind === 'audio') {
+      // A voice message: "<user> · voice · 21:05" in the "now playing" bar; other audio: its name.
+      const voiceMsg = isVoiceMsg(c);
+      const ms = Number(c.info?.duration ?? c['org.matrix.msc1767.audio']?.duration) || 0;
+      const meta = {
+        title: voiceMsg ? sender : name,
+        subtitle: `${voiceMsg ? `${t('chat.voice.tag')} · ` : ''}${fmtTime(ev.getDate() ?? Date.now()).slice(0, 5)}`,
+        seconds: ms ? ms / 1000 : null,
+        section: 'matrix',
+      };
+      const load = async () => {
+        box.replaceChildren(h('span', { class: 'muted att-load' }, t('chat.media.loading')), caption);
+        try {
+          const url = await mediaUrl(client, c, player.state.src);
+          const card = audioCard(url, meta, t);
+          box.replaceChildren(card.el, caption);
+          card.toggle();
+        } catch (err) { failed(err, load); }
+      };
+      box.append(h('button', { class: 'btn btn-ghost att-load mx-play', type: 'button', onclick: load },
+        `▶ ${voiceMsg ? t('chat.voice.tag') : name}${ms ? ` · ${fmtDuration(Math.round(ms / 1000))}` : ''}`), caption);
+      return box;
+    }
+
+    const show = async () => {
+      box.replaceChildren(h('span', { class: 'muted att-load' }, t('chat.media.loading')), caption);
+      try {
+        const url = await mediaUrl(client, c, player.state.src);
+        if (kind === 'image') {
+          const img = h('img', { src: url, alt: name });
+          box.replaceChildren(h('a', { href: url, class: 'att-img', 'data-name': name, onclick: openImage }, img), caption);
+        } else {
+          box.replaceChildren(h('video', { src: url, controls: true, preload: 'metadata' }), caption);
+        }
+      } catch (err) { failed(err, show); }
+    };
+    if (!overTor && size && size <= AUTO_BYTES) show();
+    else {
+      box.append(h('button', { class: 'btn btn-ghost att-load', type: 'button', onclick: show },
+        `▸ ${t(kind === 'image' ? 'chat.media.showImage' : 'chat.media.showVideo')}`), caption);
+    }
+    return box;
+  }
+
+  // A picture opens in the viewer; ← → walk through the room's pictures on screen.
+  function openImage(e) {
+    if (!isPlainClick(e)) return;
+    e.preventDefault();
+    const links = [...timeline.querySelectorAll('a.att-img')];
+    viewImages(links.map((l) => ({ url: l.getAttribute('href'), name: l.dataset.name })), links.indexOf(e.currentTarget));
+  }
+
+  // ---------- sending files ----------
+  async function sendFiles(files, extra = null, target = roomId) {
+    if (!target || !client || !files.length) return;
+    for (const file of files) {
+      if (file.size > maxUpload) {
+        say(t('upload.tooLarge', { name: file.name, max: fmtBytes(maxUpload) }), 'warn');
+        continue;
+      }
+      const name = extra?.name ?? file.name;
+      const progress = (p) => say(t('mx.uploading', { name, pct: Math.round(p * 100) }));
+      progress(0);
+      try {
+        // Encrypted rooms: the file is encrypted here before it leaves (matrix-media.js).
+        await sendFile(client, target, file, { name, extra: extra?.content ?? {}, onProgress: progress });
+        say('');
+      } catch (err) {
+        console.error('Matrix upload', err);
+        for (const e of client.getRoom(target)?.getLiveTimeline().getEvents() ?? []) if (e.status === 'not_sent') client.cancelPendingEvent(e);
+        renderTimeline(false);
+        say(`${t('mx.sendFailed')}: ${err.data?.error ?? err.message}`, 'err');
+      }
+    }
+  }
+
+  // ---------- voice messages ----------
+  // 🎙 starts recording: "✕ ● 0:07 ▮▮▮", SEND (or Enter) sends it, ✕ (or Esc) throws it away.
+  // Recorded as Ogg/Opus where the browser can (what other Matrix apps record and play), and
+  // sent as a voice message (MSC3245), so Element shows it as one too.
+  let voice = { mode: 'idle' }; // idle | starting | rec
+
+  async function startVoice() {
+    if (voice.mode !== 'idle' || !roomId) return;
+    if (voiceSupported !== 'ok') { say(t(`chat.voice.${voiceSupported}`), 'warn'); return; }
+    const attempt = { mode: 'starting' };
+    voice = attempt;
+    renderVoice();
+    try {
+      const rec = await startRecording(onVoiceTick, { kbps: voicePrefs().record, prefer: 'audio/ogg' });
+      if (voice !== attempt) { rec.cancel(); return; } // cancelled while the browser asked for the mic
+      voice = { mode: 'rec', rec, ms: 0 };
+      renderVoice();
+    } catch (err) {
+      if (voice === attempt) voice = { mode: 'idle' };
+      renderVoice();
+      const key = err?.name === 'NotAllowedError' ? 'denied' : err?.name === 'NotFoundError' ? 'noMic' : 'failed';
+      say(t(`chat.voice.${key}`), 'err');
+    }
+  }
+
+  function onVoiceTick(ms, level) {
+    if (voice.mode !== 'rec') return;
+    voice.ms = ms;
+    const timeEl = voiceBar.querySelector('.voice-time');
+    const meter = voiceBar.querySelector('.voice-level i');
+    if (timeEl) timeEl.textContent = fmtDuration(ms / 1000);
+    if (meter) meter.style.width = `${Math.round(level * 100)}%`;
+    if (ms >= MAX_MS) sendVoice(); // 10 minutes: it goes as it is
+  }
+
+  async function sendVoice() {
+    if (voice.mode === 'starting') { cancelVoice(); return; }
+    if (voice.mode !== 'rec') return;
+    const { rec } = voice;
+    const target = roomId; // the room it was recorded in, even if another one is opened meanwhile
+    voice = { mode: 'idle' };
+    renderVoice();
+    const { file: recorded, ms, url } = await rec.stop();
+    URL.revokeObjectURL(url);
+    // Not Ogg (Edge / Chrome record WebM): Falcon converts it, so Element on phones plays it too.
+    // No ffmpeg there (or it is busy): the recording goes as it is.
+    let file = recorded;
+    if (!/ogg/.test(recorded.type)) {
+      say(t('mx.voice.converting'));
+      try {
+        const res = await fetch(`/api/matrix/voice?kbps=${voicePrefs().record || 32}`, {
+          method: 'POST', credentials: 'same-origin', body: recorded,
+          headers: { 'Content-Type': recorded.type || 'application/octet-stream' },
+        });
+        if (res.status === 200) file = new File([await res.blob()], 'voice.ogg', { type: 'audio/ogg' });
+      } catch { /* sent as recorded */ }
+    }
+    const ext = /ogg/.test(file.type) ? 'ogg' : /mp4/.test(file.type) ? 'm4a' : 'webm';
+    const duration = Math.round(ms);
+    await sendFiles([file], {
+      name: `Voice message.${ext}`,
+      content: {
+        msgtype: 'm.audio',
+        info: { duration },
+        'org.matrix.msc1767.audio': { duration },
+        'org.matrix.msc3245.voice': {},
+      },
+    }, target);
+  }
+
+  function cancelVoice() {
+    if (voice.mode === 'rec') voice.rec.cancel();
+    voice = { mode: 'idle' }; // a pending "starting" sees this and drops the mic
+    renderVoice();
+  }
+
+  function renderVoice() {
+    const active = voice.mode !== 'idle';
+    form.classList.toggle('voice-mode', active);
+    voiceBar.hidden = !active;
+    if (!active) { voiceBar.replaceChildren(); if (wide.matches) input.focus(); return; }
+    const cancelBtn = h('button', { class: 'msg-act muted', type: 'button', title: `${t('chat.voice.cancel')} (Esc)`, onclick: cancelVoice }, '✕');
+    voiceBar.replaceChildren(cancelBtn, ...(voice.mode === 'starting'
+      ? [h('span', { class: 'muted' }, t('chat.voice.starting'))]
+      : [h('span', { class: 'voice-dot', 'aria-hidden': 'true' }),
+        h('span', { class: 'voice-time' }, fmtDuration((voice.ms ?? 0) / 1000)),
+        h('span', { class: 'voice-level', 'aria-hidden': 'true' }, h('i')),
+        h('span', { class: 'muted voice-hint voice-keys' }, t('mx.voice.keys'))]));
+  }
+
+  // While recording, Enter sends and Esc cancels (before anything else sees the keys).
+  const onVoiceKey = (e) => {
+    if (voice.mode === 'idle' || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Escape') cancelVoice();
+    else if (e.key === 'Enter') sendVoice();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  document.addEventListener('keydown', onVoiceKey, true);
+  offs.push(() => { document.removeEventListener('keydown', onVoiceKey, true); cancelVoice(); });
+
   async function send() {
+    if (voice.mode !== 'idle') { sendVoice(); return; }
     const text = input.value.trim();
     if (!text || !roomId || !client) return;
     input.value = '';

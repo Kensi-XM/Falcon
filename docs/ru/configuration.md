@@ -226,6 +226,10 @@ push-сервисам (Google, Microsoft, Mozilla, Apple), поэтому сер
 Библиотека лежит в `Falcon/wwwroot/js/vendor/matrix`, собирается из `tools/matrix-bundle` (Node.js
 нужен только для обновления: `bash tools/matrix-bundle/build.sh --update`).
 
+Расшифрованные в странице картинки и звук показываются с адресов `blob:` (`img-src` /
+`media-src blob:` в CSP; создать их может только сама страница). `POST /api/matrix/voice`
+перекодирует записанное голосовое в Ogg/Opus через ffmpeg (`Falcon:Voice:Ffmpeg`) и ничего не хранит.
+
 ## Устройства
 
 | Настройка | По умолчанию | |

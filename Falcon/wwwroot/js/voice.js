@@ -103,11 +103,13 @@ export async function voiceFileFrom(file) {
  * called with ms >= MAX_MS once more and the caller should stop.
  * Throws when the microphone is refused or missing (err.name: NotAllowedError, NotFoundError).
  */
-export async function startRecording(onTick, { kbps = 32 } = {}) {
+export async function startRecording(onTick, { kbps = 32, prefer = null } = {}) {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
   });
-  const [mime, ext] = FORMATS.find(([m]) => MediaRecorder.isTypeSupported(m)) ?? ['', 'weba'];
+  // prefer: a container to try first (MATRIX asks for Ogg - what other Matrix apps record and play).
+  const order = prefer ? [...FORMATS].sort((a, b) => (b[0].startsWith(prefer) ? 1 : 0) - (a[0].startsWith(prefer) ? 1 : 0)) : FORMATS;
+  const [mime, ext] = order.find(([m]) => MediaRecorder.isTypeSupported(m)) ?? ['', 'weba'];
   let recorder;
   try {
     // kbps 0 = the browser's own default (usually 64-128 kbit/s: better sound, bigger files).

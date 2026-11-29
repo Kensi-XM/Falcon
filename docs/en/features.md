@@ -110,15 +110,28 @@ may use it ([configuration](configuration.md#matrix)).
 
 - **Sign in** with your Matrix account (name or full `@name:server` and password). This browser
   becomes one more device of the account; the session stays until SIGN OUT.
-- **Rooms** (🔒 = encrypted), invites (tap to join), messages, older messages, sending.
+- **Layout** like Discord: rooms on the left (🔒 = encrypted, last message, unread count) with
+  your user bar and ⚙ at their foot, the room on the right. On a phone: one screen at a time.
+- **Rooms**: invites (tap to join), messages, older messages, sending.
 - **Encryption** happens in the browser with Matrix's own crypto (Rust, WebAssembly): Falcon and
-  the homeserver only pass encrypted messages on. Messages sent before this device existed
-  cannot be read yet (that needs the key backup - next stage).
+  the homeserver only pass encrypted messages on.
+- **⚙ → SECURITY**: enter the account's recovery key (or security phrase) once per browser. The
+  device signs itself (verified, like in Element) and the keys of older messages come from the
+  key backup, so the history becomes readable. The key is used for that and never stored.
+- **Pictures, videos, files** are shown in the room; encrypted rooms keep them encrypted on the
+  server too, they are decrypted here (a changed file is refused). Small pictures and videos
+  load by themselves, bigger ones and everything over Tor after a tap; a picture opens in the
+  viewer. Files: ⬇ saves. SVG, HTML and other types that could run code are only downloaded.
+- **Sending files**: `+`, pasting a picture into the input, or dropping files onto the room
+  (up to `Matrix:MaxUploadMB`). In encrypted rooms the file is encrypted before it leaves.
+- **Voice messages**: 🎙 records (Enter = send, Esc = cancel); Element shows them as voice
+  messages. Voice messages of others play in Falcon's player. Edge and Chrome record WebM, which
+  Element on phones may not play, so Falcon converts the recording to Ogg/Opus first (with
+  ffmpeg, as for chat voice messages; nothing is kept). Without ffmpeg it goes as recorded.
 - Works the same at home and over Falcon's `.onion`: Falcon passes the requests on to the
   homeserver, which needs no public address. The first visit over Tor loads ~3 MB (the crypto).
 
-Coming next: verifying the device and restoring the key backup, pictures and files, notifications,
-creating rooms and accounts, calls.
+Coming next: replies, edits, reactions, notifications, creating rooms and invites, calls.
 
 ## Users (admins)
 

@@ -223,6 +223,10 @@ The page needs WebAssembly (`'wasm-unsafe-eval'` in Falcon's CSP: only Falcon's 
 library is in `Falcon/wwwroot/js/vendor/matrix`, built from `tools/matrix-bundle` (Node.js is
 needed only to update it: `bash tools/matrix-bundle/build.sh --update`).
 
+Pictures and sound decrypted in the page are shown from `blob:` addresses (`img-src` /
+`media-src blob:` in the CSP; only the page itself can make them). `POST /api/matrix/voice`
+converts a recorded voice message to Ogg/Opus with ffmpeg (`Falcon:Voice:Ffmpeg`) and keeps nothing.
+
 ## Devices
 
 | Setting | Default | |
