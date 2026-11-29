@@ -218,6 +218,7 @@ and nothing else (no federation or admin paths). Media is served sandboxed.
 | `Matrix:Homeserver` | `http://127.0.0.1:8008` | the homeserver's client API as Falcon reaches it (usually the same machine) |
 | `Matrix:ServerName` | empty | the part after `:` in user IDs, shown at sign-in (`kensi.cc`) |
 | `Matrix:MaxUploadMB` | `100` | largest upload passed on |
+| `Matrix:AllowOtherServers` | `true` | sign-in may name another homeserver (matrix.org...); Falcon finds it via `.well-known` and passes requests on to `/api/matrix/ext/<server>/...` - https only, never to loopback / LAN / private addresses (checked at every connection) |
 
 The page needs WebAssembly (`'wasm-unsafe-eval'` in Falcon's CSP: only Falcon's own files). The
 library is in `Falcon/wwwroot/js/vendor/matrix`, built from `tools/matrix-bundle` (Node.js is

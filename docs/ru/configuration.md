@@ -221,6 +221,7 @@ push-сервисам (Google, Microsoft, Mozilla, Apple), поэтому сер
 | `Matrix:Homeserver` | `http://127.0.0.1:8008` | клиентский API сервера, как его видит Falcon (обычно та же машина) |
 | `Matrix:ServerName` | пусто | часть после `:` в именах пользователей, показывается при входе (`kensi.cc`) |
 | `Matrix:MaxUploadMB` | `100` | самый большой передаваемый файл |
+| `Matrix:AllowOtherServers` | `true` | при входе можно указать другой сервер (matrix.org...); Falcon находит его через `.well-known` и передаёт запросы на `/api/matrix/ext/<сервер>/...` - только https, никогда на loopback / LAN / частные адреса (проверка при каждом соединении) |
 
 Странице нужен WebAssembly (`'wasm-unsafe-eval'` в CSP Falcon: только собственные файлы Falcon).
 Библиотека лежит в `Falcon/wwwroot/js/vendor/matrix`, собирается из `tools/matrix-bundle` (Node.js

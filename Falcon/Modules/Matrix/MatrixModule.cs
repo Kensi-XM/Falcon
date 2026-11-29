@@ -20,6 +20,9 @@ public sealed class MatrixOptions
 
     /// <summary>Largest request passed on (file uploads into rooms).</summary>
     public int MaxUploadMB { get; set; } = 100;
+
+    /// <summary>Sign-in may name another homeserver; Falcon passes requests on to it too (https, public addresses only).</summary>
+    public bool AllowOtherServers { get; set; } = true;
 }
 
 /// <summary>
@@ -49,16 +52,73 @@ public sealed class MatrixModule : IFalconModule
                 UseCookies = false,
                 AutomaticDecompression = DecompressionMethods.None, // bytes pass through as they are
             });
+        // Other homeservers (named at sign-in): the same, but it connects only to public addresses -
+        // checked on every connection, after DNS, so a name that points (or later re-points) at
+        // 127.0.0.1, the LAN or the board's own services is refused (no way into the home network).
+        services.AddHttpClient(ExternalClient, c => c.Timeout = TimeSpan.FromMinutes(5))
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                UseCookies = false,
+                UseProxy = false,
+                AutomaticDecompression = DecompressionMethods.None,
+                ConnectCallback = ConnectPublicOnlyAsync,
+            });
+        services.AddSingleton<HomeserverDirectory>();
+    }
+
+    internal const string ExternalClient = nameof(MatrixModule) + ".External";
+
+    private static async ValueTask<Stream> ConnectPublicOnlyAsync(SocketsHttpConnectionContext context, CancellationToken token)
+    {
+        var addresses = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, token);
+        var address = addresses.FirstOrDefault(HomeserverDirectory.IsPublic)
+            ?? throw new HttpRequestException($"{context.DnsEndPoint.Host}: not a public address");
+        var socket = new System.Net.Sockets.Socket(address.AddressFamily, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            await socket.ConnectAsync(new IPEndPoint(address, context.DnsEndPoint.Port), token);
+            return new System.Net.Sockets.NetworkStream(socket, ownsSocket: true);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
     }
 
     public void MapEndpoints(RouteGroupBuilder api)
     {
         // GET /api/matrix/config -> where the page's Matrix client talks to (always through Falcon).
-        api.MapGet("/config", (IOptions<MatrixOptions> options) =>
-            new { baseUrl = "/api/matrix/hs", serverName = options.Value.ServerName, maxUploadMB = options.Value.MaxUploadMB });
+        api.MapGet("/config", (IOptions<MatrixOptions> options) => new
+        {
+            baseUrl = "/api/matrix/hs", serverName = options.Value.ServerName, maxUploadMB = options.Value.MaxUploadMB,
+            otherServers = options.Value.AllowOtherServers,
+        });
+
+        // GET /api/matrix/discover?server=matrix.org -> { baseUrl, serverName }: where the page's
+        // client talks to for that server (this server's own homeserver, or /api/matrix/ext/...).
+        api.MapGet("/discover", async (string? server, IOptions<MatrixOptions> options, HomeserverDirectory directory,
+            CancellationToken token) =>
+        {
+            var own = options.Value.ServerName;
+            var name = (server ?? "").Trim().ToLowerInvariant();
+            if (name.Length == 0 || string.Equals(name, own, StringComparison.OrdinalIgnoreCase))
+                return Results.Ok(new { baseUrl = "/api/matrix/hs", serverName = own });
+            if (!options.Value.AllowOtherServers)
+                return Results.Json(new { errcode = "M_FORBIDDEN", error = "Only this server's own Matrix server is allowed here" }, statusCode: 403);
+            if (!HomeserverDirectory.ValidName(name))
+                return Results.Json(new { errcode = "M_INVALID_PARAM", error = "Not a server name" }, statusCode: 400);
+            var found = await directory.ResolveAsync(name, token);
+            return found is null
+                ? Results.Json(new { errcode = "M_NOT_FOUND", error = $"No Matrix server found at {name}" }, statusCode: 404)
+                : Results.Ok(new { baseUrl = $"/api/matrix/ext/{name}", serverName = name });
+        });
 
         // Everything the Matrix client sends: /api/matrix/hs/_matrix/client/v3/sync, ...
         api.Map("/hs/{**path}", ProxyAsync);
+        // The same for another homeserver: /api/matrix/ext/matrix.org/_matrix/client/v3/sync, ...
+        api.Map("/ext/{server}/{**path}", ExternalProxyAsync);
 
         // POST /api/matrix/voice (body: a recording) -> the same sound as Opus in Ogg, or 204 when
         // that cannot be done here (no ffmpeg, busy): the page then sends the recording as it is.
@@ -124,12 +184,35 @@ public sealed class MatrixModule : IFalconModule
     private static readonly string[] InlineMedia = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif",
         "audio/", "video/", "text/plain"];
 
-    private static async Task ProxyAsync(HttpContext http, IHttpClientFactory clients, IOptions<MatrixOptions> options,
-        ILoggerFactory loggers)
+    private static Task ProxyAsync(HttpContext http, IHttpClientFactory clients, IOptions<MatrixOptions> options,
+        ILoggerFactory loggers) =>
+        ForwardAsync(http, Prefix, new Uri(options.Value.Homeserver.TrimEnd('/') + "/"),
+            clients.CreateClient(nameof(MatrixModule)), options.Value, loggers);
+
+    private static async Task ExternalProxyAsync(HttpContext http, string server, IHttpClientFactory clients,
+        IOptions<MatrixOptions> options, HomeserverDirectory directory, ILoggerFactory loggers)
+    {
+        var name = server.ToLowerInvariant();
+        if (!options.Value.AllowOtherServers || !HomeserverDirectory.ValidName(name))
+        {
+            await Error(http, StatusCodes.Status403Forbidden, "M_FORBIDDEN", "Not passed on by Falcon");
+            return;
+        }
+        var home = await directory.ResolveAsync(name, http.RequestAborted);
+        if (home is null)
+        {
+            await Error(http, StatusCodes.Status502BadGateway, "M_UNKNOWN", $"No Matrix server found at {name}");
+            return;
+        }
+        await ForwardAsync(http, $"/api/matrix/ext/{server}/", home, clients.CreateClient(ExternalClient), options.Value, loggers);
+    }
+
+    private static async Task ForwardAsync(HttpContext http, string prefix, Uri home, HttpClient client,
+        MatrixOptions options, ILoggerFactory loggers)
     {
         // The path exactly as the browser sent it (still URL-encoded: room IDs like !abc%3Aserver).
         var raw = http.Features.Get<IHttpRequestFeature>()?.RawTarget ?? "";
-        var rest = raw.StartsWith(Prefix, StringComparison.Ordinal) ? raw[Prefix.Length..] : "";
+        var rest = raw.StartsWith(prefix, StringComparison.Ordinal) ? raw[prefix.Length..] : "";
         var pathPart = rest.Split('?', 2)[0];
         if (!AllowedPaths.Any(p => pathPart.StartsWith(p, StringComparison.Ordinal)) ||
             pathPart.Contains("..") || pathPart.Contains('\\') ||
@@ -139,7 +222,6 @@ public sealed class MatrixModule : IFalconModule
             return;
         }
 
-        var home = new Uri(options.Value.Homeserver.TrimEnd('/') + "/");
         if (!Uri.TryCreate(home, rest, out var target) || target.Scheme != home.Scheme ||
             target.Host != home.Host || target.Port != home.Port)
         {
@@ -149,7 +231,7 @@ public sealed class MatrixModule : IFalconModule
 
         // Uploads into rooms (photos, files) can be bigger than Kestrel's default 30 MB.
         if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
-            limit.MaxRequestBodySize = options.Value.MaxUploadMB * 1024L * 1024;
+            limit.MaxRequestBodySize = options.MaxUploadMB * 1024L * 1024;
 
         using var request = new HttpRequestMessage(new HttpMethod(http.Request.Method), target);
         var hasBody = !HttpMethods.IsGet(http.Request.Method) && !HttpMethods.IsHead(http.Request.Method) &&
@@ -167,8 +249,7 @@ public sealed class MatrixModule : IFalconModule
         HttpResponseMessage response;
         try
         {
-            response = await clients.CreateClient(nameof(MatrixModule))
-                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, http.RequestAborted);
+            response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, http.RequestAborted);
         }
         catch (OperationCanceledException) when (http.RequestAborted.IsCancellationRequested)
         {

@@ -1149,7 +1149,8 @@ dialog.img-viewer::backdrop { background: rgb(0 0 0 / .7); }
 .mx-older { display: block; margin: 0 auto 8px; font-size: .8em; padding: 0 10px; }
 .mx-timeline .who { color: var(--accent); }
 .mx-event { font-size: .85em; padding: 1px 0 1px 8px; }
-.mx-form { padding: 8px 12px 12px; }
+.mx-compose { padding: 8px 12px 12px; }
+.mx-form { padding: 0; }
 
 /* SETTINGS */
 .mx-settings-body { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 14px; }
@@ -1178,3 +1179,9 @@ dialog.img-viewer::backdrop { background: rgb(0 0 0 / .7); }
 .mx-chat.mx-drop { outline: 1px dashed var(--accent); outline-offset: -4px; }
 .mx-msg .chat-att { margin-top: 2px; }
 .mx-play { font-variant-numeric: tabular-nums; }
+.mx-login-server { display: flex; align-items: center; gap: 8px; }
+.mx-login-server input { flex: 1; min-width: 0; }
+.mx-login-server input[readonly] { opacity: .7; }
+.mx-set-title { display: flex; align-items: center; gap: 8px; }
+.mx-set-title .dash-help-btn { font-size: 1em; letter-spacing: 0; }
+.mx-compose .chat-compose-ctx { margin-bottom: 6px; }

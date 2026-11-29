@@ -23,6 +23,23 @@ const KINDS = { 'm.image': 'image', 'm.video': 'video', 'm.audio': 'audio', 'm.f
 // A voice message: m.audio with the voice mark (MSC3245 - what Element sends and shows as voice).
 const isVoiceMsg = (c) => c.msgtype === 'm.audio' && ('org.matrix.msc3245.voice' in c || 'org.matrix.msc3245.voice.v2' in c);
 
+/** Copies text; falls back to the old method where the Clipboard API is off (plain http on the LAN). */
+async function copyText(text) {
+  try {
+    if (window.isSecureContext && navigator.clipboard) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch { /* fall through */ }
+  const area = h('textarea', { readonly: true, style: 'position:fixed;opacity:0;top:0;left:0' }, text);
+  document.body.append(area);
+  area.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch { /* not allowed */ }
+  area.remove();
+  return ok;
+}
+
 function micIcon() {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
@@ -61,7 +78,8 @@ export async function mount(view, ctx) {
   const { t } = ctx;
   const key = sessionKey(ctx.me.userName);
   const cfg = await ctx.api('/api/matrix/config');
-  const baseUrl = new URL(cfg.baseUrl, location.origin).href.replace(/\/$/, '');
+  const absolute = (path) => new URL(path, location.origin).href.replace(/\/$/, '');
+  const baseUrl = absolute(cfg.baseUrl); // this Falcon's own Matrix server
 
   const body = h('div', { class: 'mx-body' });
   const note = h('p', { class: 'muted mx-note', 'aria-live': 'polite' });
@@ -100,36 +118,53 @@ export async function mount(view, ctx) {
       ...(hidable ? {} : { autocomplete: 'new-password' }), placeholder: t('mx.password'), 'aria-label': t('mx.password'),
     });
     const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, t('mx.signIn'));
+    // The server: this Falcon's own Matrix server by default; another one (matrix.org, a
+    // friend's) when the admin allows it (Matrix:AllowOtherServers). A full @name:server in the
+    // name field picks the server too.
+    const serverInput = h('input', {
+      type: 'text', name: 'mx-server', ...plain, value: cfg.serverName || '',
+      placeholder: t('mx.server'), 'aria-label': t('mx.server'), title: t('mx.serverHint'),
+      readonly: cfg.otherServers ? null : true,
+    });
+    user.addEventListener('input', () => {
+      const m = /^@[^:]+:(.+)$/.exec(user.value.trim());
+      if (m && cfg.otherServers) serverInput.value = m[1];
+    });
     const form = h('form', {
       class: 'mx-login',
       onsubmit: async (e) => {
         e.preventDefault();
         submit.disabled = true;
         try {
-          await signIn(user.value.trim(), pass.value);
+          await signIn(user.value.trim(), pass.value, serverInput.value.trim());
         } catch (err) {
           say(`${t('mx.signInFailed')}: ${err.data?.error ?? err.message}`, 'err');
           submit.disabled = false;
         }
       },
-    }, h('p', { class: 'muted' }, t('mx.loginHint', { server: cfg.serverName || t('mx.yourServer') })), user, pass, submit);
+    }, h('p', { class: 'muted' }, t('mx.loginHint', { server: cfg.serverName || t('mx.yourServer') })),
+    h('label', { class: 'mx-login-server' }, h('span', { class: 'muted' }, `${t('mx.server')}:`), serverInput), user, pass, submit);
     body.replaceChildren(form, note);
     say(message, message ? 'err' : 'muted');
     user.focus();
   }
 
-  async function signIn(name, password) {
+  async function signIn(name, password, server) {
     if (!name || !password) return;
     const { createClient } = await loadSdk();
     say(t('mx.signingIn'));
-    const tmp = createClient({ baseUrl, fetchFn: falconFetch });
+    // Where the client talks to for this server (always through Falcon).
+    const res0 = await falconFetch(`/api/matrix/discover?server=${encodeURIComponent(server || '')}`);
+    const found = await res0.json().catch(() => ({}));
+    if (!res0.ok) throw new Error(found.error ?? `HTTP ${res0.status}`);
+    const tmp = createClient({ baseUrl: absolute(found.baseUrl), fetchFn: falconFetch });
     const res = await tmp.loginRequest({
       type: 'm.login.password',
       identifier: { type: 'm.id.user', user: name }, // a bare name works too: the server adds itself
       password,
       initial_device_display_name: `Falcon (${navigator.userAgentData?.platform || navigator.platform || 'browser'})`,
     });
-    const session = { userId: res.user_id, accessToken: res.access_token, deviceId: res.device_id };
+    const session = { userId: res.user_id, accessToken: res.access_token, deviceId: res.device_id, baseUrl: found.baseUrl };
     try { localStorage.setItem(key, JSON.stringify(session)); } catch { /* private mode: for this visit only */ }
     await start(session);
   }
@@ -139,7 +174,8 @@ export async function mount(view, ctx) {
     const s = await loadSdk();
     say(t('mx.starting'));
     client = s.createClient({
-      baseUrl, fetchFn: falconFetch, userId: session.userId, accessToken: session.accessToken, deviceId: session.deviceId,
+      baseUrl: session.baseUrl ? absolute(session.baseUrl) : baseUrl,
+      fetchFn: falconFetch, userId: session.userId, accessToken: session.accessToken, deviceId: session.deviceId,
       // The secret storage key (from the recovery key or phrase typed into SECURITY), handed to
       // the SDK only while it is needed there - it is never kept.
       cryptoCallbacks: { getSecretStorageKey: async ({ keys }) => (ssKey && keys[ssKey[0]] ? ssKey : null) },
@@ -230,7 +266,14 @@ export async function mount(view, ctx) {
   const olderBtn = h('button', { class: 'btn btn-ghost mx-older', type: 'button', onclick: () => loadOlder() }, t('mx.older'));
   const scroller = h('div', { class: 'mx-scroll' }, olderBtn, timeline);
   const input = h('textarea', { rows: 1, placeholder: t('mx.message'), 'aria-label': t('mx.message') });
-  const sendBtn = h('button', { class: 'btn btn-primary', type: 'submit' }, t('chat.send'));
+  // Pressing SEND must not take the focus from the input: on a phone that hides the keyboard.
+  const keepFocus = (e) => { if (document.activeElement === input) e.preventDefault(); };
+  const sendBtn = h('button', {
+    class: 'btn btn-primary', type: 'submit',
+    onpointerdown: keepFocus, onmousedown: keepFocus, // mousedown too: some phones focus on its (emulated) mousedown
+  }, t('chat.send'));
+  let sending = false;
+  const composeCtx = h('div', { class: 'chat-compose-ctx', hidden: true }); // "✎ editing a message [×]"
   // Files: "+", pasting a picture into the input, or dropping files onto the room.
   const fileInput = h('input', {
     type: 'file', multiple: true, hidden: true,
@@ -250,8 +293,34 @@ export async function mount(view, ctx) {
   const form = h('form', { class: 'chat-form mx-form', onsubmit: (e) => { e.preventDefault(); send(); } },
     attachBtn, input, voiceBar, micBtn, sendBtn, fileInput);
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); return; }
+    if (e.key === 'Escape' && editing) { e.preventDefault(); stopEdit(); return; }
+    // ↑ in an empty input: edit my last message (like in most messengers).
+    if (e.key === 'ArrowUp' && !editing && input.value === '' && !e.shiftKey) {
+      const last = lastOwnText();
+      if (last) { e.preventDefault(); startEdit(last.ev, last.text); }
+    }
   });
+  // The input grows with the text (up to a third of the screen); "+", 🎙 and SEND get exactly the
+  // height of one line of it and stay at its bottom - the same row as in CHAT.
+  const fitInput = () => {
+    input.style.height = 'auto';
+    const border = input.offsetHeight - input.clientHeight;
+    input.style.height = `${Math.min(input.scrollHeight + border, Math.round(window.innerHeight * 0.35))}px`;
+  };
+  const fitRow = () => {
+    if (!input.isConnected || !input.offsetParent) return;
+    const s = getComputedStyle(input);
+    const lineH = parseFloat(s.lineHeight) || parseFloat(s.fontSize) * 1.4;
+    const height = lineH + parseFloat(s.paddingTop) + parseFloat(s.paddingBottom) +
+      parseFloat(s.borderTopWidth) + parseFloat(s.borderBottomWidth);
+    form.style.setProperty('--row-h', `${Math.ceil(height)}px`);
+    fitInput();
+  };
+  input.addEventListener('input', fitInput);
+  const rowObserver = new ResizeObserver(() => fitRow()); // shown for the first time, window or font changed
+  rowObserver.observe(form);
+  offs.push(() => rowObserver.disconnect());
   input.addEventListener('paste', (e) => {
     const files = [...(e.clipboardData?.files ?? [])];
     if (!files.length) return;
@@ -269,7 +338,8 @@ export async function mount(view, ctx) {
   const userBar = h('div', { class: 'mx-userbar' }, meAvatar, h('span', { class: 'mx-me-text' }, meName, meSub), meDot, gearBtn);
 
   const side = h('aside', { class: 'mx-side' }, h('div', { class: 'mx-side-head' }, t('mx.rooms')), roomList, userBar);
-  const chatPane = h('div', { class: 'mx-chat' }, roomHead, h('div', { class: 'mx-notes' }), scroller, form);
+  const chatPane = h('div', { class: 'mx-chat' }, roomHead, h('div', { class: 'mx-notes' }), scroller,
+    h('div', { class: 'mx-compose' }, composeCtx, form));
   const hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes('Files');
   chatPane.addEventListener('dragover', (e) => {
     if (!hasFiles(e)) return;
@@ -339,6 +409,15 @@ export async function mount(view, ctx) {
   const secGo = h('button', { class: 'btn btn-primary', type: 'submit' }, t('mx.sec.go'));
   const secProgress = h('p', { class: 'muted mx-sec-progress', 'aria-live': 'polite' });
   const accountInfo = h('div', { class: 'mx-sec-status' });
+  // What SECURITY does sits behind a "?" next to its title (like the dashboard's), not always on screen.
+  const secHelp = h('div', { class: 'dash-help', hidden: true }, h('p', { class: 'muted' }, t('mx.sec.hint')));
+  const secHelpBtn = h('button', {
+    class: 'dash-help-btn', type: 'button', 'aria-expanded': 'false', title: t('set.help'), 'aria-label': t('set.help'),
+    onclick: () => {
+      secHelp.hidden = !secHelp.hidden;
+      secHelpBtn.setAttribute('aria-expanded', String(!secHelp.hidden));
+    },
+  }, '?');
   const settingsPane = h('section', { class: 'mx-settings', hidden: true },
     h('div', { class: 'mx-head' },
       h('button', { class: 'mx-back', type: 'button', 'aria-label': t('mx.back'), onclick: () => closeSettings() }, '‹'),
@@ -353,14 +432,16 @@ export async function mount(view, ctx) {
         class: 'mx-set-section',
         onsubmit: (e) => { e.preventDefault(); useRecovery(secInput.value); },
       },
-      h('div', { class: 'mx-set-title' }, t('mx.sec.title')),
+      h('div', { class: 'mx-set-title' }, t('mx.sec.title'), secHelpBtn),
       secStatus,
-      h('p', { class: 'muted set-hint' }, t('mx.sec.hint')),
+      secHelp,
       h('div', { class: 'mx-sec-row' }, secInput, secGo),
       secProgress)));
 
   let viewBeforeSettings = 'rooms';
+  let pinnedBeforeSettings = true;
   function openSettings() {
+    if (app.dataset.view !== 'settings') pinnedBeforeSettings = pinned;
     viewBeforeSettings = app.dataset.view === 'settings' ? viewBeforeSettings : app.dataset.view;
     settingsPane.hidden = false;
     main.hidden = wide.matches; // the computer: settings take the right side
@@ -377,6 +458,8 @@ export async function mount(view, ctx) {
   function closeSettings() {
     settingsPane.hidden = true;
     main.hidden = false;
+    // Back at the bottom if it was there (the list may have changed size while it was hidden).
+    if (pinnedBeforeSettings) requestAnimationFrame(() => { pinned = true; scroller.scrollTop = scroller.scrollHeight; });
     gearBtn.classList.remove('active');
     setView(viewBeforeSettings === 'settings' ? 'rooms' : viewBeforeSettings);
   }
@@ -491,6 +574,8 @@ export async function mount(view, ctx) {
     for (let i = events.length - 1; i >= 0; i--) {
       const ev = events[i];
       if (ev.getType() !== 'm.room.message' && ev.getType() !== 'm.room.encrypted') continue;
+      if (isEdit(ev)) continue; // an edit of an earlier message, not a new one
+      if (ev.isRedacted()) continue;
       const who = (room.getMember(ev.getSender())?.name ?? ev.getSender()).replace(/^@/, '').split(':')[0];
       if (ev.isDecryptionFailure() || ev.getType() === 'm.room.encrypted') return `${who}: 🔒`;
       const c = ev.getContent();
@@ -532,6 +617,7 @@ export async function mount(view, ctx) {
   }
 
   function openRoom(id) {
+    if (id !== roomId) { stopEdit(); selectedId = null; confirmDelete = false; }
     roomId = id;
     if (!settingsPane.hidden) closeSettings();
     const room = client.getRoom(id);
@@ -554,17 +640,25 @@ export async function mount(view, ctx) {
       return h('div', { class: 'chat-msg mx-msg' }, time, h('b', { class: 'who' }, `<${sender}> `),
         h('span', { class: 'muted' }, `🔒 ${t('mx.cannotDecrypt')}`));
     }
+    if (ev.isRedacted()) {
+      if (type !== 'm.room.message' && type !== 'm.room.encrypted') return null;
+      return h('div', { class: 'chat-msg mx-msg' }, time, h('b', { class: 'who' }, `<${sender}> `),
+        h('span', { class: 'muted' }, `🗑 ${t('mx.deleted')}`));
+    }
     if (type === 'm.room.message') {
-      const c = ev.getContent();
+      const edit = edits.get(ev.getId());
+      const c = contentOf(ev);
       // Our own message on its way, or one that could not be sent (it is not in the room).
-      const state = ev.status === 'not_sent' ? h('span', { class: 'err' }, ` ✗ ${t('mx.notSent')}`)
-        : ev.status ? h('span', { class: 'muted' }, ' …') : null;
+      const pending = edit?.status ?? ev.status;
+      const state = pending === 'not_sent' ? h('span', { class: 'err' }, ` ✗ ${t('mx.notSent')}`)
+        : pending ? h('span', { class: 'muted' }, ' …') : null;
       const who = h('b', { class: 'who' }, `<${sender}> `);
       if (KINDS[c.msgtype]) return h('div', { class: 'chat-msg mx-msg' }, time, who, state, attachment(ev, c, sender));
       const text = c.msgtype === 'm.text' || c.msgtype === 'm.notice' || c.msgtype === 'm.emote'
         ? (c.msgtype === 'm.emote' ? `* ${sender} ${c.body}` : c.body)
         : `[${(c.msgtype || '').replace('m.', '')}${c.body ? `: ${c.body}` : ''}]`;
-      return h('div', { class: 'chat-msg mx-msg' }, time, who, h('span', { class: 'msg-text' }, text ?? ''), state);
+      return h('div', { class: 'chat-msg mx-msg' }, time, who, h('span', { class: 'msg-text' }, text ?? ''),
+        edit ? h('span', { class: 'muted msg-edited' }, ` (${t('chat.edited')})`) : null, state);
     }
     if (type === 'm.room.encrypted') {
       return h('div', { class: 'chat-msg mx-msg' }, time, h('b', { class: 'who' }, `<${sender}> `),
@@ -577,13 +671,139 @@ export async function mount(view, ctx) {
     return null; // other state events are not shown in stage 1
   }
 
+  // ---------- edits, deleting, copying ----------
+  // An edit is a message of its own (m.relates_to: m.replace) carrying the new text in
+  // m.new_content - Element's way. It is not shown as a line: the message it edits shows the
+  // newest text with "(edited)". Only edits by the message's own author count.
+  const edits = new Map(); // edited event id -> the newest edit event
+  const isEdit = (ev) => ev.getRelation?.()?.rel_type === 'm.replace';
+
+  function collectEdits(events) {
+    edits.clear();
+    const byId = new Map(events.map((ev) => [ev.getId(), ev]));
+    for (const ev of events) {
+      if (!isEdit(ev) || ev.isRedacted()) continue;
+      const target = byId.get(ev.getRelation().event_id);
+      if (target && target.getSender() === ev.getSender() && ev.getContent()['m.new_content']) edits.set(target.getId(), ev);
+    }
+  }
+
+  /** A message's content, the newest edit applied (keeps the original's file / msgtype fields). */
+  function contentOf(ev) {
+    const edit = edits.get(ev.getId());
+    return edit ? { ...ev.getContent(), ...edit.getContent()['m.new_content'] } : ev.getContent();
+  }
+
+  // Tap (or click) a message: "> [EDIT] [COPY] [DELETE] [×]" under it - like the CHAT section.
+  // DELETE asks again. EDIT: my own text messages. DELETE: my own, or anyone's where my power
+  // level in the room allows it (room moderators). The selection survives the list being redrawn.
+  let selectedId = null;
+  let confirmDelete = false;
+
+  function select(id) {
+    selectedId = selectedId === id ? null : id;
+    confirmDelete = false;
+    renderTimeline(false);
+  }
+
+  function decorate(el, ev, room) {
+    const id = ev.getId();
+    if (!el || ev.getType() !== 'm.room.message' || ev.isRedacted() || !id) return el;
+    el.dataset.id = id;
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('a, button, video, audio, img, input, .msg-actions, .voice-player')) return;
+      if (String(window.getSelection?.() ?? '').length) return; // the user is selecting text
+      select(id);
+    });
+    if (selectedId === id) {
+      el.classList.add('selected');
+      el.append(actionBar(ev, room));
+    }
+    return el;
+  }
+
+  function actionBar(ev, room) {
+    const me = client.getUserId();
+    const mine = ev.getSender() === me;
+    const c = contentOf(ev);
+    const text = ['m.text', 'm.notice', 'm.emote'].includes(c.msgtype) ? String(c.body ?? '') : '';
+    const sent = !ev.status; // not a copy still on its way
+    const act = (label, cls, fn) => h('button', { class: `msg-act ${cls}`, type: 'button', onclick: fn }, label);
+    let mayDelete = false;
+    try { mayDelete = sent && (mine || room.currentState.maySendRedactionForEvent(ev, me)); } catch { /* no rights */ }
+
+    if (confirmDelete) {
+      return h('div', { class: 'msg-actions' },
+        h('span', { class: 'err' }, `> ${t('chat.deleteConfirm')} `),
+        act(t('chat.yes'), 'err', async () => {
+          selectedId = null;
+          confirmDelete = false;
+          renderTimeline(false);
+          try { await client.redactEvent(room.roomId, ev.getId()); } catch (err) { say(`${t('mx.deleteFailed')}: ${err.data?.error ?? err.message}`, 'err'); }
+        }),
+        act(t('chat.no'), '', () => { confirmDelete = false; renderTimeline(false); }));
+    }
+    return h('div', { class: 'msg-actions' },
+      h('span', { class: 'muted' }, '> '),
+      mine && sent && c.msgtype === 'm.text' ? act(t('chat.editBtn'), '', () => startEdit(ev, text)) : '',
+      text ? act(t('chat.copy'), '', async (e) => {
+        const btn = e.currentTarget;
+        btn.textContent = (await copyText(text)) ? t('chat.copied') : t('chat.copyFailed');
+      }) : '',
+      mayDelete ? act(t('chat.deleteBtn'), 'err', () => { confirmDelete = true; renderTimeline(false); }) : '',
+      act('×', 'muted', () => select(null)));
+  }
+
+  // Editing: the text goes into the input, "✎ editing a message [×]" above it; SEND saves.
+  let editing = null; // { id, saved: the draft that was in the input }
+
+  function startEdit(ev, text) {
+    if (voice.mode !== 'idle') return;
+    if (editing) stopEdit();
+    editing = { id: ev.getId(), saved: input.value };
+    selectedId = null;
+    renderTimeline(false);
+    input.value = text;
+    composeCtx.hidden = false;
+    composeCtx.replaceChildren(h('span', { class: 'quote' }, `✎ ${t('chat.editing')}`),
+      h('button', { class: 'msg-act muted', type: 'button', title: `${t('chat.rule.cancel')} (Esc)`, onclick: () => stopEdit() }, '×'));
+    fitInput();
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+
+  function stopEdit() {
+    if (!editing) return;
+    input.value = editing.saved;
+    editing = null;
+    composeCtx.hidden = true;
+    composeCtx.replaceChildren();
+    fitInput();
+  }
+
+  /** My newest text message in the open room (↑ in an empty input edits it). */
+  function lastOwnText() {
+    const events = client?.getRoom(roomId)?.getLiveTimeline().getEvents() ?? [];
+    for (let i = events.length - 1; i >= 0; i--) {
+      const ev = events[i];
+      if (ev.getSender() !== client.getUserId() || ev.getType() !== 'm.room.message' || isEdit(ev) || ev.isRedacted() || ev.status) continue;
+      const c = contentOf(ev);
+      return c.msgtype === 'm.text' ? { ev, text: String(c.body ?? '') } : null;
+    }
+    return null;
+  }
+
   function renderTimeline(toBottom) {
     const room = roomId && client?.getRoom(roomId);
     if (!room) { timeline.replaceChildren(); return; }
     const scroller = timeline.parentElement;
     const atBottom = scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
     const events = room.getLiveTimeline().getEvents();
-    timeline.replaceChildren(...events.map((ev) => line(ev, room)).filter(Boolean));
+    collectEdits(events);
+    timeline.replaceChildren(...events
+      .filter((ev) => !isEdit(ev))
+      .map((ev) => decorate(line(ev, room), ev, room))
+      .filter(Boolean));
     if (scroller && (toBottom || atBottom)) scroller.scrollTop = scroller.scrollHeight;
     const last = events.at(-1);
     if (last && document.visibilityState === 'visible') client.sendReadReceipt(last).catch(() => {});
@@ -823,21 +1043,34 @@ export async function mount(view, ctx) {
   async function send() {
     if (voice.mode !== 'idle') { sendVoice(); return; }
     const text = input.value.trim();
-    if (!text || !roomId || !client) return;
-    input.value = '';
-    sendBtn.disabled = true;
+    if (!text || !roomId || !client || sending) return;
+    const edit = editing;
+    const target = roomId;
+    if (edit) { editing = null; composeCtx.hidden = true; composeCtx.replaceChildren(); }
+    input.value = edit ? edit.saved : '';
+    fitInput();
+    sending = true;
     try {
-      await client.sendTextMessage(roomId, text); // encrypted rooms: the SDK encrypts it first
+      // Encrypted rooms: the SDK encrypts it first (an edit's m.relates_to stays readable for the
+      // server, as Matrix wants; the new text is encrypted).
+      if (edit) {
+        await client.sendMessage(target, {
+          msgtype: 'm.text', body: `* ${text}`,
+          'm.new_content': { msgtype: 'm.text', body: text },
+          'm.relates_to': { rel_type: 'm.replace', event_id: edit.id },
+        });
+      } else {
+        await client.sendTextMessage(target, text);
+      }
       say('');
     } catch (err) {
-      input.value = text;
+      if (!edit) input.value = text;
       // The failed copy is not left in the room as if it had gone out.
-      for (const e of client.getRoom(roomId)?.getLiveTimeline().getEvents() ?? []) if (e.status === 'not_sent') client.cancelPendingEvent(e);
+      for (const e of client.getRoom(target)?.getLiveTimeline().getEvents() ?? []) if (e.status === 'not_sent') client.cancelPendingEvent(e);
       renderTimeline(false);
       say(`${t('mx.sendFailed')}: ${err.data?.error ?? err.message}`, 'err');
     } finally {
-      sendBtn.disabled = false;
-      input.focus();
+      sending = false;
     }
   }
 

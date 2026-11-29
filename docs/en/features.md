@@ -108,11 +108,16 @@ A client for your own Matrix homeserver (Continuwuity, Synapse...), in Falcon's 
 default: switch it on with `Falcon:Modules:Matrix = true` and tick MATRIX for the people who
 may use it ([configuration](configuration.md#matrix)).
 
-- **Sign in** with your Matrix account (name or full `@name:server` and password). This browser
-  becomes one more device of the account; the session stays until SIGN OUT.
+- **Sign in** with your Matrix account (name or full `@name:server` and password) on this
+  Falcon's Matrix server or, when the admin allows it (`Matrix:AllowOtherServers`), on any other
+  one (matrix.org, a friend's): type it into the server field. This browser becomes one more
+  device of the account; the session stays until SIGN OUT.
 - **Layout** like Discord: rooms on the left (🔒 = encrypted, last message, unread count) with
   your user bar and ⚙ at their foot, the room on the right. On a phone: one screen at a time.
 - **Rooms**: invites (tap to join), messages, older messages, sending.
+- **Tap a message**: EDIT (your own text; ↑ in an empty input edits the last one), COPY,
+  DELETE (your own, or anyone's if your power level in the room allows it; asks again).
+  Edited messages show "(edited)", deleted ones "message deleted" - the same in Element.
 - **Encryption** happens in the browser with Matrix's own crypto (Rust, WebAssembly): Falcon and
   the homeserver only pass encrypted messages on.
 - **⚙ → SECURITY**: enter the account's recovery key (or security phrase) once per browser. The
@@ -131,7 +136,7 @@ may use it ([configuration](configuration.md#matrix)).
 - Works the same at home and over Falcon's `.onion`: Falcon passes the requests on to the
   homeserver, which needs no public address. The first visit over Tor loads ~3 MB (the crypto).
 
-Coming next: replies, edits, reactions, notifications, creating rooms and invites, calls.
+Coming next: replies, reactions, notifications, creating rooms and invites, calls.
 
 ## Users (admins)
 
