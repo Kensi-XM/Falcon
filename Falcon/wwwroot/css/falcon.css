@@ -1104,6 +1104,7 @@ dialog.img-viewer::backdrop { background: rgb(0 0 0 / .7); }
 .mx-room .badge { padding: 0 5px; background: var(--accent); color: var(--invert-font-color); font-size: .8em; }
 .mx-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .mx-room-title { color: var(--accent); margin-bottom: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx-crypto-off { border: 1px solid var(--err); padding: 4px 8px; margin-bottom: 6px; font-size: .85em; overflow-wrap: anywhere; }
 .mx-scroll { flex: 1; overflow-y: auto; min-height: 0; margin-bottom: 8px; }
 .mx-older { display: block; margin: 0 auto 8px; font-size: .8em; padding: 0 10px; }
 .mx-timeline .who { color: var(--accent); }

@@ -18,6 +18,18 @@ const sessionKey = (falconUser) => `falcon.matrix.session.${falconUser}`;
 // same-origin requests keep it. The cookie stays with Falcon - it is never passed on.
 const falconFetch = (input, init = {}) => fetch(input, { ...init, credentials: 'same-origin' });
 
+const cryptoPrefix = (userId) => `falcon-matrix-${userId}`;
+
+/** Deletes this account's crypto databases in this browser (IndexedDB names start with the prefix). */
+async function deleteCryptoStores(prefix) {
+  let names = [];
+  try { names = (await indexedDB.databases()).map((d) => d.name).filter((n) => n?.startsWith(prefix)); } catch { /* old browser */ }
+  await Promise.all(names.map((name) => new Promise((resolve) => {
+    const req = indexedDB.deleteDatabase(name);
+    req.onsuccess = req.onerror = req.onblocked = () => resolve();
+  })));
+}
+
 function loadSession(key) {
   try { return JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { return null; }
 }
@@ -39,6 +51,7 @@ export async function mount(view, ctx) {
   let client = null;
   let roomId = null;
   let stopped = false;
+  let cryptoError = null; // set when the encryption could not start: shown above the messages
   const offs = [];
 
   async function loadSdk() {
@@ -102,11 +115,28 @@ export async function mount(view, ctx) {
     const s = await loadSdk();
     say(t('mx.starting'));
     client = s.createClient({ baseUrl, fetchFn: falconFetch, userId: session.userId, accessToken: session.accessToken, deviceId: session.deviceId });
+    // Keys of this device, kept in this browser (IndexedDB), one store per Matrix account.
+    const prefix = cryptoPrefix(session.userId);
+    cryptoError = null;
     try {
-      // Keys of this device, kept in this browser (IndexedDB), one store per Matrix account.
-      await client.initRustCrypto({ cryptoDatabasePrefix: `falcon-matrix-${session.userId}` });
+      await client.initRustCrypto({ cryptoDatabasePrefix: prefix });
     } catch (err) {
-      say(`${t('mx.cryptoFailed')}: ${err.message}`, 'err');
+      console.error('Matrix crypto', err);
+      cryptoError = err;
+      // A store left by an earlier device of this account (signed out, signed in again) cannot
+      // be used by this one, and is of no use any more: start this device's store afresh. Only
+      // then - any other failure keeps the store (it may hold this device's only keys).
+      if (/account in the store|doesn'?t match|does not match/i.test(String(err?.message))) {
+        try {
+          await deleteCryptoStores(prefix);
+          await client.initRustCrypto({ cryptoDatabasePrefix: prefix });
+          cryptoError = null;
+        } catch (again) {
+          console.error('Matrix crypto (fresh store)', again);
+          cryptoError = again;
+        }
+      }
+      if (cryptoError) ctx.log('err', `matrix: ${t('mx.cryptoFailed')}: ${cryptoError.message}`);
     }
     const on = (emitter, event, fn) => { emitter.on(event, fn); offs.push(() => emitter.off(event, fn)); };
     on(client, s.ClientEvent.Sync, (state, _prev, data) => {
@@ -135,8 +165,10 @@ export async function mount(view, ctx) {
 
   async function signOut() {
     if (!confirm(t('mx.signOutAsk'))) return;
+    const userId = client?.getUserId();
     try { await client?.logout(true); } catch { /* the token may be dead already */ }
     try { await client?.clearStores(); } catch { /* ignore */ }
+    if (userId) await deleteCryptoStores(cryptoPrefix(userId)); // the device's keys: gone with it
     client?.stopClient();
     client = null;
     roomId = null;
@@ -157,6 +189,12 @@ export async function mount(view, ctx) {
   });
   const whoami = h('span', { class: 'muted mx-me' });
 
+  // Encryption did not start: said once, plainly, and it stays (not a note that the next one replaces).
+  function cryptoBanner() {
+    if (!cryptoError) return null;
+    return h('div', { class: 'err mx-crypto-off' }, `🔓 ${t('mx.cryptoFailed')}: ${cryptoError.message}`);
+  }
+
   function showRoomsLayout(session) {
     whoami.textContent = `${session.userId} · ${session.deviceId}`;
     body.replaceChildren(
@@ -164,7 +202,7 @@ export async function mount(view, ctx) {
         h('button', { class: 'btn btn-ghost', type: 'button', onclick: signOut }, t('mx.signOut'))),
       h('div', { class: 'mx-layout' },
         roomList,
-        h('div', { class: 'mx-main' }, roomTitle, h('div', { class: 'mx-scroll' }, olderBtn, timeline), form)));
+        h('div', { class: 'mx-main' }, roomTitle, cryptoBanner(), h('div', { class: 'mx-scroll' }, olderBtn, timeline), form)));
   }
 
   const joinedRooms = () => client.getRooms()
@@ -221,11 +259,14 @@ export async function mount(view, ctx) {
       const text = c.msgtype === 'm.text' || c.msgtype === 'm.notice' || c.msgtype === 'm.emote'
         ? (c.msgtype === 'm.emote' ? `* ${sender} ${c.body}` : c.body)
         : `[${(c.msgtype || '').replace('m.', '')}${c.body ? `: ${c.body}` : ''}]`;
-      return h('div', { class: 'chat-msg mx-msg' }, time, h('b', { class: 'who' }, `<${sender}> `), h('span', { class: 'msg-text' }, text ?? ''));
+      // Our own message on its way, or one that could not be sent (it is not in the room).
+      const state = ev.status === 'not_sent' ? h('span', { class: 'err' }, ` ✗ ${t('mx.notSent')}`)
+        : ev.status ? h('span', { class: 'muted' }, ' …') : null;
+      return h('div', { class: 'chat-msg mx-msg' }, time, h('b', { class: 'who' }, `<${sender}> `), h('span', { class: 'msg-text' }, text ?? ''), state);
     }
     if (type === 'm.room.encrypted') {
       return h('div', { class: 'chat-msg mx-msg' }, time, h('b', { class: 'who' }, `<${sender}> `),
-        h('span', { class: 'muted' }, `… ${t('mx.decrypting')}`));
+        h('span', { class: 'muted' }, cryptoError ? `🔓 ${t('mx.cryptoOffHere')}` : `… ${t('mx.decrypting')}`));
     }
     if (type === 'm.room.member') {
       const m = ev.getContent().membership;
@@ -268,6 +309,9 @@ export async function mount(view, ctx) {
       say('');
     } catch (err) {
       input.value = text;
+      // The failed copy is not left in the room as if it had gone out.
+      for (const e of client.getRoom(roomId)?.getLiveTimeline().getEvents() ?? []) if (e.status === 'not_sent') client.cancelPendingEvent(e);
+      renderTimeline(false);
       say(`${t('mx.sendFailed')}: ${err.data?.error ?? err.message}`, 'err');
     } finally {
       sendBtn.disabled = false;
