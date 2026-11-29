@@ -71,20 +71,36 @@ public sealed class MatrixModule : IFalconModule
 
     private static async ValueTask<Stream> ConnectPublicOnlyAsync(SocketsHttpConnectionContext context, CancellationToken token)
     {
-        var addresses = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, token);
-        var address = addresses.FirstOrDefault(HomeserverDirectory.IsPublic)
-            ?? throw new HttpRequestException($"{context.DnsEndPoint.Host}: not a public address");
-        var socket = new System.Net.Sockets.Socket(address.AddressFamily, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp) { NoDelay = true };
-        try
+        var addresses = (await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, token))
+            .Where(HomeserverDirectory.IsPublic)
+            // IPv4 first: many homes have no working IPv6, and a dead IPv6 route only times out.
+            .OrderBy(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ? 0 : 1)
+            .ToList();
+        if (addresses.Count == 0) throw new HttpRequestException($"{context.DnsEndPoint.Host}: not a public address");
+
+        Exception? last = null;
+        foreach (var address in addresses)
         {
-            await socket.ConnectAsync(new IPEndPoint(address, context.DnsEndPoint.Port), token);
-            return new System.Net.Sockets.NetworkStream(socket, ownsSocket: true);
+            var socket = new System.Net.Sockets.Socket(address.AddressFamily, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
+                attempt.CancelAfter(TimeSpan.FromSeconds(5)); // then the next address
+                await socket.ConnectAsync(new IPEndPoint(address, context.DnsEndPoint.Port), attempt.Token);
+                return new System.Net.Sockets.NetworkStream(socket, ownsSocket: true);
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                socket.Dispose();
+                last = ex;
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
         }
-        catch
-        {
-            socket.Dispose();
-            throw;
-        }
+        throw new HttpRequestException($"{context.DnsEndPoint.Host}: no address answers ({last?.Message})", last);
     }
 
     public void MapEndpoints(RouteGroupBuilder api)

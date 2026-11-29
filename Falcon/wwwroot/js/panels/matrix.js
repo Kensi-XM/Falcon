@@ -94,6 +94,8 @@ export async function mount(view, ctx) {
   let roomId = null;
   let stopped = false;
   let cryptoError = null; // set when the encryption could not start: shown above the messages
+  let syncState = 'loading'; // loading | ok | error: what the empty room list says
+  let syncError = '';
   const offs = [];
 
   async function loadSdk() {
@@ -207,11 +209,11 @@ export async function mount(view, ctx) {
     on(client, s.ClientEvent.Sync, (state, _prev, data) => {
       if (stopped) return;
       if (state === 'PREPARED') refreshTrust();
-      if (state === 'PREPARED' || state === 'SYNCING') { say(''); renderRooms(); if (!roomId) openFirst(); }
+      if (state === 'PREPARED' || state === 'SYNCING') { syncState = 'ok'; say(''); renderRooms(); if (!roomId) openFirst(); }
       if (state === 'ERROR') {
         const code = data?.error?.errcode;
         if (code === 'M_UNKNOWN_TOKEN') { forget(); showLogin(t('mx.sessionEnded')); }
-        else say(t('mx.offline'), 'warn');
+        else { say(t('mx.offline'), 'warn'); syncState = 'error'; syncError = data?.error?.data?.error ?? data?.error?.message ?? ''; renderRooms(); }
       }
     });
     on(client, s.RoomEvent.Timeline, (_ev, room, toStart) => {
@@ -228,7 +230,9 @@ export async function mount(view, ctx) {
       roomsTimer = setTimeout(() => { if (!stopped) renderRooms(); }, 200);
     });
     on(client, s.RoomEvent.Name, () => { if (!stopped) renderRooms(); });
+    syncState = 'loading';
     showRoomsLayout(session);
+    renderRooms(); // "loading rooms…" until the first sync is in
     await client.startClient({ initialSyncLimit: 30, lazyLoadMembers: true });
   }
 
@@ -609,7 +613,13 @@ export async function mount(view, ctx) {
             invite ? t('mx.invite') : `${r.hasEncryptionStateEvent() ? '🔒 ' : ''}${preview(r)}`),
           unread ? h('span', { class: 'badge' }, String(unread)) : null)));
     }));
-    if (!roomList.childElementCount) roomList.append(h('p', { class: 'muted mx-empty' }, t('mx.noRooms')));
+    // Nothing to list: still loading (the first sync of a big account over Tor takes a while),
+    // no connection (said here too - the status line may be covered by SETTINGS), or no rooms.
+    if (!roomList.childElementCount) {
+      roomList.append(syncState === 'loading' ? h('p', { class: 'muted mx-empty' }, t('mx.loadingRooms'))
+        : syncState === 'error' ? h('p', { class: 'warn mx-empty' }, `${t('mx.offline')}${syncError ? `: ${syncError}` : ''}`)
+          : h('p', { class: 'muted mx-empty' }, t('mx.noRooms')));
+    }
   }
 
   async function accept(id) {
