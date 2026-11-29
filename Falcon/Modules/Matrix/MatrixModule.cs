@@ -23,6 +23,13 @@ public sealed class MatrixOptions
 
     /// <summary>Sign-in may name another homeserver; Falcon passes requests on to it too (https, public addresses only).</summary>
     public bool AllowOtherServers { get; set; } = true;
+
+    /// <summary>
+    /// A proxy for every request to Matrix servers, e.g. Tor: "socks5://127.0.0.1:9050" - then the
+    /// Homeserver may be a .onion address, and a blocked or throttled route (Cloudflare in some
+    /// countries) is avoided. Empty = direct.
+    /// </summary>
+    public string Proxy { get; set; } = "";
 }
 
 /// <summary>
@@ -45,25 +52,38 @@ public sealed class MatrixModule : IFalconModule
     public void AddServices(IServiceCollection services, IConfiguration configuration)
     {
         services.Configure<MatrixOptions>(configuration.GetSection(MatrixOptions.Section));
+        var proxy = configuration["Matrix:Proxy"] is { Length: > 0 } p ? new WebProxy(p) : null;
         services.AddHttpClient(nameof(MatrixModule), c => c.Timeout = TimeSpan.FromMinutes(5)) // /sync waits up to 30 s
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
             {
                 AllowAutoRedirect = false, // a redirect would be the browser's business, not Falcon's
                 UseCookies = false,
                 AutomaticDecompression = DecompressionMethods.None, // bytes pass through as they are
+                Proxy = proxy,
+                UseProxy = proxy is not null,
             });
         // Other homeservers (named at sign-in): the same, but it connects only to public addresses -
         // checked on every connection, after DNS, so a name that points (or later re-points) at
         // 127.0.0.1, the LAN or the board's own services is refused (no way into the home network).
+        // With Matrix:Proxy (Tor) the proxy makes the connections; Tor itself refuses private addresses.
         services.AddHttpClient(ExternalClient, c => c.Timeout = TimeSpan.FromMinutes(5))
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-            {
-                AllowAutoRedirect = false,
-                UseCookies = false,
-                UseProxy = false,
-                AutomaticDecompression = DecompressionMethods.None,
-                ConnectCallback = ConnectPublicOnlyAsync,
-            });
+            .ConfigurePrimaryHttpMessageHandler(() => proxy is not null
+                ? new SocketsHttpHandler
+                {
+                    AllowAutoRedirect = false,
+                    UseCookies = false,
+                    AutomaticDecompression = DecompressionMethods.None,
+                    Proxy = proxy,
+                    UseProxy = true,
+                }
+                : new SocketsHttpHandler
+                {
+                    AllowAutoRedirect = false,
+                    UseCookies = false,
+                    UseProxy = false,
+                    AutomaticDecompression = DecompressionMethods.None,
+                    ConnectCallback = ConnectPublicOnlyAsync,
+                });
         services.AddSingleton<HomeserverDirectory>();
     }
 
