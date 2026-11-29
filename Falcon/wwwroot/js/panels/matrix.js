@@ -13,6 +13,11 @@ import { h, panel, fmtTime } from '../dom.js';
 
 const sessionKey = (falconUser) => `falcon.matrix.session.${falconUser}`;
 
+// matrix-js-sdk sends every request with credentials: 'omit' (Matrix itself logs in with a
+// token header). Ours go to Falcon first, which also checks the Falcon login (its cookie):
+// same-origin requests keep it. The cookie stays with Falcon - it is never passed on.
+const falconFetch = (input, init = {}) => fetch(input, { ...init, credentials: 'same-origin' });
+
 function loadSession(key) {
   try { return JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { return null; }
 }
@@ -70,7 +75,7 @@ export async function mount(view, ctx) {
     if (!name || !password) return;
     const { createClient } = await loadSdk();
     say(t('mx.signingIn'));
-    const tmp = createClient({ baseUrl });
+    const tmp = createClient({ baseUrl, fetchFn: falconFetch });
     const res = await tmp.loginRequest({
       type: 'm.login.password',
       identifier: { type: 'm.id.user', user: name }, // a bare name works too: the server adds itself
@@ -86,7 +91,7 @@ export async function mount(view, ctx) {
   async function start(session) {
     const s = await loadSdk();
     say(t('mx.starting'));
-    client = s.createClient({ baseUrl, userId: session.userId, accessToken: session.accessToken, deviceId: session.deviceId });
+    client = s.createClient({ baseUrl, fetchFn: falconFetch, userId: session.userId, accessToken: session.accessToken, deviceId: session.deviceId });
     try {
       // Keys of this device, kept in this browser (IndexedDB), one store per Matrix account.
       await client.initRustCrypto({ cryptoDatabasePrefix: `falcon-matrix-${session.userId}` });
