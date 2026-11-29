@@ -20,6 +20,7 @@ cached, so Falcon stays usable even over Tor.
 | FILES | personal and shared folders; resumable uploads up to 4 GB | yes |
 | LED_CONTROL | a [WLED](https://kno.wled.ge/) LED strip: power, colours, effects, presets | yes |
 | AIR_MONITOR | a Qingping air sensor (CO2, PM2.5, temperature...) over Bluetooth, Linux only | yes |
+| MATRIX | a [Matrix](https://matrix.org) client with end-to-end encryption, for your own homeserver (Continuwuity, Synapse...) - in development | yes (off by default) |
 | USERS | accounts and which sections each user may open (admins) | always on |
 
 Turn sections on or off in the settings: [configuration](docs/en/configuration.md#sections).

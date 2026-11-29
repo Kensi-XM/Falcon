@@ -205,6 +205,24 @@ The upload waits for the result, which keeps it under Cloudflare's 100 s request
 | `Files:ReserveFreeSpaceMB` | `200` | uploads are refused when less space would remain |
 | `Files:UserQuotaMB` | `0` (no limit) | space per user (admins are not limited) |
 
+## Matrix
+
+The MATRIX section (off by default) is a Matrix client in the browser. The browser never talks
+to the homeserver directly: Falcon passes `/api/matrix/hs/_matrix/client/...` and
+`.../_matrix/media/...` on to it, only for logged-in users with MATRIX, without Falcon's cookie,
+and nothing else (no federation or admin paths). Media is served sandboxed.
+
+| Setting | Default | |
+|---|---|---|
+| `Falcon:Modules:Matrix` | `false` | switches the section on |
+| `Matrix:Homeserver` | `http://127.0.0.1:8008` | the homeserver's client API as Falcon reaches it (usually the same machine) |
+| `Matrix:ServerName` | empty | the part after `:` in user IDs, shown at sign-in (`kensi.cc`) |
+| `Matrix:MaxUploadMB` | `100` | largest upload passed on |
+
+The page needs WebAssembly (`'wasm-unsafe-eval'` in Falcon's CSP: only Falcon's own files). The
+library is in `Falcon/wwwroot/js/vendor/matrix`, built from `tools/matrix-bundle` (Node.js is
+needed only to update it: `bash tools/matrix-bundle/build.sh --update`).
+
 ## Devices
 
 | Setting | Default | |

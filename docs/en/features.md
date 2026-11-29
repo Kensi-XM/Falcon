@@ -102,6 +102,24 @@ Personal folder (only you) and a shared folder (everyone with FILES). Resumable 
 4 GB, pictures open in the image viewer. The uploader (or, in the shared folder, an admin)
 deletes files.
 
+## Matrix (in development)
+
+A client for your own Matrix homeserver (Continuwuity, Synapse...), in Falcon's look. Off by
+default: switch it on with `Falcon:Modules:Matrix = true` and tick MATRIX for the people who
+may use it ([configuration](configuration.md#matrix)).
+
+- **Sign in** with your Matrix account (name or full `@name:server` and password). This browser
+  becomes one more device of the account; the session stays until SIGN OUT.
+- **Rooms** (🔒 = encrypted), invites (tap to join), messages, older messages, sending.
+- **Encryption** happens in the browser with Matrix's own crypto (Rust, WebAssembly): Falcon and
+  the homeserver only pass encrypted messages on. Messages sent before this device existed
+  cannot be read yet (that needs the key backup - next stage).
+- Works the same at home and over Falcon's `.onion`: Falcon passes the requests on to the
+  homeserver, which needs no public address. The first visit over Tor loads ~3 MB (the crypto).
+
+Coming next: verifying the device and restoring the key backup, pictures and files, notifications,
+creating rooms and accounts, calls.
+
 ## Users (admins)
 
 Create accounts (there is no public sign-up), reset passwords, tick which sections each user

@@ -208,6 +208,24 @@ push-сервисам (Google, Microsoft, Mozilla, Apple), поэтому сер
 | `Files:ReserveFreeSpaceMB` | `200` | загрузки отклоняются, если места останется меньше |
 | `Files:UserQuotaMB` | `0` (без ограничения) | место на одного пользователя (на админов не действует) |
 
+## Matrix
+
+Раздел MATRIX (по умолчанию выключен) - клиент Matrix в браузере. Браузер не обращается к серверу
+напрямую: Falcon передаёт ему `/api/matrix/hs/_matrix/client/...` и `.../_matrix/media/...` -
+только вошедшим пользователям с MATRIX, без cookie Falcon и ничего больше (никакой федерации и
+админских путей). Медиа отдаются в «песочнице».
+
+| Настройка | По умолчанию | |
+|---|---|---|
+| `Falcon:Modules:Matrix` | `false` | включает раздел |
+| `Matrix:Homeserver` | `http://127.0.0.1:8008` | клиентский API сервера, как его видит Falcon (обычно та же машина) |
+| `Matrix:ServerName` | пусто | часть после `:` в именах пользователей, показывается при входе (`kensi.cc`) |
+| `Matrix:MaxUploadMB` | `100` | самый большой передаваемый файл |
+
+Странице нужен WebAssembly (`'wasm-unsafe-eval'` в CSP Falcon: только собственные файлы Falcon).
+Библиотека лежит в `Falcon/wwwroot/js/vendor/matrix`, собирается из `tools/matrix-bundle` (Node.js
+нужен только для обновления: `bash tools/matrix-bundle/build.sh --update`).
+
 ## Устройства
 
 | Настройка | По умолчанию | |
