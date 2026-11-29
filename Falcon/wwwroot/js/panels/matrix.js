@@ -114,7 +114,12 @@ export async function mount(view, ctx) {
   async function start(session) {
     const s = await loadSdk();
     say(t('mx.starting'));
-    client = s.createClient({ baseUrl, fetchFn: falconFetch, userId: session.userId, accessToken: session.accessToken, deviceId: session.deviceId });
+    client = s.createClient({
+      baseUrl, fetchFn: falconFetch, userId: session.userId, accessToken: session.accessToken, deviceId: session.deviceId,
+      // The secret storage key (from the recovery key or phrase typed into SECURITY), handed to
+      // the SDK only while it is needed there - it is never kept.
+      cryptoCallbacks: { getSecretStorageKey: async ({ keys }) => (ssKey && keys[ssKey[0]] ? ssKey : null) },
+    });
     // Keys of this device, kept in this browser (IndexedDB), one store per Matrix account.
     const prefix = cryptoPrefix(session.userId);
     cryptoError = null;
@@ -141,6 +146,7 @@ export async function mount(view, ctx) {
     const on = (emitter, event, fn) => { emitter.on(event, fn); offs.push(() => emitter.off(event, fn)); };
     on(client, s.ClientEvent.Sync, (state, _prev, data) => {
       if (stopped) return;
+      if (state === 'PREPARED') refreshTrust();
       if (state === 'PREPARED' || state === 'SYNCING') { say(''); renderRooms(); if (!roomId) openFirst(); }
       if (state === 'ERROR') {
         const code = data?.error?.errcode;
@@ -197,12 +203,131 @@ export async function mount(view, ctx) {
 
   function showRoomsLayout(session) {
     whoami.textContent = `${session.userId} · ${session.deviceId}`;
+    secBox.hidden = true;
+    secBtn.setAttribute('aria-expanded', 'false');
     body.replaceChildren(
       h('div', { class: 'mx-top' }, whoami,
-        h('button', { class: 'btn btn-ghost', type: 'button', onclick: signOut }, t('mx.signOut'))),
+        h('span', { class: 'mx-top-actions' }, secBtn,
+          h('button', { class: 'btn btn-ghost', type: 'button', onclick: signOut }, t('mx.signOut')))),
+      secBox,
       h('div', { class: 'mx-layout' },
         roomList,
-        h('div', { class: 'mx-main' }, roomTitle, cryptoBanner(), h('div', { class: 'mx-scroll' }, olderBtn, timeline), form)));
+        h('div', { class: 'mx-main' }, roomTitle, cryptoBanner(), trustNote,
+          h('div', { class: 'mx-scroll' }, olderBtn, timeline), form)));
+  }
+
+  // ---------- SECURITY: recovery key, this device's verification, key backup ----------
+  // The same as Element's "Verify with Recovery Key": the recovery key (or security phrase)
+  // opens the account's secret storage on the server; from it this device takes
+  //   - the cross-signing keys: it signs itself = "verified" for everyone, and
+  //   - the key backup's key: the keys of older messages come down and they become readable.
+  // The key is used for these steps only and never stored.
+  let ssKey = null;
+  const trustNote = h('div', { class: 'warn mx-trust', hidden: true });
+  const secBtn = h('button', {
+    class: 'btn btn-ghost', type: 'button', 'aria-expanded': 'false', title: t('mx.sec.title'),
+    onclick: () => toggleSecurity(),
+  }, t('mx.sec.button'));
+  const secStatus = h('div', { class: 'mx-sec-status' });
+  const secInput = h('input', {
+    type: CSS.supports('-webkit-text-security', 'disc') ? 'text' : 'password', class: 'mx-secret',
+    autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', 'data-lpignore': 'true', 'data-1p-ignore': 'true',
+    placeholder: t('mx.sec.keyPlaceholder'), 'aria-label': t('mx.sec.keyPlaceholder'),
+  });
+  const secGo = h('button', { class: 'btn btn-primary', type: 'submit' }, t('mx.sec.go'));
+  const secProgress = h('p', { class: 'muted mx-sec-progress', 'aria-live': 'polite' });
+  const secBox = h('form', {
+    class: 'chat-rules mx-security', hidden: true,
+    onsubmit: (e) => { e.preventDefault(); useRecovery(secInput.value); },
+  },
+  h('div', { class: 'set-head' }, `# ${t('mx.sec.title')}`),
+  secStatus,
+  h('p', { class: 'muted set-hint' }, t('mx.sec.hint')),
+  h('div', { class: 'mx-sec-row' }, secInput, secGo),
+  secProgress);
+
+  function toggleSecurity(open = secBox.hidden) {
+    secBox.hidden = !open;
+    secBtn.setAttribute('aria-expanded', String(open));
+    if (open) { refreshTrust(); secInput.focus(); }
+  }
+
+  /** What is true now: this device verified? backup on? recovery set up for the account? */
+  async function refreshTrust() {
+    const crypto = client?.getCrypto();
+    if (!crypto) {
+      secStatus.replaceChildren(h('p', { class: 'err' }, t('mx.cryptoFailed')));
+      return;
+    }
+    try {
+      const [device, backupInfo, backupVersion, keyId] = await Promise.all([
+        crypto.getDeviceVerificationStatus(client.getUserId(), client.getDeviceId()),
+        crypto.getKeyBackupInfo().catch(() => null),
+        crypto.getActiveSessionBackupVersion().catch(() => null),
+        client.secretStorage.getDefaultKeyId().catch(() => null),
+      ]);
+      const verified = Boolean(device?.crossSigningVerified);
+      const row = (label, ok, text) => h('div', null, h('span', { class: 'muted' }, `${label}: `),
+        h('span', { class: ok ? 'ok' : 'warn' }, text));
+      secStatus.replaceChildren(
+        row(t('mx.sec.device'), verified, verified ? t('mx.sec.verified') : t('mx.sec.notVerified')),
+        row(t('mx.sec.backup'), Boolean(backupVersion),
+          backupVersion ? t('mx.sec.backupOn', { v: backupVersion }) : backupInfo ? t('mx.sec.backupOff') : t('mx.sec.backupNone')),
+        row(t('mx.sec.recovery'), Boolean(keyId), keyId ? t('mx.sec.recoveryYes') : t('mx.sec.recoveryNo')));
+      trustNote.hidden = verified;
+      trustNote.replaceChildren(`⚠ ${t('mx.sec.unverifiedNote')} `,
+        h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => toggleSecurity(true) }, t('mx.sec.button')));
+    } catch (err) {
+      secStatus.replaceChildren(h('p', { class: 'err' }, err.message));
+    }
+  }
+
+  async function useRecovery(value) {
+    const crypto = client?.getCrypto();
+    const raw = value.trim();
+    if (!crypto || !raw) return;
+    const step = (text, cls = 'muted') => { secProgress.className = `${cls} mx-sec-progress`; secProgress.textContent = text ? `> ${text}` : ''; };
+    secGo.disabled = true;
+    try {
+      const keyId = await client.secretStorage.getDefaultKeyId();
+      if (!keyId) throw new Error(t('mx.sec.recoveryNo'));
+      const [, info] = (await client.secretStorage.getKey(keyId)) ?? [];
+      // A recovery key ("EsTc 4f2h ...") - or else a security phrase, when the account has one.
+      let key;
+      try {
+        key = sdk.decodeRecoveryKey(raw);
+      } catch {
+        if (!info?.passphrase) throw new Error(t('mx.sec.badKey'));
+        step(t('mx.sec.deriving'));
+        key = await sdk.deriveRecoveryKeyFromPassphrase(raw, info.passphrase.salt, info.passphrase.iterations, info.passphrase.bits);
+      }
+      if (!(await client.secretStorage.checkKey(key, info))) throw new Error(t('mx.sec.wrongKey'));
+      ssKey = [keyId, key];
+
+      step(t('mx.sec.verifying'));
+      await crypto.bootstrapCrossSigning({}); // the cross-signing keys come from secret storage
+      try { await crypto.crossSignDevice(client.getDeviceId()); } catch { /* signed already */ }
+
+      step(t('mx.sec.restoring'));
+      await crypto.loadSessionBackupPrivateKeyFromSecretStorage();
+      await crypto.checkKeyBackupAndEnable();
+      const result = await crypto.restoreKeyBackup({
+        progressCallback: (p) => {
+          if (p.stage === 'load_keys' && p.total) step(t('mx.sec.restoringN', { n: p.successes + p.failures, total: p.total }));
+        },
+      });
+      secInput.value = '';
+      step(t('mx.sec.done', { n: result?.imported ?? 0, total: result?.total ?? 0 }), 'ok');
+      ctx.log('ok', `matrix: ${t('mx.sec.done', { n: result?.imported ?? 0, total: result?.total ?? 0 })}`);
+    } catch (err) {
+      console.error('Matrix recovery', err);
+      step(`${t('mx.sec.failed')}: ${err.data?.error ?? err.message}`, 'err');
+    } finally {
+      ssKey = null; // used for these steps only
+      secGo.disabled = false;
+      refreshTrust();
+      renderTimeline(false);
+    }
   }
 
   const joinedRooms = () => client.getRooms()

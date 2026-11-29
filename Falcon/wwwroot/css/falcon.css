@@ -1094,6 +1094,15 @@ dialog.img-viewer::backdrop { background: rgb(0 0 0 / .7); }
 .mx-secret { -webkit-text-security: disc; text-security: disc; }   /* the Matrix password: hidden, but no "password" for password managers */
 .mx-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .mx-me { font-size: .85em; overflow-wrap: anywhere; }
+.mx-top-actions { display: flex; gap: 6px; flex: none; }
+.mx-top-actions .btn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+.mx-security { margin-bottom: 8px; }
+.mx-sec-status { display: flex; flex-direction: column; gap: 2px; font-size: .9em; }
+.mx-sec-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.mx-sec-row input { flex: 1 1 18em; margin: 0; }
+.mx-sec-progress { margin: 0; min-height: 1.2em; }
+.mx-trust { border: 1px solid var(--warn); padding: 4px 8px; margin-bottom: 6px; font-size: .85em; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.mx-trust[hidden] { display: none; }
 .mx-layout { flex: 1; display: grid; grid-template-columns: minmax(160px, 240px) 1fr; gap: 12px; min-height: 0; }
 .mx-rooms { overflow-y: auto; border-right: 1px solid var(--border); padding-right: 8px; display: flex; flex-direction: column; gap: 2px; }
 .mx-room { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; background: none; border: 1px solid transparent;
