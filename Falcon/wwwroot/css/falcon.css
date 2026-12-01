@@ -1212,3 +1212,5 @@ dialog.img-viewer::backdrop { background: rgb(0 0 0 / .7); }
 .mx-admin .server-row input { flex: 1; min-width: 12em; }
 .mx-route { display: flex; flex-direction: column; gap: 2px; font-size: .85em; margin: 0; overflow-wrap: anywhere; }
 .mx-admin-buttons { display: flex; gap: 8px; }
+.mx-admin-buttons { flex-wrap: wrap; }
+.mx-admin-buttons input { flex: 1; min-width: 10em; }

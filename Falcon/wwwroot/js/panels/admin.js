@@ -158,10 +158,15 @@ export async function mount(view, ctx) {
   const mxTorBtn = h('button', { class: 'btn btn-ghost set-switch', type: 'button', onclick: () => { mxDraft.tor = !mxDraft.tor; renderMatrix(); } });
   const mxRoute = h('p', { class: 'muted mx-route' });
   const mxNote = h('p', { class: 'muted', 'aria-live': 'polite' });
+  // Saving asks for this admin's own Falcon password again (these settings decide where every
+  // user's Matrix sign-in goes): an open or stolen admin session alone cannot change them.
+  const mxPass = h('input', {
+    type: 'password', autocomplete: 'current-password', placeholder: t('admin.mx.password'), 'aria-label': t('admin.mx.password'),
+  });
   const mxSave = h('button', { class: 'btn btn-primary', type: 'submit' }, t('admin.mx.save'));
   const mxCheck = h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => checkMatrix() }, t('admin.mx.check'));
   const mxHelp = h('div', { class: 'dash-help', hidden: true },
-    ['help1', 'help2', 'help3'].map((k) => h('p', { class: 'muted' }, t(`admin.mx.${k}`))));
+    ['help1', 'help2', 'help3', 'help4'].map((k) => h('p', { class: 'muted' }, t(`admin.mx.${k}`))));
   const mxHelpBtn = h('button', {
     class: 'dash-help-btn', type: 'button', 'aria-expanded': 'false', title: t('set.help'), 'aria-label': t('set.help'),
     onclick: () => { mxHelp.hidden = !mxHelp.hidden; mxHelpBtn.setAttribute('aria-expanded', String(!mxHelp.hidden)); },
@@ -210,6 +215,7 @@ export async function mount(view, ctx) {
   mxHome.addEventListener('input', renderMatrix);
 
   async function saveMatrix() {
+    if (!mxPass.value) { mxNoteSay(t('admin.mx.needPassword'), 'warn'); mxPass.focus(); return; }
     mxSave.disabled = true;
     try {
       mx = await ctx.api('/api/admin/matrix', {
@@ -219,8 +225,10 @@ export async function mount(view, ctx) {
           serverName: mxName.value.trim(),
           allowOtherServers: mxDraft.others,
           proxy: mxDraft.tor ? (mxProxy.value.trim() || mx.localTor) : '',
+          password: mxPass.value,
         },
       });
+      mxPass.value = '';
       fillMatrix();
       mxNoteSay(t('admin.mx.saved'), 'ok');
       ctx.log('ok', 'admin: matrix settings saved');
@@ -256,7 +264,7 @@ export async function mount(view, ctx) {
       h('div', { class: 'server-row' }, h('span', null, t('admin.mx.others')), mxOthersBtn),
       h('div', { class: 'server-row' }, h('span', null, t('admin.mx.tor')), mxTorBtn, mxProxy),
       mxRoute,
-      h('div', { class: 'mx-admin-buttons' }, mxSave, mxCheck),
+      h('div', { class: 'mx-admin-buttons' }, mxPass, mxSave, mxCheck),
       mxNote));
   matrixPanel.hidden = true;
   // 404 = the MATRIX section is off on this server: no panel.

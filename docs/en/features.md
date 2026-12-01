@@ -174,7 +174,11 @@ Matrix server's address and name, whether signing in on other servers is allowed
 Tor" with Tor's address (`socks5://127.0.0.1:9050`). A line below says in words what goes directly
 and what through Tor; CHECK tries the own server and Tor. Changes apply at once (no restart) and
 are kept in `matrix-settings.json` in the data folder; empty fields use the settings file's values
-([configuration](configuration.md#matrix)).
+([configuration](configuration.md#matrix)). These settings decide where everyone's Matrix sign-in
+goes, so: saving asks for the admin's own Falcon password again (wrong ones count towards the
+login lock); Tor may only be on this machine (`127.0.0.1` / `localhost` / `::1`); `http://` is
+accepted only for this machine, the home network or an `.onion` (anything else must be
+`https://`); every change goes to the server log with who made it and from which address.
 
 ## Dashboard
 

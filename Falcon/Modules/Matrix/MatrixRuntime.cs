@@ -75,12 +75,28 @@ public sealed class MatrixRuntime : IDisposable
     /// <summary>Applies and stores an admin's change. Returns an error text, or null when done.</summary>
     public string? Save(Saved wanted)
     {
-        if (wanted.Homeserver is { Length: > 0 } home &&
-            (!Uri.TryCreate(home, UriKind.Absolute, out var url) || (url.Scheme != Uri.UriSchemeHttp && url.Scheme != Uri.UriSchemeHttps)))
-            return "BadHomeserver";
-        if (wanted.Proxy is { Length: > 0 } proxy &&
-            (!Uri.TryCreate(proxy, UriKind.Absolute, out var p) || p.Scheme is not ("socks5" or "socks5h" or "socks4" or "socks4a" or "http")))
-            return "BadProxy";
+        if (wanted.Homeserver is { Length: > 0 } home)
+        {
+            if (!Uri.TryCreate(home.Trim(), UriKind.Absolute, out var url) || (url.Scheme != Uri.UriSchemeHttp && url.Scheme != Uri.UriSchemeHttps) ||
+                !string.IsNullOrEmpty(url.UserInfo) || !string.IsNullOrEmpty(url.Query) || !string.IsNullOrEmpty(url.Fragment))
+                return "BadHomeserver";
+            // Plain http only where nothing crosses the internet unencrypted: this machine, the home
+            // network, or an .onion (Tor encrypts that itself). Anywhere else Matrix passwords and
+            // access tokens would travel in clear text - https only.
+            if (url.Scheme == Uri.UriSchemeHttp && !OnThisNetwork(url.AbsoluteUri) &&
+                !url.Host.EndsWith(".onion", StringComparison.OrdinalIgnoreCase))
+                return "HomeserverNeedsHttps";
+        }
+        if (wanted.Proxy is { Length: > 0 } proxy)
+        {
+            if (!Uri.TryCreate(proxy.Trim(), UriKind.Absolute, out var p) || p.Scheme is not ("socks5" or "socks5h" or "socks4" or "socks4a" or "http") ||
+                !string.IsNullOrEmpty(p.UserInfo))
+                return "BadProxy";
+            // Tor runs on this machine. A proxy elsewhere would see every Matrix request - for an
+            // .onion homeserver (plain http inside Tor) even the access tokens - so it is refused.
+            if (!p.IsLoopback && !p.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+                return "ProxyNotLocal";
+        }
         if (wanted.ServerName is { Length: > 0 } name && (name.Length > 255 || name.Any(c => char.IsWhiteSpace(c) || c is '@' or '/')))
             return "BadServerName";
 
@@ -96,8 +112,9 @@ public sealed class MatrixRuntime : IDisposable
             var temp = _file + ".tmp";
             File.WriteAllText(temp, JsonSerializer.Serialize(_saved, JsonSerializerOptions.Web));
             File.Move(temp, _file, overwrite: true);
-            // Requests still running on the old clients (a /sync waits up to 30 s) finish first.
-            _ = Task.Delay(TimeSpan.FromMinutes(6)).ContinueWith(_ => { old.Own.Dispose(); old.External.Dispose(); },
+            // Requests still running on the old clients finish first (a /sync waits up to 30 s, but
+            // a 100 MB upload over Tor can take many minutes).
+            _ = Task.Delay(TimeSpan.FromMinutes(30)).ContinueWith(_ => { old.Own.Dispose(); old.External.Dispose(); },
                 TaskScheduler.Default);
         }
         _logger.LogInformation("Matrix settings changed: homeserver {Home}, proxy {Proxy}, other servers {Others}",

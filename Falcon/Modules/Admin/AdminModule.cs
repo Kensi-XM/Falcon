@@ -19,7 +19,7 @@ public record SetModulesRequest(string[]? Modules);
 public record SetPasswordRequest(string Password);
 public record ServerSettingsDto(bool PushEnabled, int PushDevices);
 public record SetServerRequest(bool? PushEnabled);
-public record SetMatrixRequest(string? Homeserver, string? ServerName, bool? AllowOtherServers, string? Proxy);
+public record SetMatrixRequest(string? Homeserver, string? ServerName, bool? AllowOtherServers, string? Proxy, string? Password);
 
 /// <summary>
 /// User management. There is no public sign-up - only the admin creates accounts.
@@ -164,12 +164,31 @@ public sealed class AdminModule : IFalconModule
         // PUT /api/admin/matrix { homeserver, serverName, allowOtherServers, proxy } - applied at
         // once. Empty homeserver / serverName and a missing proxy = the settings file's value;
         // proxy "" = no proxy on purpose.
-        api.MapPut("/matrix", (SetMatrixRequest req, IServiceProvider services, ClaimsPrincipal me, ILogger<AdminModule> logger) =>
+        // These settings decide where every user's Matrix password and access token go, so saving
+        // asks for the admin's own password again (like sudo): an admin session left open or
+        // stolen is not enough to send everyone's Matrix sign-ins elsewhere. Wrong passwords
+        // count towards the same lock as the login page (LoginGuard).
+        api.MapPut("/matrix", async (SetMatrixRequest req, IServiceProvider services, HttpContext http,
+            UserManager<FalconUser> users, LoginGuard guard, ILogger<AdminModule> logger) =>
         {
             if (services.GetService<MatrixRuntime>() is not { } matrix) return Results.NotFound();
+            var user = await users.GetUserAsync(http.User);
+            if (user is null) return Results.Unauthorized();
+            var name = user.UserName ?? "";
+            var ip = http.Connection.RemoteIpAddress?.ToString() ?? "?";
+            if (guard.IsLocked(http.Request, name))
+                return ApiErrors.Problem("LockedOut", "Too many attempts. Temporarily locked.", StatusCodes.Status423Locked);
+            if (string.IsNullOrEmpty(req.Password) || !await users.CheckPasswordAsync(user, req.Password))
+            {
+                guard.Failed(http.Request, name);
+                logger.LogWarning("Matrix settings: wrong password for {User} from {Ip}", name, ip);
+                return ApiErrors.Problem("WrongPassword", "Wrong password", StatusCodes.Status403Forbidden);
+            }
+
             var error = matrix.Save(new MatrixRuntime.Saved(req.Homeserver, req.ServerName, req.AllowOtherServers, req.Proxy));
             if (error is not null) return ApiErrors.Problem(error, error, 400);
-            logger.LogInformation("Matrix settings changed by {User}", me.Identity?.Name);
+            logger.LogWarning("Matrix settings changed by {User} from {Ip}: homeserver {Home}, proxy {Proxy}, other servers {Others}",
+                name, ip, matrix.Current.Homeserver, matrix.OverTor ? matrix.Current.Proxy : "none", matrix.Current.AllowOtherServers);
             return Results.Ok(MatrixDto(matrix));
         });
 
