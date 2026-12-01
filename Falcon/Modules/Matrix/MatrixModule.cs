@@ -33,21 +33,6 @@ public sealed class MatrixOptions
 
     /// <summary>Tor's SOCKS port on this machine (the system Tor service).</summary>
     public const string LocalTor = "socks5://127.0.0.1:9050";
-
-    /// <summary>
-    /// The proxy actually used: Matrix:Proxy, or Tor when the Homeserver is a .onion address (an
-    /// onion can only be reached through Tor - and then nothing of MATRIX goes out directly).
-    /// The name of the target goes to the proxy unresolved (SOCKS5 with a domain name), so DNS
-    /// lookups do not leave through the local network either.
-    /// </summary>
-    public static string? EffectiveProxy(IConfiguration configuration)
-    {
-        if (configuration[$"{Section}:Proxy"] is { Length: > 0 } proxy && !string.IsNullOrWhiteSpace(proxy)) return proxy.Trim();
-        return Uri.TryCreate(configuration[$"{Section}:Homeserver"], UriKind.Absolute, out var home) &&
-               home.Host.EndsWith(".onion", StringComparison.OrdinalIgnoreCase)
-            ? LocalTor
-            : null;
-    }
 }
 
 /// <summary>
@@ -70,111 +55,30 @@ public sealed class MatrixModule : IFalconModule
     public void AddServices(IServiceCollection services, IConfiguration configuration)
     {
         services.Configure<MatrixOptions>(configuration.GetSection(MatrixOptions.Section));
-        var proxyUrl = MatrixOptions.EffectiveProxy(configuration);
-        // BypassProxyOnLocal false + no bypass list: with a proxy set, everything goes through it.
-        var proxy = proxyUrl is null ? null : new WebProxy(proxyUrl) { BypassProxyOnLocal = false };
-        // This Falcon's own homeserver: through the proxy too - unless it is on this machine or in
-        // the home network (127.0.0.1:8008 on the board): that never leaves the house, and Tor
-        // could not reach it anyway. Other servers (matrix.org...) always go through the proxy.
-        var ownProxy = proxy is not null && !OnThisNetwork(configuration[$"{MatrixOptions.Section}:Homeserver"]) ? proxy : null;
-        services.AddHttpClient(nameof(MatrixModule), c => c.Timeout = TimeSpan.FromMinutes(5)) // /sync waits up to 30 s
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-            {
-                AllowAutoRedirect = false, // a redirect would be the browser's business, not Falcon's
-                UseCookies = false,
-                AutomaticDecompression = DecompressionMethods.None, // bytes pass through as they are
-                Proxy = ownProxy,
-                UseProxy = ownProxy is not null,
-            });
-        // Other homeservers (named at sign-in): the same, but it connects only to public addresses -
-        // checked on every connection, after DNS, so a name that points (or later re-points) at
-        // 127.0.0.1, the LAN or the board's own services is refused (no way into the home network).
-        // With Matrix:Proxy (Tor) the proxy makes the connections; Tor itself refuses private addresses.
-        services.AddHttpClient(ExternalClient, c => c.Timeout = TimeSpan.FromMinutes(5))
-            .ConfigurePrimaryHttpMessageHandler(() => proxy is not null
-                ? new SocketsHttpHandler
-                {
-                    AllowAutoRedirect = false,
-                    UseCookies = false,
-                    AutomaticDecompression = DecompressionMethods.None,
-                    Proxy = proxy,
-                    UseProxy = true,
-                }
-                : new SocketsHttpHandler
-                {
-                    AllowAutoRedirect = false,
-                    UseCookies = false,
-                    UseProxy = false,
-                    AutomaticDecompression = DecompressionMethods.None,
-                    ConnectCallback = ConnectPublicOnlyAsync,
-                });
+        // The settings in effect and the HTTP clients (rebuilt when an admin changes them).
+        services.AddSingleton<MatrixRuntime>();
         services.AddSingleton<HomeserverDirectory>();
-    }
-
-    internal const string ExternalClient = nameof(MatrixModule) + ".External";
-
-    /// <summary>The homeserver address is this machine or the home network (localhost, 127.x, 192.168.x...).</summary>
-    private static bool OnThisNetwork(string? homeserver)
-    {
-        var url = string.IsNullOrWhiteSpace(homeserver) ? new MatrixOptions().Homeserver : homeserver;
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var home)) return false;
-        if (home.IsLoopback || home.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)) return true;
-        return IPAddress.TryParse(home.Host.Trim('[', ']'), out var ip) && !HomeserverDirectory.IsPublic(ip);
-    }
-
-    private static async ValueTask<Stream> ConnectPublicOnlyAsync(SocketsHttpConnectionContext context, CancellationToken token)
-    {
-        var addresses = (await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, token))
-            .Where(HomeserverDirectory.IsPublic)
-            // IPv4 first: many homes have no working IPv6, and a dead IPv6 route only times out.
-            .OrderBy(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ? 0 : 1)
-            .ToList();
-        if (addresses.Count == 0) throw new HttpRequestException($"{context.DnsEndPoint.Host}: not a public address");
-
-        Exception? last = null;
-        foreach (var address in addresses)
-        {
-            var socket = new System.Net.Sockets.Socket(address.AddressFamily, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp) { NoDelay = true };
-            try
-            {
-                using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
-                attempt.CancelAfter(TimeSpan.FromSeconds(5)); // then the next address
-                await socket.ConnectAsync(new IPEndPoint(address, context.DnsEndPoint.Port), attempt.Token);
-                return new System.Net.Sockets.NetworkStream(socket, ownsSocket: true);
-            }
-            catch (Exception ex) when (!token.IsCancellationRequested)
-            {
-                socket.Dispose();
-                last = ex;
-            }
-            catch
-            {
-                socket.Dispose();
-                throw;
-            }
-        }
-        throw new HttpRequestException($"{context.DnsEndPoint.Host}: no address answers ({last?.Message})", last);
     }
 
     public void MapEndpoints(RouteGroupBuilder api)
     {
         // GET /api/matrix/config -> where the page's Matrix client talks to (always through Falcon).
-        api.MapGet("/config", (IOptions<MatrixOptions> options) => new
+        api.MapGet("/config", (MatrixRuntime matrix) => new
         {
-            baseUrl = "/api/matrix/hs", serverName = options.Value.ServerName, maxUploadMB = options.Value.MaxUploadMB,
-            otherServers = options.Value.AllowOtherServers,
+            baseUrl = "/api/matrix/hs", serverName = matrix.Current.ServerName, maxUploadMB = matrix.Current.MaxUploadMB,
+            otherServers = matrix.Current.AllowOtherServers,
         });
 
         // GET /api/matrix/discover?server=matrix.org -> { baseUrl, serverName }: where the page's
         // client talks to for that server (this server's own homeserver, or /api/matrix/ext/...).
-        api.MapGet("/discover", async (string? server, IOptions<MatrixOptions> options, HomeserverDirectory directory,
+        api.MapGet("/discover", async (string? server, MatrixRuntime matrix, HomeserverDirectory directory,
             CancellationToken token) =>
         {
-            var own = options.Value.ServerName;
+            var own = matrix.Current.ServerName;
             var name = (server ?? "").Trim().ToLowerInvariant();
             if (name.Length == 0 || string.Equals(name, own, StringComparison.OrdinalIgnoreCase))
                 return Results.Ok(new { baseUrl = "/api/matrix/hs", serverName = own });
-            if (!options.Value.AllowOtherServers)
+            if (!matrix.Current.AllowOtherServers)
                 return Results.Json(new { errcode = "M_FORBIDDEN", error = "Only this server's own Matrix server is allowed here" }, statusCode: 403);
             if (!directory.ValidName(name))
                 return Results.Json(new { errcode = "M_INVALID_PARAM", error = "Not a server name" }, statusCode: 400);
@@ -253,16 +157,16 @@ public sealed class MatrixModule : IFalconModule
     private static readonly string[] InlineMedia = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif",
         "audio/", "video/", "text/plain"];
 
-    private static Task ProxyAsync(HttpContext http, IHttpClientFactory clients, IOptions<MatrixOptions> options,
+    private static Task ProxyAsync(HttpContext http, MatrixRuntime matrix,
         ILoggerFactory loggers) =>
-        ForwardAsync(http, Prefix, new Uri(options.Value.Homeserver.TrimEnd('/') + "/"),
-            clients.CreateClient(nameof(MatrixModule)), options.Value, loggers);
+        ForwardAsync(http, Prefix, new Uri(matrix.Current.Homeserver.TrimEnd('/') + "/"),
+            matrix.Own, matrix.Current, loggers);
 
-    private static async Task ExternalProxyAsync(HttpContext http, string server, IHttpClientFactory clients,
-        IOptions<MatrixOptions> options, HomeserverDirectory directory, ILoggerFactory loggers)
+    private static async Task ExternalProxyAsync(HttpContext http, string server,
+        MatrixRuntime matrix, HomeserverDirectory directory, ILoggerFactory loggers)
     {
         var name = server.ToLowerInvariant();
-        if (!options.Value.AllowOtherServers || !directory.ValidName(name))
+        if (!matrix.Current.AllowOtherServers || !directory.ValidName(name))
         {
             await Error(http, StatusCodes.Status403Forbidden, "M_FORBIDDEN", "Not passed on by Falcon");
             return;
@@ -273,7 +177,7 @@ public sealed class MatrixModule : IFalconModule
             await Error(http, StatusCodes.Status502BadGateway, "M_UNKNOWN", $"No Matrix server found at {name}");
             return;
         }
-        await ForwardAsync(http, $"/api/matrix/ext/{server}/", home, clients.CreateClient(ExternalClient), options.Value, loggers);
+        await ForwardAsync(http, $"/api/matrix/ext/{server}/", home, matrix.External, matrix.Current, loggers);
     }
 
     private static async Task ForwardAsync(HttpContext http, string prefix, Uri home, HttpClient client,

@@ -1185,3 +1185,30 @@ dialog.img-viewer::backdrop { background: rgb(0 0 0 / .7); }
 .mx-set-title { display: flex; align-items: center; gap: 8px; }
 .mx-set-title .dash-help-btn { font-size: 1em; letter-spacing: 0; }
 .mx-compose .chat-compose-ctx { margin-bottom: 6px; }
+
+/* MATRIX: new room, room head tools, invite row, reactions */
+.mx-side-head { display: flex; align-items: center; justify-content: space-between; }
+.mx-new-btn { font-size: 1.3em; line-height: 1; padding: 0 6px; }
+.mx-new { display: flex; flex-direction: column; gap: 6px; padding: 4px 12px 10px; border-bottom: 1px solid var(--border); }
+.mx-new[hidden], .mx-invite-row[hidden] { display: none; }
+.mx-new-check { display: flex; align-items: center; gap: 6px; font-size: .85em; }
+.mx-new-hint { font-size: .75em; margin: 0; }
+.mx-new-row { display: flex; gap: 6px; }
+.mx-head-tools { margin-left: auto; display: flex; gap: 6px; flex-shrink: 0; font-size: .8em; }
+.mx-invite-row { display: flex; gap: 6px; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--border); }
+.mx-invite-row input { flex: 1; min-width: 0; }
+.mx-reactions { display: flex; flex-wrap: wrap; gap: 4px; margin: 3px 0 1px; }
+.mx-reaction { background: none; border: 1px solid var(--border); color: var(--font-color); font: inherit; font-size: .85em; padding: 0 7px; cursor: pointer; }
+.mx-reaction:hover { border-color: var(--accent); }
+.mx-reaction.mine { border-color: var(--accent); color: var(--accent); }
+.msg-act.mx-react-pick { padding: 1px 6px; font-size: 1.05em; }
+.mx-msg .msg-reply { cursor: pointer; }
+
+/* USERS -> MATRIX: where MATRIX traffic goes */
+.panel[hidden] { display: none; }
+.mx-admin { display: flex; flex-direction: column; gap: 8px; }
+.mx-admin-head { display: flex; align-items: center; gap: 8px; }
+.mx-admin-row { display: flex; flex-direction: column; gap: 2px; font-size: .9em; }
+.mx-admin .server-row input { flex: 1; min-width: 12em; }
+.mx-route { display: flex; flex-direction: column; gap: 2px; font-size: .85em; margin: 0; overflow-wrap: anywhere; }
+.mx-admin-buttons { display: flex; gap: 8px; }

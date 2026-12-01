@@ -36,14 +36,15 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const room = event.notification.data?.room;
+  const matrixRoom = event.notification.data?.matrixRoom; // a MATRIX message (panels/matrix.js)
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const client = windows.find((c) => c.focused) ?? windows[0];
     if (client) {
       await client.focus();
-      client.postMessage({ type: 'falcon-open-room', room });
+      client.postMessage(matrixRoom ? { type: 'falcon-open-matrix', room: matrixRoom } : { type: 'falcon-open-room', room });
     } else {
-      await self.clients.openWindow('/#/chat');
+      await self.clients.openWindow(matrixRoom ? '/#/matrix' : '/#/chat');
     }
   })());
 });

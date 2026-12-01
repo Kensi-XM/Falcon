@@ -5,6 +5,7 @@ using Falcon.Infrastructure.Auth;
 using Falcon.Infrastructure.Modules;
 using Falcon.Infrastructure.Storage;
 using Falcon.Modules.Chat;
+using Falcon.Modules.Matrix;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
@@ -18,6 +19,7 @@ public record SetModulesRequest(string[]? Modules);
 public record SetPasswordRequest(string Password);
 public record ServerSettingsDto(bool PushEnabled, int PushDevices);
 public record SetServerRequest(bool? PushEnabled);
+public record SetMatrixRequest(string? Homeserver, string? ServerName, bool? AllowOtherServers, string? Proxy);
 
 /// <summary>
 /// User management. There is no public sign-up - only the admin creates accounts.
@@ -152,7 +154,65 @@ public sealed class AdminModule : IFalconModule
             }
             return new ServerSettingsDto(settings.PushEnabled, await db.PushSubscriptions.CountAsync());
         });
+
+        // ---------- SERVER -> MATRIX (MatrixRuntime.cs; only when the MATRIX section is on) ----------
+
+        // GET /api/admin/matrix -> the values in effect, what an admin changed, and the defaults.
+        api.MapGet("/matrix", (IServiceProvider services) =>
+            services.GetService<MatrixRuntime>() is { } matrix ? Results.Ok(MatrixDto(matrix)) : Results.NotFound());
+
+        // PUT /api/admin/matrix { homeserver, serverName, allowOtherServers, proxy } - applied at
+        // once. Empty homeserver / serverName and a missing proxy = the settings file's value;
+        // proxy "" = no proxy on purpose.
+        api.MapPut("/matrix", (SetMatrixRequest req, IServiceProvider services, ClaimsPrincipal me, ILogger<AdminModule> logger) =>
+        {
+            if (services.GetService<MatrixRuntime>() is not { } matrix) return Results.NotFound();
+            var error = matrix.Save(new MatrixRuntime.Saved(req.Homeserver, req.ServerName, req.AllowOtherServers, req.Proxy));
+            if (error is not null) return ApiErrors.Problem(error, error, 400);
+            logger.LogInformation("Matrix settings changed by {User}", me.Identity?.Name);
+            return Results.Ok(MatrixDto(matrix));
+        });
+
+        // POST /api/admin/matrix/check -> does the own homeserver answer, and the proxy (Tor)?
+        api.MapPost("/matrix/check", async (IServiceProvider services, CancellationToken token) =>
+        {
+            if (services.GetService<MatrixRuntime>() is not { } matrix) return Results.NotFound();
+            string homeserver;
+            var started = DateTime.UtcNow;
+            try
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                timeout.CancelAfter(TimeSpan.FromSeconds(matrix.OwnDirect ? 10 : 60));
+                var url = new Uri(new Uri(matrix.Current.Homeserver.TrimEnd('/') + "/"), "_matrix/client/versions");
+                using var res = await matrix.Own.GetAsync(url, timeout.Token);
+                homeserver = res.IsSuccessStatusCode ? "ok" : $"HTTP {(int)res.StatusCode}";
+            }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+            {
+                homeserver = ex is OperationCanceledException ? "timeout" : ex.Message;
+            }
+            var ms = (int)(DateTime.UtcNow - started).TotalMilliseconds;
+            return Results.Ok(new { homeserver, homeserverMs = ms, proxy = await matrix.CheckProxyAsync(token) });
+        });
     }
+
+    private static object MatrixDto(MatrixRuntime matrix) => new
+    {
+        homeserver = matrix.Current.Homeserver,
+        serverName = matrix.Current.ServerName,
+        allowOtherServers = matrix.Current.AllowOtherServers,
+        proxy = matrix.Current.Proxy,           // in effect ("" = none)
+        ownDirect = matrix.OwnDirect,            // the own homeserver is reached without the proxy
+        overrides = matrix.Overrides,            // what was changed here (null = the settings file's)
+        defaults = new
+        {
+            homeserver = matrix.Defaults.Homeserver,
+            serverName = matrix.Defaults.ServerName,
+            allowOtherServers = matrix.Defaults.AllowOtherServers,
+            proxy = matrix.Defaults.Proxy,
+        },
+        localTor = MatrixOptions.LocalTor,
+    };
 
     /// <summary>Syncs the user's claims with the checked boxes.</summary>
     private static Task SetModules(UserManager<FalconUser> users, FalconUser user, IEnumerable<string> wanted) =>

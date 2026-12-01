@@ -115,9 +115,18 @@ may use it ([configuration](configuration.md#matrix)).
 - **Layout** like Discord: rooms on the left (🔒 = encrypted, last message, unread count) with
   your user bar and ⚙ at their foot, the room on the right. On a phone: one screen at a time.
 - **Rooms**: invites (tap to join), messages, older messages, sending.
-- **Tap a message**: EDIT (your own text; ↑ in an empty input edits the last one), COPY,
-  DELETE (your own, or anyone's if your power level in the room allows it; asks again).
-  Edited messages show "(edited)", deleted ones "message deleted" - the same in Element.
+- **New room or direct chat**: `+` next to ROOMS - a name and people to invite
+  (`@name:server`); no name and one person = a direct chat (Element lists it as one).
+  Encrypted by default (cannot be switched off later). In a room: INVITE and LEAVE in its head.
+- **Tap a message**: REPLY (the next message, file or voice message answers it: "↳ <who> text"
+  above it, tapping that jumps there), REACT (👍 ❤️ 😂 …; reactions show under the message as
+  "👍 2", tapping one adds or takes back yours), EDIT (your own text; ↑ in an empty input edits
+  the last one), COPY, DELETE (your own, or anyone's if your power level in the room allows it;
+  asks again). Edited messages show "(edited)", deleted ones "message deleted" - the same in Element.
+- **Notifications**: new messages of others make the same sound and system notification as CHAT
+  (its ⚙ settings), also while another section is open - MATRIX keeps running once it was opened.
+  Clicking a notification opens that room. Only while Falcon is open: Falcon's server cannot
+  read encrypted Matrix messages, so there is no push for them.
 - **Encryption** happens in the browser with Matrix's own crypto (Rust, WebAssembly): Falcon and
   the homeserver only pass encrypted messages on.
 - **⚙ → SECURITY**: enter the account's recovery key (or security phrase) once per browser. The
@@ -135,8 +144,13 @@ may use it ([configuration](configuration.md#matrix)).
   ffmpeg, as for chat voice messages; nothing is kept). Without ffmpeg it goes as recorded.
 - Works the same at home and over Falcon's `.onion`: Falcon passes the requests on to the
   homeserver, which needs no public address. The first visit over Tor loads ~3 MB (the crypto).
+- **Matrix traffic through Tor** (USERS → MATRIX): the browser only ever talks to Falcon. Falcon
+  reaches its own Matrix server on the same machine or in the home network directly - that never
+  leaves the house; with "Through Tor" on, everything else (matrix.org, a friend's server, an
+  `.onion`) goes through Tor, DNS lookups included. A Matrix server given as `.onion` is always
+  reached through Tor.
 
-Coming next: replies, reactions, notifications, creating rooms and invites, calls.
+Coming next: calls.
 
 ## Users (admins)
 
@@ -154,6 +168,13 @@ the data folder.
   or Apple and forgets every device subscription; open Falcon pages still play sounds and show
   notifications (chat settings then say "push is switched off on the server"). On again:
   devices with system notifications on subscribe anew on their next visit.
+
+**MATRIX** (on the same page, when the MATRIX section is on): where MATRIX traffic goes - the own
+Matrix server's address and name, whether signing in on other servers is allowed, and "Through
+Tor" with Tor's address (`socks5://127.0.0.1:9050`). A line below says in words what goes directly
+and what through Tor; CHECK tries the own server and Tor. Changes apply at once (no restart) and
+are kept in `matrix-settings.json` in the data folder; empty fields use the settings file's values
+([configuration](configuration.md#matrix)).
 
 ## Dashboard
 

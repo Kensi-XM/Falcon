@@ -13,11 +13,21 @@ namespace Falcon.Modules.Matrix;
 /// https only, public addresses only (the connection itself is checked too, see MatrixModule).
 /// Found servers are remembered for an hour, missing ones for two minutes.
 /// </summary>
-public sealed partial class HomeserverDirectory(IHttpClientFactory clients, IConfiguration configuration,
-    ILogger<HomeserverDirectory> logger)
+public sealed partial class HomeserverDirectory
 {
-    /// <summary>MATRIX goes through Tor (Matrix:Proxy or a .onion Homeserver): .onion servers may be named too.</summary>
-    private readonly bool _overTor = MatrixOptions.EffectiveProxy(configuration) is not null;
+    private readonly MatrixRuntime _matrix;
+    private readonly ILogger<HomeserverDirectory> _logger;
+
+    public HomeserverDirectory(MatrixRuntime matrix, ILogger<HomeserverDirectory> logger)
+    {
+        _matrix = matrix;
+        _logger = logger;
+        // Other settings (another proxy, Tor on / off): what was found before may not hold any more.
+        matrix.Changed += () => _known.Clear();
+    }
+
+    /// <summary>MATRIX goes through Tor (a proxy, or a .onion Homeserver): .onion servers may be named too.</summary>
+    private bool OverTor => _matrix.OverTor;
 
     // A v3 onion address: 56 base32 characters.
     [GeneratedRegex(@"^[a-z2-7]{56}\.onion$")]
@@ -34,7 +44,7 @@ public sealed partial class HomeserverDirectory(IHttpClientFactory clients, ICon
     [GeneratedRegex(@"^(?=.{4,253}(:|$))[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(?::\d{1,5})?$")]
     private static partial Regex NamePattern();
 
-    public bool ValidName(string name) => (_overTor && IsOnion(name)) || PublicName(name);
+    public bool ValidName(string name) => (OverTor && IsOnion(name)) || PublicName(name);
 
     private static bool PublicName(string name) =>
         NamePattern().IsMatch(name) && !name.EndsWith(".local", StringComparison.Ordinal) &&
@@ -51,9 +61,9 @@ public sealed partial class HomeserverDirectory(IHttpClientFactory clients, ICon
         Uri? home = null;
         try
         {
-            var client = clients.CreateClient(MatrixModule.ExternalClient);
+            var client = _matrix.External;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(_overTor ? 60 : 15)); // a Tor circuit takes a while
+            timeout.CancelAfter(TimeSpan.FromSeconds(OverTor ? 60 : 15)); // a Tor circuit takes a while
 
             // An onion is reached over plain http: Tor itself encrypts and authenticates it.
             var onion = IsOnion(name);
@@ -73,7 +83,7 @@ public sealed partial class HomeserverDirectory(IHttpClientFactory clients, ICon
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or UriFormatException)
         {
             if (token.IsCancellationRequested) throw;
-            logger.LogInformation("Matrix server {Name} not found: {Message}", name, ex.Message);
+            _logger.LogInformation("Matrix server {Name} not found: {Message}", name, ex.Message);
         }
         _known[name] = (home, DateTime.UtcNow);
         return home;

@@ -15,6 +15,7 @@ import { audioCard } from '../audio-card.js';
 import * as player from '../player.js';
 import { voiceSupport, voicePrefs, startRecording, fmtDuration, MAX_MS } from '../voice.js';
 import { sendFile, mediaUrl, saveMedia, safeType } from '../matrix-media.js';
+import * as notify from '../notify.js';
 
 const sessionKey = (falconUser) => `falcon.matrix.session.${falconUser}`;
 
@@ -68,6 +69,56 @@ async function deleteCryptoStores(prefix) {
     const req = indexedDB.deleteDatabase(name);
     req.onsuccess = req.onerror = req.onblocked = () => resolve();
   })));
+}
+
+// ---------- the client outlives the section ----------
+// Once MATRIX was opened, its client keeps syncing while other sections are shown (until the
+// page closes or SIGN OUT), so new messages still make a sound / a notification. Coming back
+// reuses it: no new sync, no crypto start-up again.
+let live = null;        // { client, sdk, key, cryptoError, ready }
+let ssKey = null;       // the secret storage key while SECURITY uses it (never kept)
+let lookingRoom = null; // the room on screen (section mounted), for "don't notify what I'm reading"
+let openHook = null;    // the mounted section's openRoom
+let pendingRoom = null; // a notification was clicked before the section was there
+
+notify.onOpenMatrix((id) => {
+  if (openHook) openHook(id);
+  else { pendingRoom = id; location.hash = '#/matrix'; }
+});
+
+/** Sound / system notification for live messages of others (also while another section is shown). */
+function watchForNotifications(entry, s) {
+  const { client } = entry;
+  const started = Date.now();
+  const done = new Set();
+  const consider = (ev, room) => {
+    if (!entry.ready || !room || ev.getTs() < started - 5000 || done.has(ev.getId())) return;
+    if (ev.getSender() === client.getUserId() || ev.isRedacted()) return;
+    if (ev.isEncrypted() && !ev.getClearContent()) return; // the Decrypted event comes later
+    if (ev.getType() !== 'm.room.message' || ev.getRelation?.()?.rel_type === 'm.replace') return;
+    done.add(ev.getId());
+    const c = ev.getContent();
+    const me = client.getUserId();
+    const myName = room.getMember(me)?.name ?? me;
+    const text = KINDS[c.msgtype] ? `[${c.msgtype.replace('m.', '')}] ${c.body ?? ''}` : String(c.body ?? '');
+    const important = text.includes(me) || (myName && text.toLowerCase().includes(myName.toLowerCase())) ||
+      Boolean(room.getMember(me) && c['m.mentions']?.user_ids?.includes(me));
+    notify.onMatrixMessage({
+      id: ev.getId(), roomId: room.roomId, roomName: room.name || room.roomId,
+      sender: room.getMember(ev.getSender())?.name ?? ev.getSender(), text, important,
+      looking: lookingRoom === room.roomId && document.visibilityState === 'visible' && document.hasFocus(),
+    });
+  };
+  client.on(s.RoomEvent.Timeline, (ev, room, toStart) => { if (!toStart) consider(ev, room); });
+  client.on(s.MatrixEventEvent.Decrypted, (ev) => consider(ev, client.getRoom(ev.getRoomId())));
+  client.on(s.ClientEvent.Sync, (state, _prev, data) => {
+    if (state === 'PREPARED') entry.ready = true;
+    // The token died while nobody looks at MATRIX: stop quietly; the section asks to sign in again.
+    if (state === 'ERROR' && data?.error?.errcode === 'M_UNKNOWN_TOKEN' && !openHook) {
+      client.stopClient();
+      if (live === entry) live = null;
+    }
+  });
 }
 
 function loadSession(key) {
@@ -173,6 +224,23 @@ export async function mount(view, ctx) {
 
   // ---------- the running client ----------
   async function start(session) {
+    // Still running from an earlier visit of this section: take it over.
+    if (live?.key === key && live.client.getUserId() === session.userId) {
+      sdk = live.sdk;
+      client = live.client;
+      cryptoError = live.cryptoError;
+      attach(sdk, session);
+      const state = client.getSyncState();
+      if (state === 'PREPARED' || state === 'SYNCING') {
+        syncState = 'ok';
+        renderRooms();
+        refreshTrust();
+        openFirst();
+      }
+      return;
+    }
+    if (live) { live.client.stopClient(); live = null; } // another account / Falcon user
+
     const s = await loadSdk();
     say(t('mx.starting'));
     client = s.createClient({
@@ -205,6 +273,14 @@ export async function mount(view, ctx) {
       }
       if (cryptoError) ctx.log('err', `matrix: ${t('mx.cryptoFailed')}: ${cryptoError.message}`);
     }
+    live = { client, sdk: s, key, cryptoError, ready: false };
+    watchForNotifications(live, s);
+    attach(s, session);
+    await client.startClient({ initialSyncLimit: 30, lazyLoadMembers: true });
+  }
+
+  /** This section's own listeners (gone when the section closes; the client keeps running). */
+  function attach(s, session) {
     const on = (emitter, event, fn) => { emitter.on(event, fn); offs.push(() => emitter.off(event, fn)); };
     on(client, s.ClientEvent.Sync, (state, _prev, data) => {
       if (stopped) return;
@@ -212,7 +288,13 @@ export async function mount(view, ctx) {
       if (state === 'PREPARED' || state === 'SYNCING') { syncState = 'ok'; say(''); renderRooms(); if (!roomId) openFirst(); }
       if (state === 'ERROR') {
         const code = data?.error?.errcode;
-        if (code === 'M_UNKNOWN_TOKEN') { forget(); showLogin(t('mx.sessionEnded')); }
+        if (code === 'M_UNKNOWN_TOKEN') {
+          // The session is dead: this client must not be taken over by the next sign-in.
+          client.stopClient();
+          if (live?.client === client) live = null;
+          forget();
+          showLogin(t('mx.sessionEnded'));
+        }
         else { say(t('mx.offline'), 'warn'); syncState = 'error'; syncError = data?.error?.data?.error ?? data?.error?.message ?? ''; renderRooms(); }
       }
     });
@@ -230,10 +312,16 @@ export async function mount(view, ctx) {
       roomsTimer = setTimeout(() => { if (!stopped) renderRooms(); }, 200);
     });
     on(client, s.RoomEvent.Name, () => { if (!stopped) renderRooms(); });
+    // A deletion (a message, a reaction taken back) is applied to its target after the Timeline
+    // event above, and a sent event gets its real id later: draw the room again for both.
+    const redrawRoom = (_ev, room) => { if (!stopped && room?.roomId === roomId) renderTimeline(false); };
+    on(client, s.RoomEvent.Redaction, redrawRoom);
+    on(client, s.RoomEvent.LocalEchoUpdated, redrawRoom);
+    // A new room (created here, or an invite): listed at once; the one just created opens.
+    on(client, s.ClientEvent.Room, () => { if (stopped) return; renderRooms(); if (pendingRoom) openFirst(); });
     syncState = 'loading';
     showRoomsLayout(session);
     renderRooms(); // "loading rooms…" until the first sync is in
-    await client.startClient({ initialSyncLimit: 30, lazyLoadMembers: true });
   }
 
   function forget() {
@@ -248,6 +336,7 @@ export async function mount(view, ctx) {
     if (userId) await deleteCryptoStores(cryptoPrefix(userId)); // the device's keys: gone with it
     client?.stopClient();
     client = null;
+    live = null;
     roomId = null;
     forget();
     showLogin();
@@ -264,8 +353,8 @@ export async function mount(view, ctx) {
   const roomList = h('div', { class: 'mx-rooms', role: 'listbox', 'aria-label': t('mx.rooms') });
   const roomName = h('span', { class: 'mx-head-name' });
   const roomInfo = h('span', { class: 'muted mx-head-info' });
-  const backBtn = h('button', { class: 'mx-back', type: 'button', 'aria-label': t('mx.back'), onclick: () => { setView('rooms'); renderRooms(); } }, '‹');
-  const roomHead = h('div', { class: 'mx-head' }, backBtn, roomName, roomInfo);
+  const backBtn = h('button', { class: 'mx-back', type: 'button', 'aria-label': t('mx.back'), onclick: () => { setView('rooms'); lookingRoom = null; renderRooms(); } }, '‹');
+  const roomHead = h('div', { class: 'mx-head' }, backBtn, roomName, roomInfo); // + INVITE / LEAVE (below)
   const timeline = h('div', { class: 'mx-timeline' });
   const olderBtn = h('button', { class: 'btn btn-ghost mx-older', type: 'button', onclick: () => loadOlder() }, t('mx.older'));
   const scroller = h('div', { class: 'mx-scroll' }, olderBtn, timeline);
@@ -298,7 +387,7 @@ export async function mount(view, ctx) {
     attachBtn, input, voiceBar, micBtn, sendBtn, fileInput);
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); return; }
-    if (e.key === 'Escape' && editing) { e.preventDefault(); stopEdit(); return; }
+    if (e.key === 'Escape' && (editing || replying)) { e.preventDefault(); stopEdit(); stopReply(); return; }
     // ↑ in an empty input: edit my last message (like in most messengers).
     if (e.key === 'ArrowUp' && !editing && input.value === '' && !e.shiftKey) {
       const last = lastOwnText();
@@ -341,8 +430,122 @@ export async function mount(view, ctx) {
   const gearBtn = h('button', { class: 'mx-gear', type: 'button', title: t('mx.settings'), 'aria-label': t('mx.settings'), onclick: () => openSettings() }, '⚙');
   const userBar = h('div', { class: 'mx-userbar' }, meAvatar, h('span', { class: 'mx-me-text' }, meName, meSub), meDot, gearBtn);
 
-  const side = h('aside', { class: 'mx-side' }, h('div', { class: 'mx-side-head' }, t('mx.rooms')), roomList, userBar);
-  const chatPane = h('div', { class: 'mx-chat' }, roomHead, h('div', { class: 'mx-notes' }), scroller,
+  // ---------- new rooms, invites, leaving ----------
+  // "ROOMS [+]": a small form above the list - name (empty + one person = a direct chat, like
+  // Element's "start chat"), people to invite (@name:server, space or comma between), encrypted
+  // (on by default). The room head: INVITE (one person at a time) and LEAVE.
+  const userIdOk = (id) => /^@[^:\s]+:[^\s]+$/.test(id);
+  const splitIds = (text) => text.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean)
+    .map((s) => (s.startsWith('@') || s.includes(':') ? s : `@${s}:${client.getDomain()}`))
+    .map((s) => (s.startsWith('@') ? s : `@${s}`));
+
+  const newName = h('input', { type: 'text', placeholder: t('mx.new.name'), 'aria-label': t('mx.new.name'), autocomplete: 'off' });
+  const newPeople = h('input', { type: 'text', placeholder: t('mx.new.people'), 'aria-label': t('mx.new.people'), autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
+  const newEncrypted = h('input', { type: 'checkbox', checked: true });
+  const newGo = h('button', { class: 'btn btn-primary', type: 'submit' }, t('mx.new.create'));
+  const newForm = h('form', {
+    class: 'mx-new', hidden: true,
+    onsubmit: (e) => { e.preventDefault(); createRoom(); },
+  },
+  newName, newPeople,
+  h('label', { class: 'mx-new-check' }, newEncrypted, ` 🔒 ${t('mx.new.encrypted')}`),
+  h('p', { class: 'muted mx-new-hint' }, t('mx.new.hint')),
+  h('div', { class: 'mx-new-row' }, newGo,
+    h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => toggleNew(false) }, t('chat.rule.cancel'))));
+  const newBtn = h('button', {
+    class: 'mx-gear mx-new-btn', type: 'button', title: t('mx.new.title'), 'aria-label': t('mx.new.title'),
+    onclick: () => toggleNew(newForm.hidden),
+  }, '+');
+
+  function toggleNew(open) {
+    newForm.hidden = !open;
+    newBtn.classList.toggle('active', open);
+    if (open) newName.focus();
+  }
+
+  async function createRoom() {
+    const name = newName.value.trim();
+    const people = splitIds(newPeople.value);
+    const bad = people.find((id) => !userIdOk(id));
+    if (bad) { say(`${t('mx.new.badId')}: ${bad}`, 'err'); return; }
+    if (!name && people.length !== 1) { say(t('mx.new.needName'), 'warn'); return; }
+    const direct = !name && people.length === 1;
+    newGo.disabled = true;
+    say(t('mx.new.creating'));
+    try {
+      const res = await client.createRoom({
+        name: name || undefined,
+        invite: people,
+        is_direct: direct,
+        preset: direct ? 'trusted_private_chat' : 'private_chat',
+        visibility: 'private',
+        initial_state: newEncrypted.checked
+          ? [{ type: 'm.room.encryption', state_key: '', content: { algorithm: 'm.megolm.v1.aes-sha2' } }] : [],
+      });
+      if (direct) {
+        // Element lists direct chats from this account data: add the new one there too.
+        const map = { ...(client.getAccountData('m.direct')?.getContent() ?? {}) };
+        map[people[0]] = [...(map[people[0]] ?? []), res.room_id];
+        client.setAccountData('m.direct', map).catch(() => {});
+      }
+      newName.value = '';
+      newPeople.value = '';
+      toggleNew(false);
+      say('');
+      pendingRoom = res.room_id; // opened as soon as the sync brings it
+      if (client.getRoom(res.room_id)) openFirst();
+    } catch (err) {
+      say(`${t('mx.new.failed')}: ${err.data?.error ?? err.message}`, 'err');
+    } finally {
+      newGo.disabled = false;
+    }
+  }
+
+  const inviteInput = h('input', { type: 'text', placeholder: '@name:server', 'aria-label': t('mx.invitePerson'), autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
+  const inviteRow = h('form', {
+    class: 'mx-invite-row', hidden: true,
+    onsubmit: async (e) => {
+      e.preventDefault();
+      const [id] = splitIds(inviteInput.value);
+      if (!id || !userIdOk(id)) { say(`${t('mx.new.badId')}: ${inviteInput.value}`, 'err'); return; }
+      try {
+        await client.invite(roomId, id);
+        inviteInput.value = '';
+        inviteRow.hidden = true;
+        say(t('mx.invited', { user: id }), 'ok');
+      } catch (err) {
+        say(`${t('mx.inviteFailed')}: ${err.data?.error ?? err.message}`, 'err');
+      }
+    },
+  }, inviteInput, h('button', { class: 'btn btn-primary', type: 'submit' }, t('mx.invite.btn')),
+  h('button', { class: 'msg-act muted', type: 'button', onclick: () => { inviteRow.hidden = true; } }, '×'));
+
+  const headTools = h('span', { class: 'mx-head-tools' },
+    h('button', {
+      class: 'msg-act', type: 'button', title: t('mx.invitePerson'),
+      onclick: () => { inviteRow.hidden = !inviteRow.hidden; if (!inviteRow.hidden) inviteInput.focus(); },
+    }, t('mx.invite.btn')),
+    h('button', {
+      class: 'msg-act err', type: 'button', title: t('mx.leave'),
+      onclick: async () => {
+        const room = client.getRoom(roomId);
+        if (!room || !confirm(t('mx.leaveAsk', { room: room.name }))) return;
+        try {
+          await client.leave(room.roomId);
+          roomId = null;
+          lookingRoom = null;
+          showChat();
+          setView('rooms');
+          renderRooms();
+        } catch (err) {
+          say(`${t('mx.leaveFailed')}: ${err.data?.error ?? err.message}`, 'err');
+        }
+      },
+    }, t('mx.leave')));
+
+  const side = h('aside', { class: 'mx-side' }, h('div', { class: 'mx-side-head' }, h('span', null, t('mx.rooms')), newBtn), newForm, roomList, userBar);
+  roomHead.append(headTools);
+  const chatPane = h('div', { class: 'mx-chat' }, roomHead, inviteRow, h('div', { class: 'mx-notes' }), scroller,
     h('div', { class: 'mx-compose' }, composeCtx, form));
   const hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes('Files');
   chatPane.addEventListener('dragover', (e) => {
@@ -402,7 +605,6 @@ export async function mount(view, ctx) {
   //   - the cross-signing keys: it signs itself = "verified" for everyone, and
   //   - the key backup's key: the keys of older messages come down and they become readable.
   // The key is used for these steps only and never stored.
-  let ssKey = null;
   const trustNote = h('div', { class: 'warn mx-trust', hidden: true });
   const secStatus = h('div', { class: 'mx-sec-status' });
   const secInput = h('input', {
@@ -557,6 +759,13 @@ export async function mount(view, ctx) {
     .sort((a, b) => (b.getLastActiveTimestamp() || 0) - (a.getLastActiveTimestamp() || 0));
 
   function openFirst() {
+    // A notification was clicked: its room, on a phone too.
+    if (pendingRoom && client.getRoom(pendingRoom)) {
+      const id = pendingRoom;
+      pendingRoom = null;
+      openRoom(id);
+      return;
+    }
     if (!wide.matches) return; // a phone starts with the room list
     const first = joinedRooms().find((r) => r.getMyMembership() === 'join');
     if (first) openRoom(first.roomId);
@@ -627,8 +836,9 @@ export async function mount(view, ctx) {
   }
 
   function openRoom(id) {
-    if (id !== roomId) { stopEdit(); selectedId = null; confirmDelete = false; }
+    if (id !== roomId) { stopEdit(); stopReply(); selectedId = null; confirmDelete = false; picking = false; }
     roomId = id;
+    lookingRoom = id;
     if (!settingsPane.hidden) closeSettings();
     const room = client.getRoom(id);
     roomName.textContent = room ? `# ${room.name}` : '';
@@ -663,12 +873,15 @@ export async function mount(view, ctx) {
       const state = pending === 'not_sent' ? h('span', { class: 'err' }, ` ✗ ${t('mx.notSent')}`)
         : pending ? h('span', { class: 'muted' }, ' …') : null;
       const who = h('b', { class: 'who' }, `<${sender}> `);
-      if (KINDS[c.msgtype]) return h('div', { class: 'chat-msg mx-msg' }, time, who, state, attachment(ev, c, sender));
+      const reply = replyHead(ev, room);
+      const chips = reactionChips(ev, room);
+      if (KINDS[c.msgtype]) return h('div', { class: 'chat-msg mx-msg' }, reply, time, who, state, attachment(ev, c, sender), chips);
+      const body = bodyText(ev, c);
       const text = c.msgtype === 'm.text' || c.msgtype === 'm.notice' || c.msgtype === 'm.emote'
-        ? (c.msgtype === 'm.emote' ? `* ${sender} ${c.body}` : c.body)
-        : `[${(c.msgtype || '').replace('m.', '')}${c.body ? `: ${c.body}` : ''}]`;
-      return h('div', { class: 'chat-msg mx-msg' }, time, who, h('span', { class: 'msg-text' }, text ?? ''),
-        edit ? h('span', { class: 'muted msg-edited' }, ` (${t('chat.edited')})`) : null, state);
+        ? (c.msgtype === 'm.emote' ? `* ${sender} ${body}` : body)
+        : `[${(c.msgtype || '').replace('m.', '')}${body ? `: ${body}` : ''}]`;
+      return h('div', { class: 'chat-msg mx-msg' }, reply, time, who, h('span', { class: 'msg-text' }, text),
+        edit ? h('span', { class: 'muted msg-edited' }, ` (${t('chat.edited')})`) : null, state, chips);
     }
     if (type === 'm.room.encrypted') {
       return h('div', { class: 'chat-msg mx-msg' }, time, h('b', { class: 'who' }, `<${sender}> `),
@@ -688,14 +901,100 @@ export async function mount(view, ctx) {
   const edits = new Map(); // edited event id -> the newest edit event
   const isEdit = (ev) => ev.getRelation?.()?.rel_type === 'm.replace';
 
+  // Reactions (m.reaction, m.annotation) are events of their own too: counted under the message
+  // they react to as "👍 2" - tapping one adds or takes back mine.
+  const reactions = new Map(); // event id -> Map(key -> { n, mine: my reaction's event id, who: [names] })
+
   function collectEdits(events) {
     edits.clear();
+    reactions.clear();
     const byId = new Map(events.map((ev) => [ev.getId(), ev]));
+    const me = client.getUserId();
     for (const ev of events) {
-      if (!isEdit(ev) || ev.isRedacted()) continue;
-      const target = byId.get(ev.getRelation().event_id);
+      if (ev.isRedacted()) continue;
+      const rel = ev.getRelation?.();
+      if (ev.getType() === 'm.reaction' && rel?.rel_type === 'm.annotation' && rel.event_id && rel.key) {
+        const forEvent = reactions.get(rel.event_id) ?? new Map();
+        const r = forEvent.get(rel.key) ?? { n: 0, mine: [], who: [] };
+        // All of mine are kept (a double tap can send the same reaction twice: taking it back
+        // removes every copy); each person counts once.
+        if (ev.getSender() === me) r.mine.push(ev.getId());
+        if (r.who.includes(ev.getSender())) continue;
+        r.n += 1;
+        r.who.push(ev.getSender());
+        forEvent.set(rel.key, r);
+        reactions.set(rel.event_id, forEvent);
+        continue;
+      }
+      if (!isEdit(ev)) continue;
+      const target = byId.get(rel.event_id);
       if (target && target.getSender() === ev.getSender() && ev.getContent()['m.new_content']) edits.set(target.getId(), ev);
     }
+  }
+
+  function reactionChips(ev, room) {
+    const forEvent = reactions.get(ev.getId());
+    if (!forEvent?.size) return null;
+    const name = (id) => room.getMember(id)?.name ?? id;
+    return h('div', { class: 'mx-reactions' }, [...forEvent].map(([key, r]) => h('button', {
+      class: `mx-reaction${r.mine.length ? ' mine' : ''}`, type: 'button', title: r.who.map(name).join(', '),
+      onclick: () => react(ev, key),
+    }, `${key} ${r.n}`)));
+  }
+
+  async function react(ev, key) {
+    const mine = reactions.get(ev.getId())?.get(key)?.mine ?? [];
+    if (reacting.has(`${ev.getId()}|${key}`)) return; // still on its way: a second tap must not send it twice
+    // Only real events can be taken back: the local copy of one just sent ("~..." id) is not
+    // on the server yet, and the SDK refuses to redact it.
+    const sent = mine.filter((id) => id.startsWith('$'));
+    if (mine.length && !sent.length) return;
+    reacting.add(`${ev.getId()}|${key}`);
+    try {
+      if (sent.length) await Promise.all(sent.map((id) => client.redactEvent(ev.getRoomId(), id))); // take mine back
+      else await client.sendEvent(ev.getRoomId(), 'm.reaction', { 'm.relates_to': { rel_type: 'm.annotation', event_id: ev.getId(), key } });
+    } catch (err) {
+      say(`${t('mx.sendFailed')}: ${err.data?.error ?? err.message}`, 'err');
+    } finally {
+      reacting.delete(`${ev.getId()}|${key}`);
+    }
+  }
+  const reacting = new Set(); // "event|key" being sent or taken back right now
+
+  // Replies: "↳ <who> start of the message" above the reply; tapping it jumps there.
+  // Older clients put a quote of the original ("> <@who> text") in front of the body - cut off here.
+  const replyTo = (ev) => ev.replyEventId ?? ev.getWireContent?.()?.['m.relates_to']?.['m.in_reply_to']?.event_id ?? null;
+
+  function bodyText(ev, c) {
+    const body = String(c.body ?? '');
+    return replyTo(ev) ? body.replace(/^(?:>[^\n]*\n)+\n/, '') : body;
+  }
+
+  function oneLine(ev) {
+    const c = contentOf(ev);
+    if (KINDS[c.msgtype]) return `[${t(`mx.kind.${isVoiceMsg(c) ? 'voice' : KINDS[c.msgtype]}`)}]`;
+    const text = bodyText(ev, c).replace(/\s+/g, ' ').trim();
+    return text.length > 100 ? `${text.slice(0, 100)}…` : text;
+  }
+
+  function replyHead(ev, room) {
+    const id = replyTo(ev);
+    if (!id) return null;
+    const target = room.findEventById(id);
+    const who = target ? room.getMember(target.getSender())?.name ?? target.getSender() : '';
+    const quote = !target ? t('mx.replyUnknown') : target.isRedacted() ? t('mx.deleted')
+      : target.isEncrypted() && !target.getClearContent() ? '🔒' : oneLine(target);
+    return h('div', { class: 'msg-reply', title: t('chat.jump'), onclick: () => jumpTo(id) },
+      '↳ ', who ? h('b', { class: 'who' }, `<${who}> `) : '', h('span', { class: 'quote' }, quote));
+  }
+
+  function jumpTo(id) {
+    const el = timeline.querySelector(`.mx-msg[data-id="${CSS.escape(id)}"]`);
+    if (!el) { say(t('chat.notLoaded'), 'muted'); return; }
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    el.classList.remove('flash');
+    void el.offsetWidth; // restart the animation
+    el.classList.add('flash');
   }
 
   /** A message's content, the newest edit applied (keeps the original's file / msgtype fields). */
@@ -709,10 +1008,13 @@ export async function mount(view, ctx) {
   // level in the room allows it (room moderators). The selection survives the list being redrawn.
   let selectedId = null;
   let confirmDelete = false;
+  let picking = false; // REACT pressed: the quick reactions instead of the actions
+  const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '✅'];
 
   function select(id) {
     selectedId = selectedId === id ? null : id;
     confirmDelete = false;
+    picking = false;
     renderTimeline(false);
   }
 
@@ -721,7 +1023,7 @@ export async function mount(view, ctx) {
     if (!el || ev.getType() !== 'm.room.message' || ev.isRedacted() || !id) return el;
     el.dataset.id = id;
     el.addEventListener('click', (e) => {
-      if (e.target.closest('a, button, video, audio, img, input, .msg-actions, .voice-player')) return;
+      if (e.target.closest('a, button, video, audio, img, input, .msg-actions, .voice-player, .msg-reply, .mx-reactions')) return;
       if (String(window.getSelection?.() ?? '').length) return; // the user is selecting text
       select(id);
     });
@@ -753,8 +1055,16 @@ export async function mount(view, ctx) {
         }),
         act(t('chat.no'), '', () => { confirmDelete = false; renderTimeline(false); }));
     }
+    if (picking) {
+      return h('div', { class: 'msg-actions' },
+        h('span', { class: 'muted' }, '> '),
+        QUICK_REACTIONS.map((key) => act(key, 'mx-react-pick', () => { picking = false; selectedId = null; renderTimeline(false); react(ev, key); })),
+        act('×', 'muted', () => { picking = false; renderTimeline(false); }));
+    }
     return h('div', { class: 'msg-actions' },
       h('span', { class: 'muted' }, '> '),
+      sent ? act(t('chat.replyBtn'), '', () => startReply(ev, room)) : '',
+      sent ? act(t('mx.react'), '', () => { picking = true; renderTimeline(false); }) : '',
       mine && sent && c.msgtype === 'm.text' ? act(t('chat.editBtn'), '', () => startEdit(ev, text)) : '',
       text ? act(t('chat.copy'), '', async (e) => {
         const btn = e.currentTarget;
@@ -764,12 +1074,43 @@ export async function mount(view, ctx) {
       act('×', 'muted', () => select(null)));
   }
 
+  // Replying: "↳ <who> text… [×]" above the input; the next message (text, file, voice) answers it.
+  let replying = null; // { id }
+
+  function startReply(ev, room) {
+    if (editing) stopEdit();
+    replying = { id: ev.getId() };
+    selectedId = null;
+    renderTimeline(false);
+    const who = room.getMember(ev.getSender())?.name ?? ev.getSender();
+    composeCtx.hidden = false;
+    composeCtx.replaceChildren(h('span', { class: 'quote' }, '↳ ', h('b', { class: 'who' }, `<${who}> `), oneLine(ev)),
+      h('button', { class: 'msg-act muted', type: 'button', title: `${t('chat.rule.cancel')} (Esc)`, onclick: () => stopReply() }, '×'));
+    input.focus();
+  }
+
+  function stopReply() {
+    if (!replying) return;
+    replying = null;
+    composeCtx.hidden = true;
+    composeCtx.replaceChildren();
+  }
+
+  /** The relation a new message gets while replying (and the reply ends). */
+  function takeReply() {
+    if (!replying) return {};
+    const rel = { 'm.relates_to': { 'm.in_reply_to': { event_id: replying.id } } };
+    stopReply();
+    return rel;
+  }
+
   // Editing: the text goes into the input, "✎ editing a message [×]" above it; SEND saves.
   let editing = null; // { id, saved: the draft that was in the input }
 
   function startEdit(ev, text) {
     if (voice.mode !== 'idle') return;
     if (editing) stopEdit();
+    stopReply();
     editing = { id: ev.getId(), saved: input.value };
     selectedId = null;
     renderTimeline(false);
@@ -937,7 +1278,8 @@ export async function mount(view, ctx) {
       progress(0);
       try {
         // Encrypted rooms: the file is encrypted here before it leaves (matrix-media.js).
-        await sendFile(client, target, file, { name, extra: extra?.content ?? {}, onProgress: progress });
+        // Replying: the (first) file answers that message.
+        await sendFile(client, target, file, { name, extra: { ...(extra?.content ?? {}), ...(target === roomId ? takeReply() : {}) }, onProgress: progress });
         say('');
       } catch (err) {
         console.error('Matrix upload', err);
@@ -1070,7 +1412,7 @@ export async function mount(view, ctx) {
           'm.relates_to': { rel_type: 'm.replace', event_id: edit.id },
         });
       } else {
-        await client.sendTextMessage(target, text);
+        await client.sendMessage(target, { msgtype: 'm.text', body: text, ...takeReply() });
       }
       say('');
     } catch (err) {
@@ -1092,9 +1434,14 @@ export async function mount(view, ctx) {
     showLogin();
   }
 
+  // A notification clicked: this room (now, or as soon as the rooms are there).
+  openHook = (id) => { if (client?.getRoom(id)) openRoom(id); else pendingRoom = id; };
+
   return () => {
     stopped = true;
     offs.forEach((off) => off());
-    client?.stopClient();
+    // The client keeps running (notifications); only this section's view of it goes.
+    openHook = null;
+    lookingRoom = null;
   };
 }

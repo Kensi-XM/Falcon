@@ -225,6 +225,10 @@ The page needs WebAssembly (`'wasm-unsafe-eval'` in Falcon's CSP: only Falcon's 
 library is in `Falcon/wwwroot/js/vendor/matrix`, built from `tools/matrix-bundle` (Node.js is
 needed only to update it: `bash tools/matrix-bundle/build.sh --update`).
 
+An admin can change `Homeserver`, `ServerName`, `AllowOtherServers` and `Proxy` in Falcon itself
+(USERS → MATRIX), without a restart; those values are kept in `matrix-settings.json` in the data
+folder and win over this file (an empty field there means "this file's value").
+
 **Matrix only over Tor** (a Falcon whose Matrix server is someone else's, where Cloudflare is
 blocked, or simply so that no Matrix traffic leaves outside Tor): give the homeserver's onion
 address. Falcon then talks to it only through the local Tor (`sudo falcon tor` installs it):

@@ -268,9 +268,14 @@ let openRoom = () => {};
 /** What clicking a notification does (set by chat-session.js: show that room). */
 export function onOpenRoom(fn) { openRoom = fn; }
 
+let openMatrix = () => {};
+/** What clicking a MATRIX notification does (set by panels/matrix.js: show that room). */
+export function onOpenMatrix(fn) { openMatrix = fn; }
+
 // A click on a notification shown by the service worker comes back as a message (sw.js).
 navigator.serviceWorker?.addEventListener('message', (e) => {
   if (e.data?.type === 'falcon-open-room') openRoom(e.data.room);
+  if (e.data?.type === 'falcon-open-matrix') openMatrix(e.data.room);
 });
 
 async function showDesktop(title, body, room) {
@@ -286,6 +291,47 @@ async function showDesktop(title, body, room) {
     const n = new Notification(title, options);
     n.onclick = () => { window.focus(); openRoom(room); n.close(); };
   } catch { /* e.g. Android without a service worker */ }
+}
+
+// MATRIX messages: the same sound and system-notification settings as CHAT (⚙ in CHAT). The
+// Matrix client lives in the page, so this works while Falcon is open (after MATRIX was opened
+// once): Falcon's server cannot read encrypted Matrix messages, so there is no push for them.
+const MATRIX_SEEN_KEY = 'falcon.notify.matrixSeen';
+
+/**
+ * A new Matrix message (live). m: { id, roomId, sender, roomName, text, important, looking }.
+ * important = mentions me; looking = that room is on screen in a visible, focused window.
+ */
+export function onMatrixMessage(m) {
+  const s = settings();
+  if (s.when === 'away' && m.looking) return;
+  // Several Falcon tabs: only the first one to see the message announces it.
+  try {
+    const seen = JSON.parse(localStorage.getItem(MATRIX_SEEN_KEY) ?? '[]');
+    if (seen.includes(m.id)) return;
+    localStorage.setItem(MATRIX_SEEN_KEY, JSON.stringify([...seen.slice(-49), m.id]));
+  } catch { /* storage blocked: every tab announces */ }
+
+  if (s.sound) playSound(m.important ? s.mentionSound : s.soundName, s.volume);
+
+  const windowWatched = document.visibilityState === 'visible' && document.hasFocus();
+  if (!s.desktop || windowWatched || desktopSupport() !== 'granted') return;
+  const text = (m.text ?? '').replace(/\s+/g, ' ').trim();
+  const title = s.preview === 'none' ? t('notify.title') : `${m.sender} · ${m.roomName}`;
+  const body = s.preview === 'text' ? (text.length > 160 ? `${text.slice(0, 157)}...` : text) || t('notify.title')
+    : s.preview === 'sender' ? (m.important ? t('notify.mention') : t('notify.title'))
+    : t('notify.open');
+  const options = {
+    body, tag: `falcon-matrix-${m.roomId}`, renotify: true, silent: true,
+    icon: '/icons/icon-192.png', data: { matrixRoom: m.roomId },
+  };
+  try {
+    const n = new Notification(title, options);
+    n.onclick = () => { window.focus(); openMatrix(m.roomId); n.close(); };
+  } catch {
+    // Phones: only through the service worker (its click comes back as a message, see above).
+    navigator.serviceWorker?.getRegistration().then((r) => r?.showNotification(title, options)).catch(() => {});
+  }
 }
 
 /** A short one-line text of a message: markers out, spoilers and code hidden. */

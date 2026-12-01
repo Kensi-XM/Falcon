@@ -147,6 +147,121 @@ export async function mount(view, ctx) {
   ctx.api('/api/admin/server').then((s) => { server = s; renderServer(); }).catch(fail);
   renderServer();
 
+  // ---------- MATRIX: where the MATRIX section's Matrix traffic goes (MatrixRuntime.cs) ----------
+  // Shown only when the MATRIX section is on. Changes apply at once (no restart); empty fields
+  // fall back to the settings file. The own server on this machine / in the home network is
+  // always reached directly; other servers go through Tor when it is on.
+  const mxHome = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-label': t('admin.mx.home') });
+  const mxName = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-label': t('admin.mx.name') });
+  const mxProxy = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-label': t('admin.mx.torAddress') });
+  const mxOthersBtn = h('button', { class: 'btn btn-ghost set-switch', type: 'button', onclick: () => { mxDraft.others = !mxDraft.others; renderMatrix(); } });
+  const mxTorBtn = h('button', { class: 'btn btn-ghost set-switch', type: 'button', onclick: () => { mxDraft.tor = !mxDraft.tor; renderMatrix(); } });
+  const mxRoute = h('p', { class: 'muted mx-route' });
+  const mxNote = h('p', { class: 'muted', 'aria-live': 'polite' });
+  const mxSave = h('button', { class: 'btn btn-primary', type: 'submit' }, t('admin.mx.save'));
+  const mxCheck = h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => checkMatrix() }, t('admin.mx.check'));
+  const mxHelp = h('div', { class: 'dash-help', hidden: true },
+    ['help1', 'help2', 'help3'].map((k) => h('p', { class: 'muted' }, t(`admin.mx.${k}`))));
+  const mxHelpBtn = h('button', {
+    class: 'dash-help-btn', type: 'button', 'aria-expanded': 'false', title: t('set.help'), 'aria-label': t('set.help'),
+    onclick: () => { mxHelp.hidden = !mxHelp.hidden; mxHelpBtn.setAttribute('aria-expanded', String(!mxHelp.hidden)); },
+  }, '?');
+  let mx = null;      // as the server has it
+  let mxDraft = null; // the switches while editing
+
+  const mxNoteSay = (text, cls = 'muted') => { mxNote.className = cls; mxNote.textContent = text ? `> ${text}` : ''; };
+  const isOnion = (url) => { try { return new URL(url).hostname.endsWith('.onion'); } catch { return false; } };
+  const isLocal = (url) => {
+    try {
+      const host = new URL(url).hostname.replace(/^\[|\]$/g, '');
+      return host === 'localhost' || /^127\./.test(host) || host === '::1' || /^10\./.test(host) ||
+        /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+    } catch { return false; }
+  };
+
+  function fillMatrix() {
+    mxHome.value = mx.overrides?.homeserver ?? '';
+    mxHome.placeholder = mx.defaults.homeserver;
+    mxName.value = mx.overrides?.serverName ?? '';
+    mxName.placeholder = mx.defaults.serverName || 'kensi.cc';
+    const proxy = mx.overrides?.proxy ?? mx.defaults.proxy ?? '';
+    mxDraft = { others: mx.allowOtherServers, tor: Boolean(proxy) };
+    mxProxy.value = proxy || mx.localTor;
+    renderMatrix();
+  }
+
+  // What will happen with the values on screen: "direct" / "through Tor", in words.
+  function renderMatrix() {
+    if (!mxDraft) return;
+    const sw = (btn, on) => { btn.setAttribute('aria-pressed', String(on)); btn.textContent = t(on ? 'set.on' : 'set.off'); };
+    sw(mxOthersBtn, mxDraft.others);
+    sw(mxTorBtn, mxDraft.tor);
+    mxProxy.disabled = !mxDraft.tor;
+    const home = mxHome.value.trim() || mx.defaults.homeserver;
+    const onion = isOnion(home);
+    const tor = mxDraft.tor || onion;
+    const own = isLocal(home) ? t('admin.mx.ownDirect') : tor ? t('admin.mx.ownTor') : t('admin.mx.ownInternet');
+    const others = !mxDraft.others ? t('admin.mx.othersOff') : tor ? t('admin.mx.othersTor') : t('admin.mx.othersInternet');
+    mxRoute.replaceChildren(
+      h('div', null, h('span', { class: 'muted' }, `${t('admin.mx.ownRoute')}: `), h('span', { class: isLocal(home) || tor ? 'ok' : 'warn' }, own)),
+      h('div', null, h('span', { class: 'muted' }, `${t('admin.mx.othersRoute')}: `), h('span', { class: !mxDraft.others || tor ? 'ok' : 'warn' }, others)),
+      onion && !mxDraft.tor ? h('div', { class: 'muted' }, t('admin.mx.onionTor')) : '');
+  }
+  mxHome.addEventListener('input', renderMatrix);
+
+  async function saveMatrix() {
+    mxSave.disabled = true;
+    try {
+      mx = await ctx.api('/api/admin/matrix', {
+        method: 'PUT',
+        body: {
+          homeserver: mxHome.value.trim(),
+          serverName: mxName.value.trim(),
+          allowOtherServers: mxDraft.others,
+          proxy: mxDraft.tor ? (mxProxy.value.trim() || mx.localTor) : '',
+        },
+      });
+      fillMatrix();
+      mxNoteSay(t('admin.mx.saved'), 'ok');
+      ctx.log('ok', 'admin: matrix settings saved');
+    } catch (err) {
+      mxNoteSay(err.message, 'err');
+    } finally {
+      mxSave.disabled = false;
+    }
+  }
+
+  async function checkMatrix() {
+    mxCheck.disabled = true;
+    mxNoteSay(t('admin.mx.checking'));
+    try {
+      const r = await ctx.api('/api/admin/matrix/check', { method: 'POST' });
+      const parts = [`${t('admin.mx.ownRoute')}: ${r.homeserver === 'ok' ? `ok (${r.homeserverMs} ms)` : r.homeserver}`];
+      if (r.proxy) parts.push(`Tor: ${r.proxy === 'ok' ? 'ok' : r.proxy}`);
+      mxNoteSay(parts.join(' · '), r.homeserver === 'ok' && (!r.proxy || r.proxy === 'ok') ? 'ok' : 'warn');
+    } catch (err) {
+      mxNoteSay(err.message, 'err');
+    } finally {
+      mxCheck.disabled = false;
+    }
+  }
+
+  const row = (label, ...control) => h('label', { class: 'mx-admin-row' }, h('span', { class: 'muted' }, label), ...control);
+  const matrixPanel = panel('MATRIX',
+    h('form', { class: 'mx-admin', onsubmit: (e) => { e.preventDefault(); saveMatrix(); } },
+      h('div', { class: 'mx-admin-head' }, h('span', { class: 'muted' }, t('admin.mx.title')), mxHelpBtn),
+      mxHelp,
+      row(t('admin.mx.home'), mxHome),
+      row(t('admin.mx.name'), mxName),
+      h('div', { class: 'server-row' }, h('span', null, t('admin.mx.others')), mxOthersBtn),
+      h('div', { class: 'server-row' }, h('span', null, t('admin.mx.tor')), mxTorBtn, mxProxy),
+      mxRoute,
+      h('div', { class: 'mx-admin-buttons' }, mxSave, mxCheck),
+      mxNote));
+  matrixPanel.hidden = true;
+  // 404 = the MATRIX section is off on this server: no panel.
+  ctx.api('/api/admin/matrix').then((m) => { mx = m; fillMatrix(); matrixPanel.hidden = false; }).catch(() => {});
+
   ctx.hotkeys([{ code: 'KeyN', label: 'N', desc: t('admin.keyNew'), run: () => f.userName.focus() }]);
 
   view.append(h('div', { class: 'grid' },
@@ -158,6 +273,7 @@ export async function mount(view, ctx) {
       status)),
     panel('CREATE_USER', form),
     serverPanel,
+    matrixPanel,
   ));
 
   await load().catch(fail);

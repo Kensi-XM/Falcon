@@ -228,6 +228,10 @@ push-сервисам (Google, Microsoft, Mozilla, Apple), поэтому сер
 Библиотека лежит в `Falcon/wwwroot/js/vendor/matrix`, собирается из `tools/matrix-bundle` (Node.js
 нужен только для обновления: `bash tools/matrix-bundle/build.sh --update`).
 
+Админ может менять `Homeserver`, `ServerName`, `AllowOtherServers` и `Proxy` в самом Falcon
+(USERS → MATRIX) без перезапуска; эти значения хранятся в `matrix-settings.json` в папке данных
+и важнее этого файла (пустое поле там означает «значение из этого файла»).
+
 **Matrix только через Tor** (Falcon, у которого Matrix-сервер чужой, где заблокирован Cloudflare,
 или просто чтобы трафик Matrix не выходил мимо Tor): укажите onion-адрес сервера. Тогда Falcon
 обращается к нему только через местный Tor (`sudo falcon tor` его ставит):
