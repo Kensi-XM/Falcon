@@ -73,14 +73,18 @@ public sealed class MatrixModule : IFalconModule
         var proxyUrl = MatrixOptions.EffectiveProxy(configuration);
         // BypassProxyOnLocal false + no bypass list: with a proxy set, everything goes through it.
         var proxy = proxyUrl is null ? null : new WebProxy(proxyUrl) { BypassProxyOnLocal = false };
+        // This Falcon's own homeserver: through the proxy too - unless it is on this machine or in
+        // the home network (127.0.0.1:8008 on the board): that never leaves the house, and Tor
+        // could not reach it anyway. Other servers (matrix.org...) always go through the proxy.
+        var ownProxy = proxy is not null && !OnThisNetwork(configuration[$"{MatrixOptions.Section}:Homeserver"]) ? proxy : null;
         services.AddHttpClient(nameof(MatrixModule), c => c.Timeout = TimeSpan.FromMinutes(5)) // /sync waits up to 30 s
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
             {
                 AllowAutoRedirect = false, // a redirect would be the browser's business, not Falcon's
                 UseCookies = false,
                 AutomaticDecompression = DecompressionMethods.None, // bytes pass through as they are
-                Proxy = proxy,
-                UseProxy = proxy is not null,
+                Proxy = ownProxy,
+                UseProxy = ownProxy is not null,
             });
         // Other homeservers (named at sign-in): the same, but it connects only to public addresses -
         // checked on every connection, after DNS, so a name that points (or later re-points) at
@@ -108,6 +112,15 @@ public sealed class MatrixModule : IFalconModule
     }
 
     internal const string ExternalClient = nameof(MatrixModule) + ".External";
+
+    /// <summary>The homeserver address is this machine or the home network (localhost, 127.x, 192.168.x...).</summary>
+    private static bool OnThisNetwork(string? homeserver)
+    {
+        var url = string.IsNullOrWhiteSpace(homeserver) ? new MatrixOptions().Homeserver : homeserver;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var home)) return false;
+        if (home.IsLoopback || home.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)) return true;
+        return IPAddress.TryParse(home.Host.Trim('[', ']'), out var ip) && !HomeserverDirectory.IsPublic(ip);
+    }
 
     private static async ValueTask<Stream> ConnectPublicOnlyAsync(SocketsHttpConnectionContext context, CancellationToken token)
     {

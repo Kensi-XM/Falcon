@@ -219,7 +219,7 @@ and nothing else (no federation or admin paths). Media is served sandboxed.
 | `Matrix:ServerName` | empty | the part after `:` in user IDs, shown at sign-in (`kensi.cc`) |
 | `Matrix:MaxUploadMB` | `100` | largest upload passed on |
 | `Matrix:AllowOtherServers` | `true` | sign-in may name another homeserver (matrix.org...); Falcon finds it via `.well-known` and passes requests on to `/api/matrix/ext/<server>/...` - https only, never to loopback / LAN / private addresses (checked at every connection) |
-| `Matrix:Proxy` | empty | every Matrix request through this proxy, e.g. Tor `socks5://127.0.0.1:9050` (server names are resolved by the proxy, so no DNS lookup leaves directly either). Empty and `Matrix:Homeserver` is a `.onion` address: Tor at `127.0.0.1:9050` is used by itself. Through Tor, `.onion` servers can also be named at sign-in |
+| `Matrix:Proxy` | empty | Matrix requests through this proxy, e.g. Tor `socks5://127.0.0.1:9050`: other servers (matrix.org...) always, this Falcon's own homeserver unless it is on this machine or in the home network (`127.0.0.1:8008` stays direct - it never leaves the house) (server names are resolved by the proxy, so no DNS lookup leaves directly either). Empty and `Matrix:Homeserver` is a `.onion` address: Tor at `127.0.0.1:9050` is used by itself. Through Tor, `.onion` servers can also be named at sign-in |
 
 The page needs WebAssembly (`'wasm-unsafe-eval'` in Falcon's CSP: only Falcon's own files). The
 library is in `Falcon/wwwroot/js/vendor/matrix`, built from `tools/matrix-bundle` (Node.js is
