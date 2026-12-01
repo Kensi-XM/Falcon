@@ -1463,7 +1463,7 @@ export async function mount(view, ctx) {
     const out = [];
     let last = 0;
     for (const match of text.matchAll(chat.MENTION_RE)) {
-      const name = match[2].replace(/[.\-]+$/, ''); // "@kensi." - the dot ends the sentence
+      const name = match[2].replace(/[.\-]+$/, ''); // "@alice." - the dot ends the sentence
       const person = chat.personNamed(name);
       if (!person) continue;
       const start = match.index + match[1].length;

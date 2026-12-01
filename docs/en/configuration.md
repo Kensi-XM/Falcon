@@ -216,7 +216,7 @@ and nothing else (no federation or admin paths). Media is served sandboxed.
 |---|---|---|
 | `Falcon:Modules:Matrix` | `false` | switches the section on |
 | `Matrix:Homeserver` | `http://127.0.0.1:8008` | the homeserver's client API as Falcon reaches it (usually the same machine) |
-| `Matrix:ServerName` | empty | the part after `:` in user IDs, shown at sign-in (`kensi.cc`) |
+| `Matrix:ServerName` | empty | the part after `:` in user IDs, shown at sign-in (`example.org`) |
 | `Matrix:MaxUploadMB` | `100` | largest upload passed on |
 | `Matrix:AllowOtherServers` | `true` | sign-in may name another homeserver (matrix.org...); Falcon finds it via `.well-known` and passes requests on to `/api/matrix/ext/<server>/...` - https only, never to loopback / LAN / private addresses (checked at every connection) |
 | `Matrix:Proxy` | empty | Matrix requests through this proxy, e.g. Tor `socks5://127.0.0.1:9050`: other servers (matrix.org...) always, this Falcon's own homeserver unless it is on this machine or in the home network (`127.0.0.1:8008` stays direct - it never leaves the house) (server names are resolved by the proxy, so no DNS lookup leaves directly either). Empty and `Matrix:Homeserver` is a `.onion` address: Tor at `127.0.0.1:9050` is used by itself. Through Tor, `.onion` servers can also be named at sign-in |
@@ -236,7 +236,7 @@ address. Falcon then talks to it only through the local Tor (`sudo falcon tor` i
 ```ini
 Falcon:Modules:Matrix = true
 Matrix:Homeserver = http://<the homeserver's onion>.onion
-Matrix:ServerName = kensi.cc
+Matrix:ServerName = example.org
 # Matrix:Proxy = socks5://127.0.0.1:9050   (implied by the .onion address)
 ```
 

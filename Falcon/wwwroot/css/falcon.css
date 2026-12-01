@@ -1088,7 +1088,7 @@ dialog.img-viewer::backdrop { background: rgb(0 0 0 / .7); }
 /* ---------- MATRIX (panels/matrix.js), Discord-like ----------
    computer:  [ ROOMS list            ][ # room · 🔒 · 3 members          ]
               [ ...                   ][ messages                         ]
-              [ (A) kensi  ● ⚙        ][ message...                 SEND ]
+              [ (A) alice  ● ⚙        ][ message...                 SEND ]
    phone:     one screen at a time (data-view): the room list, a room (‹ back), settings. */
 .mx-card { display: flex; flex-direction: column; height: calc(100vh - 90px - var(--np-space, 0px)); min-height: 320px; }
 .mx-card > .panel-body { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 0; }
