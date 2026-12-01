@@ -30,6 +30,24 @@ public sealed class MatrixOptions
     /// countries) is avoided. Empty = direct.
     /// </summary>
     public string Proxy { get; set; } = "";
+
+    /// <summary>Tor's SOCKS port on this machine (the system Tor service).</summary>
+    public const string LocalTor = "socks5://127.0.0.1:9050";
+
+    /// <summary>
+    /// The proxy actually used: Matrix:Proxy, or Tor when the Homeserver is a .onion address (an
+    /// onion can only be reached through Tor - and then nothing of MATRIX goes out directly).
+    /// The name of the target goes to the proxy unresolved (SOCKS5 with a domain name), so DNS
+    /// lookups do not leave through the local network either.
+    /// </summary>
+    public static string? EffectiveProxy(IConfiguration configuration)
+    {
+        if (configuration[$"{Section}:Proxy"] is { Length: > 0 } proxy && !string.IsNullOrWhiteSpace(proxy)) return proxy.Trim();
+        return Uri.TryCreate(configuration[$"{Section}:Homeserver"], UriKind.Absolute, out var home) &&
+               home.Host.EndsWith(".onion", StringComparison.OrdinalIgnoreCase)
+            ? LocalTor
+            : null;
+    }
 }
 
 /// <summary>
@@ -52,7 +70,9 @@ public sealed class MatrixModule : IFalconModule
     public void AddServices(IServiceCollection services, IConfiguration configuration)
     {
         services.Configure<MatrixOptions>(configuration.GetSection(MatrixOptions.Section));
-        var proxy = configuration["Matrix:Proxy"] is { Length: > 0 } p ? new WebProxy(p) : null;
+        var proxyUrl = MatrixOptions.EffectiveProxy(configuration);
+        // BypassProxyOnLocal false + no bypass list: with a proxy set, everything goes through it.
+        var proxy = proxyUrl is null ? null : new WebProxy(proxyUrl) { BypassProxyOnLocal = false };
         services.AddHttpClient(nameof(MatrixModule), c => c.Timeout = TimeSpan.FromMinutes(5)) // /sync waits up to 30 s
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
             {
@@ -143,7 +163,7 @@ public sealed class MatrixModule : IFalconModule
                 return Results.Ok(new { baseUrl = "/api/matrix/hs", serverName = own });
             if (!options.Value.AllowOtherServers)
                 return Results.Json(new { errcode = "M_FORBIDDEN", error = "Only this server's own Matrix server is allowed here" }, statusCode: 403);
-            if (!HomeserverDirectory.ValidName(name))
+            if (!directory.ValidName(name))
                 return Results.Json(new { errcode = "M_INVALID_PARAM", error = "Not a server name" }, statusCode: 400);
             var found = await directory.ResolveAsync(name, token);
             return found is null
@@ -229,7 +249,7 @@ public sealed class MatrixModule : IFalconModule
         IOptions<MatrixOptions> options, HomeserverDirectory directory, ILoggerFactory loggers)
     {
         var name = server.ToLowerInvariant();
-        if (!options.Value.AllowOtherServers || !HomeserverDirectory.ValidName(name))
+        if (!options.Value.AllowOtherServers || !directory.ValidName(name))
         {
             await Error(http, StatusCodes.Status403Forbidden, "M_FORBIDDEN", "Not passed on by Falcon");
             return;

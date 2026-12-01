@@ -13,8 +13,18 @@ namespace Falcon.Modules.Matrix;
 /// https only, public addresses only (the connection itself is checked too, see MatrixModule).
 /// Found servers are remembered for an hour, missing ones for two minutes.
 /// </summary>
-public sealed partial class HomeserverDirectory(IHttpClientFactory clients, ILogger<HomeserverDirectory> logger)
+public sealed partial class HomeserverDirectory(IHttpClientFactory clients, IConfiguration configuration,
+    ILogger<HomeserverDirectory> logger)
 {
+    /// <summary>MATRIX goes through Tor (Matrix:Proxy or a .onion Homeserver): .onion servers may be named too.</summary>
+    private readonly bool _overTor = MatrixOptions.EffectiveProxy(configuration) is not null;
+
+    // A v3 onion address: 56 base32 characters.
+    [GeneratedRegex(@"^[a-z2-7]{56}\.onion$")]
+    private static partial Regex OnionPattern();
+
+    private static bool IsOnion(string name) => OnionPattern().IsMatch(name);
+
     private static readonly TimeSpan KeepFound = TimeSpan.FromHours(1);
     private static readonly TimeSpan KeepMissing = TimeSpan.FromMinutes(2);
     private const int MaxAnswerBytes = 64 * 1024;
@@ -24,7 +34,9 @@ public sealed partial class HomeserverDirectory(IHttpClientFactory clients, ILog
     [GeneratedRegex(@"^(?=.{4,253}(:|$))[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(?::\d{1,5})?$")]
     private static partial Regex NamePattern();
 
-    public static bool ValidName(string name) =>
+    public bool ValidName(string name) => (_overTor && IsOnion(name)) || PublicName(name);
+
+    private static bool PublicName(string name) =>
         NamePattern().IsMatch(name) && !name.EndsWith(".local", StringComparison.Ordinal) &&
         !name.EndsWith(".lan", StringComparison.Ordinal) && !name.EndsWith(".internal", StringComparison.Ordinal) &&
         !name.EndsWith(".onion", StringComparison.Ordinal) && !IPAddress.TryParse(name.Split(':')[0], out _);
@@ -41,15 +53,18 @@ public sealed partial class HomeserverDirectory(IHttpClientFactory clients, ILog
         {
             var client = clients.CreateClient(MatrixModule.ExternalClient);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            timeout.CancelAfter(TimeSpan.FromSeconds(_overTor ? 60 : 15)); // a Tor circuit takes a while
 
-            var candidate = new Uri($"https://{name}/");
+            // An onion is reached over plain http: Tor itself encrypts and authenticates it.
+            var onion = IsOnion(name);
+            var candidate = new Uri($"{(onion ? "http" : "https")}://{name}/");
             using (var wellKnown = await GetJsonAsync(client, new Uri(candidate, ".well-known/matrix/client"), timeout.Token))
             {
                 if (wellKnown?.RootElement.TryGetProperty("m.homeserver", out var hs) == true &&
                     hs.TryGetProperty("base_url", out var baseUrl) &&
                     Uri.TryCreate(baseUrl.GetString()?.TrimEnd('/') + "/", UriKind.Absolute, out var announced) &&
-                    announced.Scheme == Uri.UriSchemeHttps && string.IsNullOrEmpty(announced.Query))
+                    (announced.Scheme == Uri.UriSchemeHttps || (announced.Scheme == Uri.UriSchemeHttp && IsOnion(announced.Host))) &&
+                    string.IsNullOrEmpty(announced.Query))
                     candidate = announced;
             }
             using var versions = await GetJsonAsync(client, new Uri(candidate, "_matrix/client/versions"), timeout.Token);
