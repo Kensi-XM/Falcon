@@ -188,7 +188,7 @@ export async function mount(view, ctx) {
     mxHome.value = mx.overrides?.homeserver ?? '';
     mxHome.placeholder = mx.defaults.homeserver;
     mxName.value = mx.overrides?.serverName ?? '';
-    mxName.placeholder = mx.defaults.serverName || 'kensi.cc';
+    mxName.placeholder = mx.defaults.serverName || 'example.org';
     const proxy = mx.overrides?.proxy ?? mx.defaults.proxy ?? '';
     mxDraft = { others: mx.allowOtherServers, tor: Boolean(proxy) };
     mxProxy.value = proxy || mx.localTor;

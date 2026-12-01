@@ -15,7 +15,7 @@ namespace Falcon.Modules.Matrix;
 /// take effect at once: the clients are rebuilt, no restart.
 ///
 ///   Homeserver        this Falcon's own Matrix server (http://127.0.0.1:8008, or an .onion)
-///   ServerName        the part after ":" in its user IDs (kensi.cc)
+///   ServerName        the part after ":" in its user IDs (example.org)
 ///   AllowOtherServers sign-in may name another server (matrix.org...)
 ///   Proxy             e.g. Tor "socks5://127.0.0.1:9050": other servers always go through it, the
 ///                     own one too unless it is on this machine / in the home network. "" = off.
