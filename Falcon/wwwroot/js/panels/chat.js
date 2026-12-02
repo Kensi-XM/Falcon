@@ -18,6 +18,7 @@ import { audioCard } from '../audio-card.js';
 import { viewImages, isPlainClick } from '../viewer.js';
 import { openCalendar, forgetDays } from '../chat-calendar.js';
 import * as notify from '../notify.js';
+import { swipeToReply } from '../swipe-reply.js';
 
 const URL_RE = /(https?:\/\/[^\s<>"']+)/g;
 const LINK = { online: 'ok', connecting: 'info', reconnecting: 'warn', offline: 'err' };
@@ -186,6 +187,13 @@ export async function mount(view, ctx) {
   const { t } = ctx;
   const { state } = chat;
   const list = h('div', { class: 'chat-list', role: 'log', 'aria-live': 'polite' });
+  // Phones: swipe a message to the right to answer it (swipe-reply.js).
+  const messageOf = new WeakMap(); // message element -> its message
+  swipeToReply(list, {
+    selector: '.chat-msg[data-id]',
+    canReply: (el) => messageOf.has(el),
+    onReply: (el) => { const m = messageOf.get(el); if (m) startReply(m); },
+  });
   // Display settings of this device (chat settings, DISPLAY): time format, day lines, hover highlight.
   let timeFormat = loadPref(TIME_KEY, TIME_FORMATS, 'hm');
   let showDays = loadPref(DAYS_KEY, ['on', 'off'], 'on') === 'on';
@@ -1866,6 +1874,7 @@ export async function mount(view, ctx) {
       select(el, m);
     });
     el.addEventListener('falcon-select', () => select(el, m, { keyboard: true })); // keyboard ↑/↓
+    messageOf.set(el, m);
     return el;
   }
 

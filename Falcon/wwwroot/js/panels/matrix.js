@@ -16,6 +16,7 @@ import * as player from '../player.js';
 import { voiceSupport, voicePrefs, startRecording, fmtDuration, MAX_MS } from '../voice.js';
 import { sendFile, mediaUrl, saveMedia, safeType } from '../matrix-media.js';
 import * as notify from '../notify.js';
+import { swipeToReply } from '../swipe-reply.js';
 
 const sessionKey = (falconUser) => `falcon.matrix.session.${falconUser}`;
 
@@ -569,6 +570,15 @@ export async function mount(view, ctx) {
   pinObserver.observe(timeline);
   pinObserver.observe(scroller);
   offs.push(() => pinObserver.disconnect());
+  // Phones: swipe a message to the right to answer it (swipe-reply.js).
+  swipeToReply(scroller, {
+    selector: '.mx-msg[data-id]',
+    onReply: (el) => {
+      const room = client?.getRoom(roomId);
+      const ev = room?.findEventById(el.dataset.id);
+      if (ev && !ev.status && !ev.isRedacted()) startReply(ev, room);
+    },
+  });
   const main = h('section', { class: 'mx-main' }, chatPane, emptyMain); // + the status line (showRoomsLayout)
 
   // Encryption did not start: said once, plainly, and it stays (not a note that the next one replaces).

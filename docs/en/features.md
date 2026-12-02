@@ -30,7 +30,8 @@ on the server.
 - **Messages.** Reply, edit, copy, delete: tap or click a message, or use the keyboard (`↑ ↓`
   to pick a message, then `R` reply, `E` edit, `C` copy, `Del` delete). `↑` in an empty box
   edits your last message. Moderators (a right given in USERS) delete other people's messages,
-  but never an admin's.
+  but never an admin's. On a phone, swipe a message to the right to answer it (as in Telegram):
+  "↩" appears, a short buzz says it is far enough, let go - the reply is ready. MATRIX too.
 - **Formatting.** ` ```code``` ` blocks with highlighting and a COPY button, `` `code` ``,
   `||spoiler||`, `**bold**`, `__italic__`, `~~strike~~`. Links become clickable; `@name`
   mentions a user (in the colour they picked).
