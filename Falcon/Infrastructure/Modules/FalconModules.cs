@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Falcon.Infrastructure.Auth;
 using Falcon.Modules.Admin;
 using Falcon.Modules.Air;
+using Falcon.Modules.Charger;
 using Falcon.Modules.Chat;
 using Falcon.Modules.Dashboard;
 using Falcon.Modules.Files;
@@ -21,6 +22,7 @@ public static class FalconModules
         new DashboardModule(),
         new WledModule(),
         new AirModule(),
+        new ChargerModule(),
         new ChatModule(),
         new MusicModule(),
         new FilesModule(),

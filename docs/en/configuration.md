@@ -36,6 +36,7 @@ over `appsettings.json`.
 | `Falcon:Modules:Files` | `true` | FILES |
 | `Falcon:Modules:Wled` | `true` | LED_CONTROL (needs `Wled:Host`) |
 | `Falcon:Modules:Air` | `true` | AIR_MONITOR (Linux with Bluetooth, needs `Air:DeviceMac`) |
+| `Falcon:Modules:Charger` | `false` | CHARGER: Anker Prime Charger 250W over Bluetooth (Linux) |
 
 The installers and `docker-compose.yml` start with CHAT, MUSIC and FILES on and the two
 device sections off. DASHBOARD and USERS cannot be switched off.
@@ -254,6 +255,13 @@ converts a recorded voice message to Ogg/Opus with ffmpeg (`Falcon:Voice:Ffmpeg`
 | `Air:DeviceMac` | empty | the sensor's Bluetooth address (`bluetoothctl devices`) |
 | `Air:Adapter` | `hci0` | Bluetooth adapter |
 | `Air:StaleAfterSeconds` | `120` | shown as offline after this long without data |
+| `Charger:DeviceMac` | empty | the charger's Bluetooth address; empty = the first `A2345_xxxx` found |
+| `Charger:Adapter` | `hci0` | Bluetooth adapter |
+| `Charger:Region` | `GB` | two-letter region told to the charger after connecting (as the Anker app does) |
+
+The charger asks for a press on its knob the first time Falcon connects; Falcon then keeps
+its client token in `charger-client-token` in the data folder, and the charger recognises it
+from then on. The protocol is ported from [SolixBLE](https://github.com/flip-dots/SolixBLE) (MIT).
 
 ## Logging
 

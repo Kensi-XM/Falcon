@@ -211,6 +211,27 @@ function quickActions(ctx) {
     });
   }
 
+  // --- CHARGER tile: total power and how many ports are in use ---
+  if (ctx.hasModule('charger')) {
+    const total = h('span', { class: 'qa-value muted' }, '--');
+    const extra = h('span', { class: 'muted qa-sub' });
+    tiles.push(h('div', { class: 'qa-tile' },
+      h('a', { class: 'qa-label', href: '#/charger' }, 'CHARGER'), total, extra));
+    refreshers.push(async () => {
+      try {
+        const s = await ctx.api('/api/charger/state');
+        const online = s.status === 'online';
+        total.className = `qa-value ${online ? 'ok' : s.status === 'error' ? 'err' : 'muted'}`;
+        total.textContent = online ? `${s.totalWatts.toFixed(1)} W` : t(`charger.status.${s.status}`);
+        const used = (s.ports ?? []).filter((p) => p.status === 1 || p.watts > 0.05);
+        extra.textContent = online ? (used.length ? used.map((p) => `${p.name} ${p.watts.toFixed(1)} W`).join(' · ') : t('charger.idle')) : '';
+      } catch {
+        total.className = 'qa-value err';
+        total.textContent = t('dash.unavailable');
+      }
+    });
+  }
+
   // --- shortcuts to the other sections ---
   const nav = ctx.me.modules
     .filter((m) => m.id !== 'dashboard')

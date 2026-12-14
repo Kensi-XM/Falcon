@@ -103,6 +103,18 @@ Personal folder (only you) and a shared folder (everyone with FILES). Resumable 
 4 GB, pictures open in the image viewer. The uploader (or, in the shared folder, an admin)
 deletes files.
 
+## Charger (Anker Prime 250W)
+
+The Anker Prime Charger 250W (A2345) over Bluetooth, locally: no Anker cloud. Off by default
+(`Falcon:Modules:Charger = true`, Linux with Bluetooth). Live power, voltage and current of the
+six ports (C1–C4, A1, A2), the total out of 250 W, and the day as a chart (per-minute averages,
+peak, average and Wh; kept while Falcon runs). DASHBOARD shows a CHARGER tile.
+
+The first connection must be confirmed on the charger: the page says when and counts down;
+press the knob. Missed it? Press CONNECT and try again. Falcon keeps its client token, so this
+happens once. While Falcon is connected the Anker app reaches the charger over Wi-Fi only
+(one Bluetooth client at a time). Read-only for now: port on/off comes later.
+
 ## Matrix (in development)
 
 A client for your own Matrix homeserver (Continuwuity, Synapse...), in Falcon's look. Off by

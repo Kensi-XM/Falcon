@@ -37,6 +37,7 @@ falcon.conf (Linux)      Falcon:Modules:Wled = false
 | `Falcon:Modules:Files` | `true` | FILES |
 | `Falcon:Modules:Wled` | `true` | LED_CONTROL (нужен `Wled:Host`) |
 | `Falcon:Modules:Air` | `true` | AIR_MONITOR (Linux с Bluetooth, нужен `Air:DeviceMac`) |
+| `Falcon:Modules:Charger` | `false` | CHARGER: зарядное Anker Prime 250 Вт по Bluetooth (Linux) |
 
 Установщики и `docker-compose.yml` начинают с включёнными CHAT, MUSIC и FILES и выключенными
 разделами устройств. DASHBOARD и USERS выключить нельзя.
@@ -257,6 +258,13 @@ Matrix:ServerName = example.org
 | `Air:DeviceMac` | пусто | Bluetooth-адрес датчика (`bluetoothctl devices`) |
 | `Air:Adapter` | `hci0` | Bluetooth-адаптер |
 | `Air:StaleAfterSeconds` | `120` | через сколько секунд без данных датчик считается отключённым |
+| `Charger:DeviceMac` | пусто | Bluetooth-адрес зарядного; пусто = первое найденное `A2345_xxxx` |
+| `Charger:Adapter` | `hci0` | Bluetooth-адаптер |
+| `Charger:Region` | `GB` | двухбуквенный регион, который сообщается зарядному после подключения (как делает приложение Anker) |
+
+При первом подключении зарядное просит нажать на крутилку; потом Falcon хранит свой токен
+клиента в `charger-client-token` в папке данных, и зарядное узнаёт его само. Протокол
+перенесён из [SolixBLE](https://github.com/flip-dots/SolixBLE) (MIT).
 
 ## Журнал
 
