@@ -32,8 +32,22 @@ public sealed class AnkerChargerService(
 
     private TaskCompletionSource _connectNow = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    // The live connection, for commands from the page (null while not authorized).
+    private volatile AnkerSession? _session;
+    private volatile ChannelWriter<byte[]>? _outgoing;
+
     /// <summary>The page's CONNECT: stop waiting and try now.</summary>
     public void ConnectNow() => _connectNow.TrySetResult();
+
+    /// <summary>Port on/off. Ports: C1-C4, or "A" for A1 and A2 together. False = not connected.</summary>
+    public bool SetPort(string port, bool on)
+    {
+        var index = port.ToUpperInvariant() switch { "C1" => 1, "C2" => 2, "C3" => 3, "C4" => 4, "A" or "A1" or "A2" => 5, _ => 0 };
+        if (index == 0) throw new ArgumentException($"unknown port {port}");
+        if (_session is not { Authorized: true } session || _outgoing is not { } outgoing) return false;
+        logger.LogInformation("CHARGER: port {Port} {State}", index == 5 ? "A1+A2" : port.ToUpperInvariant(), on ? "on" : "off");
+        return outgoing.TryWrite(session.SetPort(index, on));
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -113,6 +127,8 @@ public sealed class AnkerChargerService(
             session.AuthorizedNow += () =>
             {
                 pairingUntil = null;
+                _session = session;
+                _outgoing = outgoing.Writer;
                 logger.LogInformation("CHARGER: connected to {Device}", device.Name ?? device.Address);
             };
             session.Telemetry += ports =>
@@ -178,6 +194,8 @@ public sealed class AnkerChargerService(
         }
         finally
         {
+            _session = null;
+            _outgoing = null;
             try { await BlueZGatt.CallAsync(connection, device.Path, "org.bluez.Device1", "Disconnect"); }
             catch (Exception) { /* already gone */ }
             if (state.Snapshot.Status is "online" or "connecting") Publish(state.SetStatus("searching"));

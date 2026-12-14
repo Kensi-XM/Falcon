@@ -170,6 +170,20 @@ public sealed class AnkerSession(string clientToken, string region, ILogger logg
     /// <summary>The keep-alive / subscription the charger needs every 10 s to keep streaming.</summary>
     public byte[] KeepAlive() => SessionCommand(0x420b, [AnkerParam.Raw(0xa1, [0x21])]);
 
+    /// <summary>
+    /// Switches a port on or off (command 4207). <paramref name="port"/>: 1-4 = C1-C4,
+    /// 5 = A1 and A2 together (the charger switches the USB-A pair as one).
+    /// </summary>
+    public byte[] SetPort(int port, bool on)
+    {
+        if (port is < 1 or > 5) throw new ArgumentOutOfRangeException(nameof(port));
+        return SessionCommand(0x4207, [
+            AnkerParam.Raw(0xa1, [0x21]),
+            AnkerParam.Typed(0xa2, 1, [(byte)(port - 1)]),
+            AnkerParam.Typed(0xa3, 1, [(byte)(on ? 1 : 0)]),
+        ]);
+    }
+
     public List<byte[]> OnFrame(AnkerFrame frame)
     {
         var payload = frame.Payload;

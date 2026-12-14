@@ -113,7 +113,9 @@ peak, average and Wh; kept while Falcon runs). DASHBOARD shows a CHARGER tile.
 The first connection must be confirmed on the charger: the page says when and counts down;
 press the knob. Missed it? Press CONNECT and try again. Falcon keeps its client token, so this
 happens once. While Falcon is connected the Anker app reaches the charger over Wi-Fi only
-(one Bluetooth client at a time). Read-only for now: port on/off comes later.
+(one Bluetooth client at a time). ON / OFF under each port switches it (C1–C4 one by one;
+A1 and A2 only together, the charger switches the USB-A pair as one); the page shows the
+result with the next reading, and the KERNEL_LOG notes who switched what.
 
 ## Matrix (in development)
 

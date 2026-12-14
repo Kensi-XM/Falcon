@@ -1245,3 +1245,5 @@ dialog.img-viewer::backdrop { background: rgb(0 0 0 / .7); }
 .charger-chart-line { stroke: var(--primary-color); stroke-width: 1; fill: none; vector-effect: non-scaling-stroke; }
 .charger-chart-note { margin: 6px 0 0; font-size: .85em; }
 @media (max-width: 600px) { .charger-ports { grid-template-columns: repeat(2, 1fr); } }
+.charger-port-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; font-size: .8em; }
+.charger-port-pair { font-size: .9em; }

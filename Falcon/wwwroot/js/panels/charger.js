@@ -51,6 +51,33 @@ export async function mount(view, ctx) {
     banner.replaceChildren(h('b', null, t('charger.pressKnob')), left != null ? h('span', { class: 'charger-count' }, ` ${left} s`) : null);
   }
 
+  // ---------- ports: on / off ----------
+  let busyPort = null;
+  function portButton(port, on, online) {
+    return h('button', {
+      class: `msg-act${on ? '' : ' err'}`, type: 'button', disabled: !online || busyPort === port,
+      title: t(on ? 'charger.portOn' : 'charger.portOff', { port: port === 'A' ? 'A1+A2' : port }),
+      onclick: () => switchPort(port, on),
+    }, t(on ? 'charger.on' : 'charger.off'));
+  }
+
+  async function switchPort(port, on) {
+    busyPort = port;
+    render();
+    const label = port === 'A' ? 'A1+A2' : port;
+    try {
+      await ctx.api('/api/charger/port', { method: 'POST', body: { port, on } });
+      ctx.log('ok', `charger: ${t(on ? 'charger.portOn' : 'charger.portOff', { port: label })}`);
+    } catch (err) {
+      ctx.log('err', `charger: ${label}: ${err.message}`);
+      status.className = 'err';
+      status.textContent = `> ${label}: ${err.message}`;
+    } finally {
+      // The next telemetry (every few seconds) shows the result; until then the buttons rest.
+      setTimeout(() => { busyPort = null; render(); }, 1500);
+    }
+  }
+
   // ---------- ports ----------
   function render() {
     const s = snapshot;
@@ -64,11 +91,16 @@ export async function mount(view, ctx) {
     ports.replaceChildren(...names.map((name) => {
       const p = s.ports?.find((x) => x.name === name);
       const active = online && p && (p.status === 1 || p.watts > 0.05);
+      // A1 and A2 are switched together by the charger: their buttons say so.
+      const target = name.startsWith('A') ? 'A' : name;
       return h('div', { class: `charger-port${active ? ' active' : ''}` },
         h('span', { class: 'charger-port-name' }, name),
         h('span', { class: 'charger-port-w' }, active ? `${p.watts.toFixed(1)} W` : '—'),
         h('span', { class: 'muted charger-port-va' }, active ? `${p.volts.toFixed(1)} V · ${p.amps.toFixed(2)} A` : t(online ? 'charger.free' : 'charger.unknown')),
-        h('span', { class: 'charger-bar' }, h('i', { style: `width:${active ? Math.min(100, (p.watts / PORT_MAX[name]) * 100) : 0}%` })));
+        h('span', { class: 'charger-bar' }, h('i', { style: `width:${active ? Math.min(100, (p.watts / PORT_MAX[name]) * 100) : 0}%` })),
+        h('span', { class: 'charger-port-btns' },
+          portButton(target, true, online), portButton(target, false, online),
+          target === 'A' ? h('span', { class: 'muted charger-port-pair' }, 'A1+A2') : null));
     }));
 
     const parts = [t(`charger.status.${s.status}`)];

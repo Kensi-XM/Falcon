@@ -80,6 +80,8 @@ public sealed class ChargerState
     }
 }
 
+public sealed record PortRequest(string? Port, bool On);
+
 /// <summary>Server -> browser push: "state" (snapshot) and "minute" (a new history point).</summary>
 [FalconHub("charger")]
 public sealed class ChargerHub(ChargerState state) : Hub
@@ -117,6 +119,22 @@ public sealed class ChargerModule : IFalconModule
 
         // GET /api/charger/history - per-minute averages of the total power, last 24 h.
         api.MapGet("/history", (ChargerState state) => state.History);
+
+        // POST /api/charger/port { port: "C1".."C4" | "A", on } - switch a port (A = A1 and A2 together).
+        // 409 = not connected to the charger right now.
+        api.MapPost("/port", (PortRequest body, AnkerChargerService service) =>
+        {
+            try
+            {
+                return service.SetPort(body.Port ?? "", body.On)
+                    ? Results.NoContent()
+                    : Results.Problem("The charger is not connected", statusCode: StatusCodes.Status409Conflict);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
 
         // POST /api/charger/connect - try again now (after a missed confirmation on the charger).
         api.MapPost("/connect", (AnkerChargerService service) =>
