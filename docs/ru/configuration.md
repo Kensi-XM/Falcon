@@ -202,7 +202,7 @@ push-сервисам (Google, Microsoft, Mozilla, Apple), поэтому сер
 
 | Настройка | По умолчанию | |
 |---|---|---|
-| `Falcon:DataDirectory` | `App_Data` рядом с программой; установщики: `/var/lib/falcon`, `C:\ProgramData\Falcon`, Docker `/data` | база `falcon.db`, ключи шифрования, загруженные файлы. Эту папку нужно резервировать |
+| `Falcon:DataDirectory` | `App_Data` рядом с программой; установщики: `/var/lib/falcon`, `C:\ProgramData\Falcon`, Docker `/data` | база `falcon.db`, замеры `history.db` (CHARGER, AIR_MONITOR; чтобы забыть их, остановите Falcon и удалите файл), ключи шифрования, загруженные файлы. Эту папку нужно резервировать |
 | `Files:StoragePath` | `<DataDirectory>/files` | загруженные файлы в другом месте, например на внешнем диске `/mnt/usb/falcon-files` (установщик Linux: после изменения запустите `install.sh` ещё раз, чтобы служба могла туда писать) |
 | `Files:MaxFileSizeMB` | `4096` | самый большой файл |
 | `Files:ChunkSizeMB` | `8` | размер куска загрузки; за Cloudflare держите меньше 100 |

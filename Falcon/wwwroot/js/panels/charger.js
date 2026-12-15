@@ -1,7 +1,10 @@
 // CHARGER: the Anker Prime Charger 250W over Bluetooth, live via SignalR (/hubs/charger).
-// Events: "state" (connection status + the six ports), "minute" (a new point of the day chart).
+// Event: "state" (connection status + the six ports). Under it HISTORY (history.js): the power of
+// every port, kept for good.
 // The first connection is confirmed on the charger itself: a banner counts down the seconds.
 import { h, panel, fmtTime } from '../dom.js';
+import { getLang } from '../i18n.js';
+import { historyPanel } from '../history.js';
 
 const MAX_WATTS = 250;   // the charger's total; also the top of a port bar
 const PORT_MAX = { C1: 140, C2: 140, C3: 100, C4: 100, A1: 18, A2: 18 }; // rough per-port ceilings for the bars
@@ -13,8 +16,23 @@ export async function mount(view, ctx) {
   const totalBar = h('i');
   const status = h('p', { class: 'muted', 'aria-live': 'polite' });
   const ports = h('div', { class: 'charger-ports' });
-  const chart = h('div', { class: 'charger-chart' });
-  const chartNote = h('p', { class: 'muted charger-chart-note' });
+
+  // Energy: Wh, from 1000 on kWh. In the calendar's small cells without the unit (k = kWh).
+  const num = (v, digits) => v.toLocaleString(getLang(), { maximumFractionDigits: digits });
+  const energy = (wh) => (wh >= 1000 ? `${num(wh / 1000, 2)} ${t('hist.kwh')}` : `${num(wh, wh < 10 ? 1 : 0)} ${t('hist.wh')}`);
+  const port = (key, slot) => ({ key, label: key.toUpperCase(), unit: t('hist.w'), plot: 'w', plotTitle: t('charger.power'), slot, digits: 1, zero: true });
+  const history = historyPanel(ctx, {
+    id: 'charger',
+    buckets: { hour: 10, day: 120, week: 900, month: 3600 },
+    series: [
+      { ...port('total', 0), label: t('charger.total'), on: true },
+      ...['c1', 'c2', 'c3', 'c4', 'a1', 'a2'].map((key, i) => port(key, i + 1)),
+    ],
+    heat: {
+      key: 'total', field: 'sum', zero: true, label: t('charger.heat'), format: energy,
+      short: (wh) => (wh >= 1000 ? `${num(wh / 1000, 1)}k` : num(wh, 0)),
+    },
+  });
 
   view.append(h('div', { class: 'grid' },
     h('div', { class: 'wide' }, panel('ANKER_PRIME_250W',
@@ -23,11 +41,10 @@ export async function mount(view, ctx) {
         h('span', { class: 'muted' }, t('charger.total')), totalEl, h('span', { class: 'muted' }, `/ ${MAX_WATTS} W`),
         h('span', { class: 'charger-bar charger-bar-total' }, totalBar)),
       ports, status)),
-    h('div', { class: 'wide' }, panel('POWER_24H', chart, chartNote)),
+    h('div', { class: 'wide' }, history.el),
   ));
 
   let snapshot = null;
-  let history = [];
 
   // ---------- banner: the charger is waiting for a press on its knob ----------
   const connectBtn = h('button', { class: 'btn btn-primary', type: 'button', onclick: () => reconnect() }, t('charger.connect'));
@@ -112,49 +129,12 @@ export async function mount(view, ctx) {
     renderBanner();
   }
 
-  // ---------- the day: per-minute averages of the total, as bars ----------
-  function renderChart() {
-    if (!history.length) {
-      chart.replaceChildren();
-      chartNote.textContent = t('charger.noHistory');
-      return;
-    }
-    const max = Math.max(5, ...history.map((x) => x.watts));
-    const ns = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('viewBox', `0 0 ${24 * 60} 100`);
-    svg.setAttribute('preserveAspectRatio', 'none');
-    svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-label', t('charger.chartLabel'));
-    const start = Date.now() - 24 * 3600 * 1000;
-    const path = history.map((x) => {
-      const minute = Math.round((new Date(x.time) - start) / 60000);
-      return minute >= 0 ? `M${minute} 100V${100 - (x.watts / max) * 100}` : '';
-    }).join('');
-    const p = document.createElementNS(ns, 'path');
-    p.setAttribute('d', path);
-    p.setAttribute('class', 'charger-chart-line');
-    svg.append(p);
-    chart.replaceChildren(svg);
-    const peak = history.reduce((a, b) => (b.watts > a.watts ? b : a));
-    const avg = history.reduce((a, b) => a + b.watts, 0) / history.length;
-    // Energy: each point is a one-minute average -> W·min / 60 = Wh.
-    const wh = history.reduce((a, b) => a + b.watts, 0) / 60;
-    chartNote.textContent = t('charger.chartNote', {
-      peak: peak.watts.toFixed(1), at: fmtTime(peak.time).slice(0, 5), avg: avg.toFixed(1), wh: wh.toFixed(1), max: max.toFixed(0),
-    });
-  }
-
   const tick = setInterval(renderBanner, 1000);
-
-  try { history = await ctx.api('/api/charger/history'); } catch { history = []; }
-  renderChart();
 
   let hub;
   try {
     hub = await ctx.connectHub('/hubs/charger', {
       state: (s) => { snapshot = s; render(); },
-      minute: (m) => { history.push(m); history = history.slice(-24 * 60); renderChart(); },
     });
   } catch (err) {
     ctx.setLink('offline', 'err');
@@ -163,5 +143,5 @@ export async function mount(view, ctx) {
     status.textContent = t('hub.failed', { msg: err.message });
   }
 
-  return () => { clearInterval(tick); hub?.stop(); };
+  return () => { clearInterval(tick); history.stop(); hub?.stop(); };
 }

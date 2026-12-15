@@ -20,6 +20,7 @@ namespace Falcon.Modules.Charger;
 /// </summary>
 public sealed class AnkerChargerService(
     ChargerState state,
+    ChargerRecorder recorder,
     IHubContext<ChargerHub> hub,
     IOptions<ChargerOptions> options,
     FalconPaths paths,
@@ -134,9 +135,8 @@ public sealed class AnkerChargerService(
             session.Telemetry += ports =>
             {
                 lastData = DateTimeOffset.UtcNow;
-                var (snapshot, minute) = state.SetPorts(ports);
-                Publish(snapshot);
-                if (minute is not null) _ = hub.Clients.All.SendAsync("minute", minute);
+                recorder.Add(ports);
+                Publish(state.SetPorts(ports));
             };
 
             using var valueWatch = await BlueZGatt.WatchPropertiesAsync(connection, notifyPath, props =>
@@ -196,6 +196,7 @@ public sealed class AnkerChargerService(
         {
             _session = null;
             _outgoing = null;
+            recorder.Finish();
             try { await BlueZGatt.CallAsync(connection, device.Path, "org.bluez.Device1", "Disconnect"); }
             catch (Exception) { /* already gone */ }
             if (state.Snapshot.Status is "online" or "connecting") Publish(state.SetStatus("searching"));

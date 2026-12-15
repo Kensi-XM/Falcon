@@ -1,6 +1,8 @@
 // AIR_MONITOR: Qingping sensor readings pushed live via SignalR (/hubs/air, event "reading").
 // Shows "offline" when no packet arrived for Air:StaleAfterSeconds (default 2 min).
 import { h, panel, fmtTime } from '../dom.js';
+import { getLang } from '../i18n.js';
+import { historyPanel } from '../history.js';
 
 // Thresholds -> status color.
 const level = (value, ok, warn) => (value == null ? 'muted' : value < ok ? 'ok' : value < warn ? 'warn' : 'err');
@@ -17,15 +19,33 @@ export async function mount(view, ctx) {
   const { t } = ctx;
   const metrics = h('div', { class: 'metrics' }, h('p', { class: 'muted' }, t('air.waiting')));
   const status = h('p', { class: 'muted', 'aria-live': 'polite' });
-  const history = h('tbody');
+  const recent = h('tbody');
+
+  // HISTORY: 5-minute averages, kept for good. Every unit has its own chart.
+  const keep = historyPanel(ctx, {
+    id: 'air',
+    buckets: { day: 300, week: 1800, month: 7200 },
+    series: [
+      { key: 'co2', label: 'CO2', unit: 'ppm', plot: 'co2', slot: 1, digits: 0, on: true },
+      { key: 'pm25', label: 'PM2.5', unit: 'µg/m³', plot: 'pm', plotTitle: 'PM, µg/m³', slot: 2, digits: 0, zero: true },
+      { key: 'pm10', label: 'PM10', unit: 'µg/m³', plot: 'pm', plotTitle: 'PM, µg/m³', slot: 3, digits: 0, zero: true },
+      { key: 'temperature', label: t('air.temp'), unit: '°C', plot: 'temp', slot: 4, digits: 1, on: true },
+      { key: 'humidity', label: t('air.humidity'), unit: '%', plot: 'rh', slot: 5, digits: 0, on: true },
+    ],
+    heat: {
+      key: 'co2', field: 'avg', label: t('air.heat'),
+      format: (v) => `${v.toLocaleString(getLang(), { maximumFractionDigits: 0 })} ppm`, short: (v) => String(Math.round(v)),
+    },
+  });
 
   view.append(h('div', { class: 'grid' },
     h('div', { class: 'wide' }, panel('AIR_QUALITY', metrics, status)),
-    h('div', { class: 'wide' }, panel('SENSOR_HISTORY',
+    h('div', { class: 'wide' }, keep.el),
+    h('div', { class: 'wide' }, panel('LAST_READINGS',
       h('table', null,
         h('thead', null, h('tr', null,
           [t('air.time'), 'CO2', 'PM2.5', 'PM10', t('air.temp'), t('air.rh')].map((x) => h('th', null, x)))),
-        history))),
+        recent))),
   ));
 
   const config = await ctx.api('/api/air/config').catch(() => ({ source: 'ble', staleAfterSeconds: 120 }));
@@ -61,11 +81,11 @@ export async function mount(view, ctx) {
       r.battery != null ? metric(t('air.battery'), r.battery, '%', level(100 - r.battery, 80, 90)) : null);
     renderStatus();
 
-    // History: only when values changed (keepalive packets repeat the same numbers).
+    // The last readings: only when values changed (keepalive packets repeat the same numbers).
     if (changed) {
-      history.prepend(h('tr', null,
+      recent.prepend(h('tr', null,
         [fmtTime(r.time), r.co2, r.pm25, r.pm10, r.temperature, r.humidity].map((v) => h('td', null, show(v)))));
-      while (history.children.length > 10) history.lastChild.remove();
+      while (recent.children.length > 10) recent.lastChild.remove();
     }
   }
 
@@ -80,5 +100,5 @@ export async function mount(view, ctx) {
     metrics.replaceChildren(h('p', { class: 'err' }, t('hub.failed', { msg: err.message })));
   }
 
-  return () => { clearInterval(timer); hub?.stop(); };
+  return () => { clearInterval(timer); keep.stop(); hub?.stop(); };
 }

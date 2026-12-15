@@ -1,3 +1,4 @@
+using Falcon.Infrastructure.History;
 using Falcon.Infrastructure.Modules;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Options;
@@ -113,6 +114,7 @@ public sealed class AirModule : IFalconModule
             services.AddHostedService<QingpingBleService>();
         else
             services.AddHostedService<AirDemoService>();
+        services.AddHostedService<AirRecorder>();
     }
 
     public void MapEndpoints(RouteGroupBuilder api)
@@ -120,6 +122,9 @@ public sealed class AirModule : IFalconModule
         // GET /api/air/latest - latest value (for the Android app or the initial render).
         api.MapGet("/latest", (AirState state) =>
             state.Latest is { } r ? Results.Ok(r) : Results.NoContent());
+
+        // GET /api/air/history/range and /history/days - 5-minute averages kept for good (history.db).
+        api.MapHistory(AirRecorder.Series);
 
         // GET /api/air/config - where the data comes from and when to show "offline".
         api.MapGet("/config", (IOptions<AirOptions> options) => new

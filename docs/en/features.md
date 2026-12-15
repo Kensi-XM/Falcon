@@ -107,8 +107,8 @@ deletes files.
 
 The Anker Prime Charger 250W (A2345) over Bluetooth, locally: no Anker cloud. Off by default
 (`Falcon:Modules:Charger = true`, Linux with Bluetooth). Live power, voltage and current of the
-six ports (C1–C4, A1, A2), the total out of 250 W, and the day as a chart (per-minute averages,
-peak, average and Wh; kept while Falcon runs). DASHBOARD shows a CHARGER tile.
+six ports (C1–C4, A1, A2), and the total out of 250 W; below them HISTORY (next section).
+DASHBOARD shows a CHARGER tile.
 
 The first connection must be confirmed on the charger: the page says when and counts down;
 press the knob. Missed it? Press CONNECT and try again. Falcon keeps its client token, so this
@@ -116,6 +116,25 @@ happens once. While Falcon is connected the Anker app reaches the charger over W
 (one Bluetooth client at a time). ON / OFF under each port switches it (C1–C4 one by one;
 A1 and A2 only together, the charger switches the USB-A pair as one); the page shows the
 result with the next reading, and the KERNEL_LOG notes who switched what.
+
+## History of measurements (CHARGER and AIR_MONITOR)
+
+Both sections keep their measurements for good and show them as HISTORY: by day, week or month
+(the charger by hour too), with arrows to go back and NOW to return.
+
+- **Pick what to show**: the total and each port of the charger; CO2, PM2.5, PM10, temperature
+  and humidity of the air. Every unit has its own chart. The page remembers the choice.
+- **Calendar**: the fuller the color, the more energy the charger gave that day (Wh), or the
+  higher the average CO2. A click on a day opens it.
+- **Chart**: move over it for the exact values, click to zoom in (month or week → day → hour).
+  From the keyboard: arrow keys move the cursor (with Shift 10 points), Enter zooms in.
+  A break in the line = nothing was measured (Falcon off, no connection).
+- **Table** under it: average, maximum and energy (air: minimum) of the period shown.
+
+The charger is recorded every 10 seconds while something charges and every 5 minutes while
+idle; the air every 5 minutes. Everything is in `history.db` in the data folder: about 18 MB a
+year of ordinary use, about 105 MB if the charger worked without a single pause. Nothing is
+ever deleted by itself.
 
 ## Matrix (in development)
 

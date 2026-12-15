@@ -1,3 +1,4 @@
+using Falcon.Infrastructure.History;
 using Falcon.Infrastructure.Modules;
 using Microsoft.AspNetCore.SignalR;
 
@@ -18,7 +19,7 @@ public sealed class ChargerOptions
     public string Region { get; set; } = "GB";
 }
 
-/// <summary>What the page shows: connection state, the six ports, a day of total power.</summary>
+/// <summary>What the page shows live: connection state and the six ports.</summary>
 public sealed record ChargerSnapshot(
     string Status,            // off | searching | connecting | pairing | online | error
     string? Message,
@@ -28,21 +29,13 @@ public sealed record ChargerSnapshot(
     IReadOnlyList<AnkerPort> Ports,
     double TotalWatts);
 
-/// <summary>Latest charger state kept in memory, plus per-minute averages of the total for 24 h.</summary>
+/// <summary>Latest charger state kept in memory (the history is written by <see cref="ChargerRecorder"/>).</summary>
 public sealed class ChargerState
 {
-    public sealed record Sample(DateTimeOffset Time, double Watts);
-
     private readonly Lock _lock = new();
     private ChargerSnapshot _snapshot = new("off", null, null, null, null, [], 0);
-    private readonly LinkedList<Sample> _history = new();
-    private DateTimeOffset _minute;
-    private double _sum;
-    private int _count;
 
     public ChargerSnapshot Snapshot { get { lock (_lock) return _snapshot; } }
-
-    public IReadOnlyList<Sample> History { get { lock (_lock) return [.. _history]; } }
 
     public ChargerSnapshot SetStatus(string status, string? message = null, DateTimeOffset? pairingUntil = null, string? device = null)
     {
@@ -53,36 +46,21 @@ public sealed class ChargerState
         }
     }
 
-    /// <summary>New port values; returns the snapshot and a finished minute sample, if one ended.</summary>
-    public (ChargerSnapshot Snapshot, Sample? Minute) SetPorts(IReadOnlyList<AnkerPort> ports)
+    /// <summary>New port values.</summary>
+    public ChargerSnapshot SetPorts(IReadOnlyList<AnkerPort> ports)
     {
         lock (_lock)
         {
-            var now = DateTimeOffset.UtcNow;
             var total = Math.Round(ports.Sum(p => p.Watts), 2);
-            _snapshot = _snapshot with { Status = "online", Message = null, PairingUntil = null, Updated = now, Ports = ports, TotalWatts = total };
-
-            Sample? done = null;
-            var minute = new DateTimeOffset(now.Year, now.Month, now.Day, now.Hour, now.Minute, 0, TimeSpan.Zero);
-            if (minute != _minute && _count > 0)
-            {
-                done = new Sample(_minute, Math.Round(_sum / _count, 2));
-                _history.AddLast(done);
-                while (_history.Count > 24 * 60) _history.RemoveFirst();
-                _sum = 0;
-                _count = 0;
-            }
-            _minute = minute;
-            _sum += total;
-            _count++;
-            return (_snapshot, done);
+            _snapshot = _snapshot with { Status = "online", Message = null, PairingUntil = null, Updated = DateTimeOffset.UtcNow, Ports = ports, TotalWatts = total };
+            return _snapshot;
         }
     }
 }
 
 public sealed record PortRequest(string? Port, bool On);
 
-/// <summary>Server -> browser push: "state" (snapshot) and "minute" (a new history point).</summary>
+/// <summary>Server -> browser push: "state" (the snapshot).</summary>
 [FalconHub("charger")]
 public sealed class ChargerHub(ChargerState state) : Hub
 {
@@ -108,6 +86,7 @@ public sealed class ChargerModule : IFalconModule
     {
         services.Configure<ChargerOptions>(configuration.GetSection(ChargerOptions.Section));
         services.AddSingleton<ChargerState>();
+        services.AddSingleton<ChargerRecorder>();
         services.AddSingleton<AnkerChargerService>();
         services.AddHostedService(sp => sp.GetRequiredService<AnkerChargerService>());
     }
@@ -117,8 +96,8 @@ public sealed class ChargerModule : IFalconModule
         // GET /api/charger/state - the latest snapshot (also for the dashboard tile).
         api.MapGet("/state", (ChargerState state) => state.Snapshot);
 
-        // GET /api/charger/history - per-minute averages of the total power, last 24 h.
-        api.MapGet("/history", (ChargerState state) => state.History);
+        // GET /api/charger/history/range and /history/days - the power kept for good (history.db).
+        api.MapHistory(ChargerRecorder.Series);
 
         // POST /api/charger/port { port: "C1".."C4" | "A", on } - switch a port (A = A1 and A2 together).
         // 409 = not connected to the charger right now.

@@ -199,7 +199,7 @@ The upload waits for the result, which keeps it under Cloudflare's 100 s request
 
 | Setting | Default | |
 |---|---|---|
-| `Falcon:DataDirectory` | `App_Data` next to the app; installers: `/var/lib/falcon`, `C:\ProgramData\Falcon`, Docker `/data` | database `falcon.db`, encryption keys, uploaded files. Back this folder up |
+| `Falcon:DataDirectory` | `App_Data` next to the app; installers: `/var/lib/falcon`, `C:\ProgramData\Falcon`, Docker `/data` | database `falcon.db`, measurements `history.db` (CHARGER, AIR_MONITOR; delete it with Falcon stopped to forget them), encryption keys, uploaded files. Back this folder up |
 | `Files:StoragePath` | `<DataDirectory>/files` | uploaded files elsewhere, e.g. an external disk `/mnt/usb/falcon-files` (Linux installer: run `install.sh` again after setting it, so the service may write there) |
 | `Files:MaxFileSizeMB` | `4096` | largest file |
 | `Files:ChunkSizeMB` | `8` | upload piece size; keep below 100 behind Cloudflare |

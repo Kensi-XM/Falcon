@@ -3,6 +3,7 @@ using Falcon.Data;
 using Falcon.Infrastructure;
 using Falcon.Infrastructure.Auth;
 using Falcon.Infrastructure.Cli;
+using Falcon.Infrastructure.History;
 using Falcon.Infrastructure.Modules;
 using Falcon.Infrastructure.Storage;
 using Falcon.Infrastructure.Web;
@@ -76,6 +77,11 @@ builder.Services.AddHostedService<FileCleanupService>();
 builder.Services.AddHostedService<AudioScanService>(); // tags of audio uploaded before tags were read
 builder.Services.AddSingleton<VoiceCompressor>();     // voice messages from recorder apps -> small Opus (ffmpeg)
 builder.Services.AddSingleton<ServerSettings>();      // switches an admin changes in Falcon (USERS -> SERVER)
+
+// Measurements kept for good (CHARGER, AIR_MONITOR): history.db. Registered before the modules,
+// so it stops after them and still writes what they hand over while stopping.
+builder.Services.AddSingleton<HistoryStore>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<HistoryStore>());
 
 // SQLite database: a single file, no separate DB server - ideal for a 2 GB board.
 builder.Services.AddDbContext<FalconDbContext>(options =>
