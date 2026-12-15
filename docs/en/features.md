@@ -113,9 +113,21 @@ DASHBOARD shows a CHARGER tile.
 The first connection must be confirmed on the charger: the page says when and counts down;
 press the knob. Missed it? Press CONNECT and try again. Falcon keeps its client token, so this
 happens once. While Falcon is connected the Anker app reaches the charger over Wi-Fi only
-(one Bluetooth client at a time). ON / OFF under each port switches it (C1–C4 one by one;
-A1 and A2 only together, the charger switches the USB-A pair as one); the page shows the
-result with the next reading, and the KERNEL_LOG notes who switched what.
+(one Bluetooth client at a time). 
+- **Switch**: every port on or off (C1–C4 one by one; A1 and A2 only together, the charger
+  switches the USB-A pair as one). It shows the position the charger reports, so "switched
+  off" and "free" (nothing plugged in) are told apart. Falcon's log notes who switched what.
+- **TIMER…** under a port: switch it off after 30 minutes, 1, 2, 4 hours or your own time
+  (up to 24 hours). The charger itself counts down, also when Falcon is off.
+- **When it is charged** (same place): NOTHING, TELL ME (a notification) or SWITCH OFF (and a
+  notification). Charged = the port gave real power for at least 2 minutes and then less than
+  2 W for 5 minutes; both numbers can be changed (a laptop that is in use draws more). It
+  happens once per plugging in, and only while Falcon is connected to the charger. The
+  notification goes to whoever chose it, on the devices with system notifications on (⚙ in
+  CHAT), so it needs CHAT and push; switching off works without them.
+- **Device**: the maker of what is plugged into C1–C4, if the device tells it over USB-C
+  (hover for its numbers). Many say nothing.
+- **Warnings**: overheating and port faults reported by the charger.
 
 ## History of measurements (CHARGER and AIR_MONITOR)
 

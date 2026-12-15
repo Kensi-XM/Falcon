@@ -1,6 +1,5 @@
 using System.Threading.Channels;
 using Falcon.Infrastructure.Storage;
-using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Options;
 using Tmds.DBus.Protocol;
 
@@ -19,12 +18,10 @@ namespace Falcon.Modules.Charger;
 /// charger over Wi-Fi only.
 /// </summary>
 public sealed class AnkerChargerService(
-    ChargerState state,
-    ChargerRecorder recorder,
-    IHubContext<ChargerHub> hub,
+    ChargerFeed feed,
     IOptions<ChargerOptions> options,
     FalconPaths paths,
-    ILogger<AnkerChargerService> logger) : BackgroundService
+    ILogger<AnkerChargerService> logger) : BackgroundService, IChargerLink
 {
     private const string NotifyUuid = "8c850003-0302-41c5-b46e-cf057c562025";
     private const string WriteUuid = "8c850002-0302-41c5-b46e-cf057c562025";
@@ -40,21 +37,36 @@ public sealed class AnkerChargerService(
     /// <summary>The page's CONNECT: stop waiting and try now.</summary>
     public void ConnectNow() => _connectNow.TrySetResult();
 
-    /// <summary>Port on/off. Ports: C1-C4, or "A" for A1 and A2 together. False = not connected.</summary>
-    public bool SetPort(string port, bool on)
+    public bool SetPort(string port, bool on) => Send(s => s.SetPort(port, on));
+
+    public bool SetTimer(string port, int seconds) => Send(s => s.SetTimer(port, seconds));
+
+    // A command, then the settings again: the page shows what the charger really did.
+    private bool Send(Func<AnkerSession, byte[]> command)
     {
-        var index = port.ToUpperInvariant() switch { "C1" => 1, "C2" => 2, "C3" => 3, "C4" => 4, "A" or "A1" or "A2" => 5, _ => 0 };
-        if (index == 0) throw new ArgumentException($"unknown port {port}");
         if (_session is not { Authorized: true } session || _outgoing is not { } outgoing) return false;
-        logger.LogInformation("CHARGER: port {Port} {State}", index == 5 ? "A1+A2" : port.ToUpperInvariant(), on ? "on" : "off");
-        return outgoing.TryWrite(session.SetPort(index, on));
+        if (!outgoing.TryWrite(command(session))) return false;
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(700);
+            await RefreshAsync(session, outgoing);
+        });
+        return true;
+    }
+
+    // Asking for the settings pauses the live readings; the keep-alive starts them again.
+    private static async Task RefreshAsync(AnkerSession session, ChannelWriter<byte[]> outgoing)
+    {
+        outgoing.TryWrite(session.RequestSettings());
+        await Task.Delay(400);
+        outgoing.TryWrite(session.KeepAlive());
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (!OperatingSystem.IsLinux())
         {
-            Publish(state.SetStatus("error", "Bluetooth (BlueZ) works only on Linux"));
+            feed.Status("error", "Bluetooth (BlueZ) works only on Linux");
             return;
         }
         var token = ClientToken();
@@ -73,7 +85,7 @@ public sealed class AnkerChargerService(
             catch (Exception ex)
             {
                 logger.LogWarning("CHARGER: {Message}. Retrying in {Seconds} s.", ex.Message, RetryDelay.TotalSeconds);
-                Publish(state.SetStatus("error", ex.Message));
+                feed.Status("error", ex.Message);
             }
 
             // A missed confirmation waits for the user (each attempt makes the charger ask again).
@@ -92,9 +104,9 @@ public sealed class AnkerChargerService(
         using var connection = new DBusConnection(DBusAddress.System!);
         await connection.ConnectAsync();
 
-        Publish(state.SetStatus("searching"));
+        feed.Status("searching");
         var device = await FindAsync(connection, adapterPath, o.DeviceMac, stoppingToken);
-        Publish(state.SetStatus("connecting", device: device.Name ?? device.Address));
+        feed.Status("connecting", device: device.Name ?? device.Address);
 
         using var lost = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         using var deviceWatch = await BlueZGatt.WatchPropertiesAsync(connection, device.Path, props =>
@@ -123,7 +135,7 @@ public sealed class AnkerChargerService(
             {
                 pairingUntil = DateTimeOffset.UtcNow.AddSeconds(window + 5);
                 logger.LogInformation("CHARGER: confirm Falcon on the charger (press the knob) within {Seconds} s", window);
-                Publish(state.SetStatus("pairing", null, pairingUntil));
+                feed.Status("pairing", null, pairingUntil);
             };
             session.AuthorizedNow += () =>
             {
@@ -135,9 +147,10 @@ public sealed class AnkerChargerService(
             session.Telemetry += ports =>
             {
                 lastData = DateTimeOffset.UtcNow;
-                recorder.Add(ports);
-                Publish(state.SetPorts(ports));
+                feed.Ports(ports, this);
             };
+            session.Settings += feed.Settings;
+            session.Devices += feed.Devices;
 
             using var valueWatch = await BlueZGatt.WatchPropertiesAsync(connection, notifyPath, props =>
             {
@@ -151,7 +164,7 @@ public sealed class AnkerChargerService(
                 catch (Exception ex)
                 {
                     logger.LogWarning("CHARGER: {Message}", ex.Message);
-                    Publish(state.SetStatus("error", ex.Message));
+                    feed.Status("error", ex.Message);
                     lost.Cancel();
                 }
             });
@@ -171,14 +184,14 @@ public sealed class AnkerChargerService(
                 if (writer.IsFaulted) throw writer.Exception!.InnerException ?? writer.Exception;
                 if (session.Authorized)
                 {
-                    outgoing.Writer.TryWrite(session.KeepAlive());
+                    await RefreshAsync(session, outgoing.Writer);
                     if (DateTimeOffset.UtcNow - lastData > SilenceLimit)
                         throw new TimeoutException("no data from the charger for a minute");
                 }
                 else if (pairingUntil is { } until && DateTimeOffset.UtcNow > until)
                 {
                     missed = true;
-                    Publish(state.SetStatus("pairing", "missed"));
+                    feed.Status("pairing", "missed");
                     break;
                 }
                 else if (pairingUntil is null && DateTimeOffset.UtcNow - lastData > SilenceLimit)
@@ -196,10 +209,10 @@ public sealed class AnkerChargerService(
         {
             _session = null;
             _outgoing = null;
-            recorder.Finish();
+            feed.Finish();
             try { await BlueZGatt.CallAsync(connection, device.Path, "org.bluez.Device1", "Disconnect"); }
             catch (Exception) { /* already gone */ }
-            if (state.Snapshot.Status is "online" or "connecting") Publish(state.SetStatus("searching"));
+            if (feed.Snapshot.Status is "online" or "connecting") feed.Status("searching");
         }
     }
 
@@ -259,5 +272,4 @@ public sealed class AnkerChargerService(
         }
     }
 
-    private void Publish(ChargerSnapshot snapshot) => _ = hub.Clients.All.SendAsync("state", snapshot);
 }

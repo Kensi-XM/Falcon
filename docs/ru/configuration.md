@@ -258,12 +258,14 @@ Matrix:ServerName = example.org
 | `Air:DeviceMac` | пусто | Bluetooth-адрес датчика (`bluetoothctl devices`) |
 | `Air:Adapter` | `hci0` | Bluetooth-адаптер |
 | `Air:StaleAfterSeconds` | `120` | через сколько секунд без данных датчик считается отключённым |
+| `Charger:Mode` | `Ble` | `Ble` - настоящее зарядное по Bluetooth (Linux, BlueZ); `Demo` - выдуманные показания, чтобы попробовать страницу |
 | `Charger:DeviceMac` | пусто | Bluetooth-адрес зарядного; пусто = первое найденное `A2345_xxxx` |
 | `Charger:Adapter` | `hci0` | Bluetooth-адаптер |
 | `Charger:Region` | `GB` | двухбуквенный регион, который сообщается зарядному после подключения (как делает приложение Anker) |
 
 При первом подключении зарядное просит нажать на крутилку; потом Falcon хранит свой токен
-клиента в `charger-client-token` в папке данных, и зарядное узнаёт его само. Протокол
+клиента в `charger-client-token` в папке данных, и зарядное узнаёт его само. Что
+делать, когда устройство зарядилось, записано там же в `charger-settings.json`. Протокол
 перенесён из [SolixBLE](https://github.com/flip-dots/SolixBLE) (MIT).
 
 ## Журнал

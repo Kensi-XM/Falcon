@@ -276,6 +276,7 @@ export function onOpenMatrix(fn) { openMatrix = fn; }
 navigator.serviceWorker?.addEventListener('message', (e) => {
   if (e.data?.type === 'falcon-open-room') openRoom(e.data.room);
   if (e.data?.type === 'falcon-open-matrix') openMatrix(e.data.room);
+  if (e.data?.type === 'falcon-open-section' && /^[a-z]+$/.test(e.data.section)) location.hash = `#/${e.data.section}`;
 });
 
 async function showDesktop(title, body, room) {

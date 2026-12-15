@@ -138,6 +138,18 @@ public sealed class AnkerKeys(byte[] key, byte[] iv)
 public sealed record AnkerPort(string Name, int Status, double Volts, double Amps, double Watts);
 
 /// <summary>
+/// The switch and the shutdown timer of C1-C4 or of the USB-A pair ("A"). Unlike the live
+/// status, On says whether the port is switched on, also with nothing plugged in.
+/// </summary>
+public sealed record AnkerSwitch(string Port, bool On, bool TimerOn, int TimerSeconds, int TimerRemaining);
+
+/// <summary>What a USB-C device says about itself (USB Power Delivery): vendor and product number.</summary>
+public sealed record AnkerDevice(int Vendor, int Product);
+
+/// <summary>The charger's settings as it reports them on request (message 4200).</summary>
+public sealed record AnkerSettings(IReadOnlyList<AnkerSwitch> Switches, int Faults, string? Firmware);
+
+/// <summary>
 /// The negotiation as a state machine: <see cref="Start"/> gives the first frame, every frame the
 /// device sends goes to <see cref="OnFrame"/>, which returns the frames to write back.
 /// Events tell the service when the client is authorized, needs a press on the charger, or
@@ -150,6 +162,9 @@ public sealed class AnkerSession(string clientToken, string region, ILogger logg
     private const byte ClientEncrypt = 0x20;
     private const byte EcdhEncrypted = 0x44;
     private static readonly string[] PortNames = ["C1", "C2", "C3", "C4", "A1", "A2"];
+
+    /// <summary>What can be switched; the place in the list is the number in the commands.</summary>
+    public static readonly IReadOnlyList<string> Switchable = ["C1", "C2", "C3", "C4", "A"];
 
     private AnkerKeys? _sessionKeys;
     private ECDiffieHellman? _ecdh;
@@ -164,6 +179,10 @@ public sealed class AnkerSession(string clientToken, string region, ILogger logg
     public event Action<int>? ConfirmationRequired;
     public event Action? AuthorizedNow;
     public event Action<IReadOnlyList<AnkerPort>>? Telemetry;
+    public event Action<AnkerSettings>? Settings;
+
+    /// <summary>The devices on C1-C4; null = nothing there, or it does not say.</summary>
+    public event Action<IReadOnlyList<AnkerDevice?>>? Devices;
 
     public byte[] Start() => Negotiation(Connect, [AnkerParam.Raw(0xa1, AnkerParams.Timestamp())]);
 
@@ -171,17 +190,38 @@ public sealed class AnkerSession(string clientToken, string region, ILogger logg
     public byte[] KeepAlive() => SessionCommand(0x420b, [AnkerParam.Raw(0xa1, [0x21])]);
 
     /// <summary>
-    /// Switches a port on or off (command 4207). <paramref name="port"/>: 1-4 = C1-C4,
-    /// 5 = A1 and A2 together (the charger switches the USB-A pair as one).
+    /// Asks for the settings (the answer raises <see cref="Settings"/>). The live readings pause
+    /// until the next <see cref="KeepAlive"/>: send it some 0.4 s later.
     /// </summary>
-    public byte[] SetPort(int port, bool on)
+    public byte[] RequestSettings() => SessionCommand(0x4200, [AnkerParam.Raw(0xa1, [0x21])]);
+
+    /// <summary>
+    /// Switches a port on or off (command 4207). Ports as in <see cref="Switchable"/>: "A" is A1
+    /// and A2 together (the charger switches the USB-A pair as one).
+    /// </summary>
+    public byte[] SetPort(string port, bool on) => SessionCommand(0x4207, [
+        AnkerParam.Raw(0xa1, [0x21]),
+        AnkerParam.Typed(0xa2, 1, [Number(port)]),
+        AnkerParam.Typed(0xa3, 1, [(byte)(on ? 1 : 0)]),
+    ]);
+
+    /// <summary>Switches a port off after this many seconds (command 4209); 0 = cancel the timer.</summary>
+    public byte[] SetTimer(string port, int seconds)
     {
-        if (port is < 1 or > 5) throw new ArgumentOutOfRangeException(nameof(port));
-        return SessionCommand(0x4207, [
+        var timer = new byte[5]; // on / off, then the seconds
+        timer[0] = (byte)(seconds > 0 ? 1 : 0);
+        BinaryPrimitives.WriteInt32LittleEndian(timer.AsSpan(1), seconds);
+        return SessionCommand(0x4209, [
             AnkerParam.Raw(0xa1, [0x21]),
-            AnkerParam.Typed(0xa2, 1, [(byte)(port - 1)]),
-            AnkerParam.Typed(0xa3, 1, [(byte)(on ? 1 : 0)]),
+            AnkerParam.Typed(0xa2, 1, [Number(port)]),
+            AnkerParam.Typed(0xa3, 4, timer),
         ]);
+    }
+
+    private static byte Number(string port)
+    {
+        for (var i = 0; i < Switchable.Count; i++) if (Switchable[i] == port) return (byte)i;
+        throw new ArgumentException($"unknown port {port}");
     }
 
     public List<byte[]> OnFrame(AnkerFrame frame)
@@ -206,7 +246,8 @@ public sealed class AnkerSession(string clientToken, string region, ILogger logg
         if (frame.MsgType is 0x300 or 0x303 or 0xA00)
         {
             if (frame.Encrypted && !Authorized) return MarkAuthorized(); // a push we could read proves it
-            OnTelemetry(plain);
+            if (frame.MsgType == 0xA00) OnSettings(plain);
+            else OnTelemetry(plain);
         }
         return [];
     }
@@ -297,7 +338,7 @@ public sealed class AnkerSession(string clientToken, string region, ILogger logg
         AuthorizedNow?.Invoke();
         // What the app sends once authorized: subscribe, and tell it the region and our token.
         return [
-            SessionCommand(0x4200, [AnkerParam.Raw(0xa1, [0x21])]),
+            RequestSettings(),
             SessionCommand(0x420a, [
                 AnkerParam.Raw(0xa1, [0x21]),
                 AnkerParam.Typed(0xa2, 2, Encoding.ASCII.GetBytes(region)),
@@ -316,14 +357,50 @@ public sealed class AnkerSession(string clientToken, string region, ILogger logg
             if (!p.TryGetValue((byte)(0xa2 + i), out var port) || port.Legacy.Length < 8) return;
             var v = port.Legacy;
             int status = v[1];
-            // A frame with an unknown port status (the "68" one) carries no port values: skip it.
-            if (status > 2) return;
+            if (status > 2) return; // not the layout we know: no values rather than wrong ones
             ports.Add(new AnkerPort(PortNames[i], status,
                 BinaryPrimitives.ReadUInt16LittleEndian(v.AsSpan(2)) / 1000.0,
                 BinaryPrimitives.ReadUInt16LittleEndian(v.AsSpan(4)) / 1000.0,
                 BinaryPrimitives.ReadUInt16LittleEndian(v.AsSpan(6)) / 100.0));
         }
         Telemetry?.Invoke(ports);
+        OnDevices(p, 0xa8);
+    }
+
+    // The settings: aa-ad = C1-C4, ae = the USB-A pair, 19 bytes each: switch | schedule on (4) |
+    // schedule off (4) | timer on, seconds, remaining (1 + 4 + 4) | priority. a2 = firmware,
+    // a3 = faults, bd = devices.
+    private void OnSettings(byte[] plain)
+    {
+        var (_, p) = AnkerParams.Parse(plain);
+        var switches = new List<AnkerSwitch>();
+        for (var i = 0; i < Switchable.Count; i++)
+        {
+            if (!p.TryGetValue((byte)(0xaa + i), out var port) || port.Value.Length < 18) continue;
+            var v = port.Value;
+            if (v[0] > 1 || v[9] > 1) continue; // not the layout we know
+            switches.Add(new AnkerSwitch(Switchable[i], v[0] == 1, v[9] == 1,
+                (int)Math.Min(int.MaxValue, BinaryPrimitives.ReadUInt32LittleEndian(v.AsSpan(10))),
+                (int)Math.Min(int.MaxValue, BinaryPrimitives.ReadUInt32LittleEndian(v.AsSpan(14)))));
+        }
+        if (switches.Count == 0) return;
+
+        int Word(byte key) => p.TryGetValue(key, out var x) && x.Value.Length >= 2 ? BinaryPrimitives.ReadUInt16LittleEndian(x.Value) : 0;
+        var version = Word(0xa2); // 2116 = 2.1.1.6
+        Settings?.Invoke(new AnkerSettings(switches, Word(0xa3), version > 0 ? string.Join('.', version.ToString().ToCharArray()) : null));
+        OnDevices(p, 0xbd);
+    }
+
+    // Vendor and product of the devices on C1-C4. fffa, ffff and 0 stand for "none".
+    private void OnDevices(Dictionary<byte, AnkerParam> p, byte key)
+    {
+        if (!p.TryGetValue(key, out var list) || list.Value.Length < 16) return;
+        Devices?.Invoke(Enumerable.Range(0, 4).Select(i =>
+        {
+            var vendor = BinaryPrimitives.ReadUInt16LittleEndian(list.Value.AsSpan(i * 4));
+            return vendor is 0 or 0xfffa or 0xffff ? null
+                : new AnkerDevice(vendor, BinaryPrimitives.ReadUInt16LittleEndian(list.Value.AsSpan(i * 4 + 2)));
+        }).ToList());
     }
 
     private byte[] Negotiation(int message, List<AnkerParam> parameters)

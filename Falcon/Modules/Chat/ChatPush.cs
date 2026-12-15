@@ -158,7 +158,7 @@ public sealed class WebPushVapid
 /// </summary>
 public sealed partial class ChatPush(
     IServiceScopeFactory scopes, IHttpClientFactory http, WebPushVapid vapid, ChatPresence presence,
-    ServerSettings settings, ILogger<ChatPush> logger) : BackgroundService
+    ServerSettings settings, ILogger<ChatPush> logger) : BackgroundService, IUserNotifier
 {
     public const int MaxDevicesPerUser = 20;
 
@@ -272,6 +272,26 @@ public sealed partial class ChatPush(
         var payload = JsonSerializer.SerializeToUtf8Bytes(
             new { title = "FALCON", body = T(prefs.Lang, "test"), room = 0, tag = "falcon-test" }, JsonSerializerOptions.Web);
         return (int)await SendAsync(new Job(s.Id, s.Endpoint, s.P256dh, s.Auth, payload, true), CancellationToken.None);
+    }
+
+    /// <summary>A notification that is not a chat message (CHARGER: "charged"), to one user's devices.</summary>
+    public async Task NotifyAsync(string userId, Func<string, (string Title, string Body)> text, string section, string tag)
+    {
+        if (!settings.PushEnabled) return;
+        try
+        {
+            using var scope = scopes.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<FalconDbContext>();
+            foreach (var s in await db.PushSubscriptions.Where(s => s.UserId == userId).ToListAsync())
+            {
+                var (title, body) = text(ReadPrefs(s.Prefs).Lang ?? "en");
+                Queue(s, new { title, body, section, tag }, urgent: true);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Notification {Tag} failed", tag);
+        }
     }
 
     // ---------- sending ----------

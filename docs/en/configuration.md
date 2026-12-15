@@ -255,13 +255,15 @@ converts a recorded voice message to Ogg/Opus with ffmpeg (`Falcon:Voice:Ffmpeg`
 | `Air:DeviceMac` | empty | the sensor's Bluetooth address (`bluetoothctl devices`) |
 | `Air:Adapter` | `hci0` | Bluetooth adapter |
 | `Air:StaleAfterSeconds` | `120` | shown as offline after this long without data |
+| `Charger:Mode` | `Ble` | `Ble` = the real charger over Bluetooth (Linux, BlueZ); `Demo` = made-up readings for trying the page out |
 | `Charger:DeviceMac` | empty | the charger's Bluetooth address; empty = the first `A2345_xxxx` found |
 | `Charger:Adapter` | `hci0` | Bluetooth adapter |
 | `Charger:Region` | `GB` | two-letter region told to the charger after connecting (as the Anker app does) |
 
 The charger asks for a press on its knob the first time Falcon connects; Falcon then keeps
 its client token in `charger-client-token` in the data folder, and the charger recognises it
-from then on. The protocol is ported from [SolixBLE](https://github.com/flip-dots/SolixBLE) (MIT).
+from then on. What to do when a port's device is charged is kept in `charger-settings.json`
+there. The protocol is ported from [SolixBLE](https://github.com/flip-dots/SolixBLE) (MIT).
 
 ## Logging
 

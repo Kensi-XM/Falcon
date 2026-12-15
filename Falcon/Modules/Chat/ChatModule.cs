@@ -744,6 +744,7 @@ public sealed class ChatModule : IFalconModule
         services.AddSingleton<WebPushVapid>();
         services.AddSingleton<ChatPush>();
         services.AddHostedService(sp => sp.GetRequiredService<ChatPush>());
+        services.AddSingleton<IUserNotifier>(sp => sp.GetRequiredService<ChatPush>()); // for other modules
         services.AddHttpClient(nameof(ChatPush), c => c.Timeout = TimeSpan.FromSeconds(15));
     }
 

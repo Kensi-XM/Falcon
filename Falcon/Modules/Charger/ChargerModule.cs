@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Falcon.Infrastructure.History;
 using Falcon.Infrastructure.Modules;
 using Microsoft.AspNetCore.SignalR;
@@ -9,6 +10,9 @@ public sealed class ChargerOptions
 {
     public const string Section = "Charger";
 
+    /// <summary>"Ble" = the real charger over Bluetooth (Linux only); "Demo" = made-up readings.</summary>
+    public string Mode { get; set; } = "Ble";
+
     /// <summary>Bluetooth address of the charger; empty = the first "A2345_xxxx" Bluetooth finds.</summary>
     public string DeviceMac { get; set; } = "";
 
@@ -19,7 +23,16 @@ public sealed class ChargerOptions
     public string Region { get; set; } = "GB";
 }
 
-/// <summary>What the page shows live: connection state and the six ports.</summary>
+/// <summary>A switch on the page: C1-C4 or "A" (the USB-A pair). TimerEnds = when the port goes off.</summary>
+public sealed record ChargerSwitch(string Port, bool On, DateTimeOffset? TimerEnds);
+
+/// <summary>The device on a USB-C port, as it introduces itself.</summary>
+public sealed record ChargerDevice(string Name, string Code);
+
+/// <summary>A device was charged: when, and whether the port was switched off for it.</summary>
+public sealed record ChargerDone(DateTimeOffset Time, bool Off);
+
+/// <summary>What the page shows live: connection state, the six ports, the switches.</summary>
 public sealed record ChargerSnapshot(
     string Status,            // off | searching | connecting | pairing | online | error
     string? Message,
@@ -27,13 +40,20 @@ public sealed record ChargerSnapshot(
     string? Device,
     DateTimeOffset? Updated,
     IReadOnlyList<AnkerPort> Ports,
-    double TotalWatts);
+    double TotalWatts,
+    IReadOnlyList<ChargerSwitch> Switches,                    // empty = this firmware does not tell
+    IReadOnlyDictionary<string, ChargerDevice> Devices,
+    IReadOnlyDictionary<string, ChargerDone> Charged,
+    IReadOnlyDictionary<string, ChargeRule> Rules,
+    IReadOnlyList<string> Faults,                             // heat, C1-C4, A
+    string? Firmware);
 
 /// <summary>Latest charger state kept in memory (the history is written by <see cref="ChargerRecorder"/>).</summary>
-public sealed class ChargerState
+public sealed class ChargerState(ChargeWatcher watcher)
 {
     private readonly Lock _lock = new();
-    private ChargerSnapshot _snapshot = new("off", null, null, null, null, [], 0);
+    private ChargerSnapshot _snapshot = new("off", null, null, null, null, [], 0, [],
+        new Dictionary<string, ChargerDevice>(), new Dictionary<string, ChargerDone>(), watcher.Rules, [], null);
 
     public ChargerSnapshot Snapshot { get { lock (_lock) return _snapshot; } }
 
@@ -52,13 +72,76 @@ public sealed class ChargerState
         lock (_lock)
         {
             var total = Math.Round(ports.Sum(p => p.Watts), 2);
-            _snapshot = _snapshot with { Status = "online", Message = null, PairingUntil = null, Updated = DateTimeOffset.UtcNow, Ports = ports, TotalWatts = total };
+            _snapshot = _snapshot with { Status = "online", Message = null, PairingUntil = null, Updated = DateTimeOffset.UtcNow, Ports = ports, TotalWatts = total, Charged = StillCharged(ports, _snapshot.Switches) };
             return _snapshot;
         }
+    }
+
+    /// <summary>The charger's settings: switches, timers, faults.</summary>
+    public ChargerSnapshot SetSettings(AnkerSettings settings)
+    {
+        lock (_lock)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var switches = settings.Switches.Select(s =>
+            {
+                DateTimeOffset? ends = s.On && s.TimerOn && s.TimerRemaining > 0 ? now.AddSeconds(s.TimerRemaining) : null;
+                // The same timer read again differs by a second or two: keep the first answer.
+                var old = _snapshot.Switches.FirstOrDefault(x => x.Port == s.Port)?.TimerEnds;
+                if (ends is { } e && old is { } o && (e - o).Duration() < TimeSpan.FromSeconds(4)) ends = o;
+                return new ChargerSwitch(s.Port, s.On, ends);
+            }).ToList();
+            string[] names = ["heat", "C1", "C2", "C3", "C4", "A"];
+            _snapshot = _snapshot with
+            {
+                Switches = switches,
+                Faults = names.Where((_, i) => (settings.Faults & (1 << i)) != 0).ToList(),
+                Firmware = settings.Firmware ?? _snapshot.Firmware,
+                Charged = StillCharged(_snapshot.Ports, switches),
+            };
+            return _snapshot;
+        }
+    }
+
+    /// <summary>The devices on C1-C4; null = nothing changed.</summary>
+    public ChargerSnapshot? SetDevices(IReadOnlyList<AnkerDevice?> devices)
+    {
+        lock (_lock)
+        {
+            var named = new Dictionary<string, ChargerDevice>();
+            for (var i = 0; i < devices.Count; i++)
+                if (devices[i] is { } d) named[$"C{i + 1}"] = new ChargerDevice(UsbNames.Vendor(d.Vendor), $"{d.Vendor:X4}:{d.Product:X4}");
+            if (named.Count == _snapshot.Devices.Count && named.All(x => _snapshot.Devices.GetValueOrDefault(x.Key) == x.Value)) return null;
+            _snapshot = _snapshot with { Devices = named };
+            return _snapshot;
+        }
+    }
+
+    public ChargerSnapshot SetRules(IReadOnlyDictionary<string, ChargeRule> rules)
+    {
+        lock (_lock) return _snapshot = _snapshot with { Rules = rules };
+    }
+
+    public void SetCharged(string port, bool off)
+    {
+        lock (_lock)
+            _snapshot = _snapshot with { Charged = new Dictionary<string, ChargerDone>(_snapshot.Charged) { [port] = new(DateTimeOffset.UtcNow, off) } };
+    }
+
+    // "Charged at 21:05" stays until the port is switched on again, or (port left on) the device
+    // is unplugged. Right after switching off the charger may still report the old position.
+    private IReadOnlyDictionary<string, ChargerDone> StillCharged(IReadOnlyList<AnkerPort> ports, IReadOnlyList<ChargerSwitch> switches)
+    {
+        if (_snapshot.Charged.Count == 0) return _snapshot.Charged;
+        return _snapshot.Charged.Where(x => x.Value.Off
+            ? DateTimeOffset.UtcNow - x.Value.Time < TimeSpan.FromSeconds(30) || switches.FirstOrDefault(s => s.Port == x.Key) is not { On: true }
+            : ports.Any(p => (x.Key == "A" ? p.Name.StartsWith('A') : p.Name == x.Key) && p.Status != 0)).ToDictionary();
     }
 }
 
 public sealed record PortRequest(string? Port, bool On);
+public sealed record TimerRequest(string? Port, int Minutes);
+public sealed record RuleRequest(string? Port, string? Mode, double Watts, int Minutes);
 
 /// <summary>Server -> browser push: "state" (the snapshot).</summary>
 [FalconHub("charger")]
@@ -87,9 +170,33 @@ public sealed class ChargerModule : IFalconModule
         services.Configure<ChargerOptions>(configuration.GetSection(ChargerOptions.Section));
         services.AddSingleton<ChargerState>();
         services.AddSingleton<ChargerRecorder>();
-        services.AddSingleton<AnkerChargerService>();
-        services.AddHostedService(sp => sp.GetRequiredService<AnkerChargerService>());
+        services.AddSingleton<ChargeWatcher>();
+        services.AddSingleton<ChargerFeed>();
+        var options = configuration.GetSection(ChargerOptions.Section).Get<ChargerOptions>() ?? new ChargerOptions();
+        if (string.Equals(options.Mode, "Demo", StringComparison.OrdinalIgnoreCase)) AddLink<ChargerDemoService>(services);
+        else AddLink<AnkerChargerService>(services);
     }
+
+    private static void AddLink<T>(IServiceCollection services) where T : class, IChargerLink, IHostedService
+    {
+        services.AddSingleton<T>();
+        services.AddSingleton<IChargerLink>(sp => sp.GetRequiredService<T>());
+        services.AddHostedService(sp => sp.GetRequiredService<T>());
+    }
+
+    // "A1" and "A2" mean the pair: the charger switches them together. Null = no such port.
+    private static string? PortName(string? port) => port?.ToUpperInvariant() switch
+    {
+        "A" or "A1" or "A2" => "A",
+        { } p when AnkerSession.Switchable.Contains(p) => p,
+        _ => null,
+    };
+
+    private static IResult UnknownPort() => Results.Problem("Unknown port", statusCode: StatusCodes.Status400BadRequest);
+
+    private static IResult Sent(bool sent) => sent
+        ? Results.NoContent()
+        : Results.Problem("The charger is not connected", statusCode: StatusCodes.Status409Conflict);
 
     public void MapEndpoints(RouteGroupBuilder api)
     {
@@ -101,24 +208,39 @@ public sealed class ChargerModule : IFalconModule
 
         // POST /api/charger/port { port: "C1".."C4" | "A", on } - switch a port (A = A1 and A2 together).
         // 409 = not connected to the charger right now.
-        api.MapPost("/port", (PortRequest body, AnkerChargerService service) =>
+        api.MapPost("/port", (PortRequest body, IChargerLink link, ClaimsPrincipal user, ILogger<ChargerModule> logger) =>
         {
-            try
-            {
-                return service.SetPort(body.Port ?? "", body.On)
-                    ? Results.NoContent()
-                    : Results.Problem("The charger is not connected", statusCode: StatusCodes.Status409Conflict);
-            }
-            catch (ArgumentException ex)
-            {
-                return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
-            }
+            if (PortName(body.Port) is not { } port) return UnknownPort();
+            logger.LogInformation("CHARGER: port {Port} {State} by {User}", port, body.On ? "on" : "off", user.Identity?.Name);
+            return Sent(link.SetPort(port, body.On));
+        });
+
+        // POST /api/charger/timer { port, minutes } - switch the port off after 1-1440 minutes; 0 = cancel.
+        api.MapPost("/timer", (TimerRequest body, IChargerLink link, ClaimsPrincipal user, ILogger<ChargerModule> logger) =>
+        {
+            if (PortName(body.Port) is not { } port) return UnknownPort();
+            if (body.Minutes is < 0 or > 1440) return Results.Problem("0 to 1440 minutes", statusCode: StatusCodes.Status400BadRequest);
+            logger.LogInformation("CHARGER: port {Port} timer {Minutes} min by {User}", port, body.Minutes, user.Identity?.Name);
+            return Sent(link.SetTimer(port, body.Minutes * 60));
+        });
+
+        // PUT /api/charger/rule { port, mode: none | notify | off, watts, minutes } - what to do
+        // when the device on the port is charged. The notification goes to whoever set it.
+        api.MapPut("/rule", (RuleRequest body, ChargeWatcher watcher, ChargerFeed feed, ClaimsPrincipal user, ILogger<ChargerModule> logger) =>
+        {
+            if (PortName(body.Port) is not { } port) return UnknownPort();
+            if (body.Mode is not ("none" or "notify" or "off") || !(body.Watts is >= 0.5 and <= 100) || body.Minutes is < 1 or > 120)
+                return Results.Problem("Mode none, notify or off; 0.5 to 100 W; 1 to 120 minutes", statusCode: StatusCodes.Status400BadRequest);
+            watcher.SetRule(port, new ChargeRule(body.Mode, Math.Round(body.Watts, 1), body.Minutes, user.FindFirstValue(ClaimTypes.NameIdentifier)));
+            logger.LogInformation("CHARGER: port {Port}, when charged: {Mode} by {User}", port, body.Mode, user.Identity?.Name);
+            feed.RulesChanged();
+            return Results.NoContent();
         });
 
         // POST /api/charger/connect - try again now (after a missed confirmation on the charger).
-        api.MapPost("/connect", (AnkerChargerService service) =>
+        api.MapPost("/connect", (IChargerLink link) =>
         {
-            service.ConnectNow();
+            link.ConnectNow();
             return Results.NoContent();
         });
     }
