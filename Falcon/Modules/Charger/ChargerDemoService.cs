@@ -7,7 +7,10 @@ namespace Falcon.Modules.Charger;
 /// </summary>
 public sealed class ChargerDemoService(ChargerFeed feed, ILogger<ChargerDemoService> logger) : BackgroundService, IChargerLink
 {
-    private sealed class Port { public bool On = true; public int Timer; public DateTimeOffset? Ends; public DateTimeOffset Since = DateTimeOffset.UtcNow; }
+    private sealed class Port { public bool On = true; public int Timer; public DateTimeOffset? Ends; public DateTimeOffset Since = DateTimeOffset.UtcNow;
+        public AnkerTime TurnOn = new(false, 720, 0); public AnkerTime TurnOff = new(false, 720, 0); public bool Priority; }
+
+    private AnkerOptions _options = new(1, 60, 1, 0, 1, 0, 0, 1, new AnkerHours(8 * 60, 23 * 60, 127), null);
 
     private readonly Lock _lock = new();
     private readonly Dictionary<string, Port> _ports = AnkerSession.Switchable.ToDictionary(p => p, _ => new Port());
@@ -34,6 +37,49 @@ public sealed class ChargerDemoService(ChargerFeed feed, ILogger<ChargerDemoServ
             _ports[port].Timer = seconds;
             _ports[port].Ends = seconds > 0 ? DateTimeOffset.UtcNow.AddSeconds(seconds) : null;
         }
+        SendSettings();
+        return true;
+    }
+
+    public bool SetSchedule(string port, AnkerTime turnOn, AnkerTime turnOff)
+    {
+        lock (_lock) (_ports[port].TurnOn, _ports[port].TurnOff) = (turnOn, turnOff);
+        SendSettings();
+        return true;
+    }
+
+    public bool SetPriority(IReadOnlyList<string> ports)
+    {
+        lock (_lock)
+        {
+            foreach (var (name, p) in _ports) p.Priority = ports.Contains(name);
+            _options = _options with { Mode = 2 };
+        }
+        SendSettings();
+        return true;
+    }
+
+    public bool SetOption(string name, int value)
+    {
+        lock (_lock)
+            _options = name switch
+            {
+                "mode" => _options with { Mode = value },
+                "brightness" => _options with { Brightness = value },
+                "timeout" => _options with { Timeout = value },
+                "clock" => _options with { Clock = value },
+                "clock24" => _options with { Clock24 = value },
+                "knob" => _options with { Knob = value },
+                "compatibility" => _options with { Compatibility = value },
+                _ => _options with { Identify = value },
+            };
+        SendSettings();
+        return true;
+    }
+
+    public bool SetScreenHours(AnkerHours hours)
+    {
+        lock (_lock) _options = _options with { Hours = hours };
         SendSettings();
         return true;
     }
@@ -82,7 +128,8 @@ public sealed class ChargerDemoService(ChargerFeed feed, ILogger<ChargerDemoServ
         List<AnkerSwitch> switches;
         lock (_lock)
             switches = [.. _ports.Select(p => new AnkerSwitch(p.Key, p.Value.On, p.Value.Ends is not null, p.Value.Timer,
-                p.Value.Ends is { } ends ? (int)(ends - now).TotalSeconds : 0))];
-        feed.Settings(new AnkerSettings(switches, 0, "2.1.1.6"));
+                p.Value.Ends is { } ends ? (int)(ends - now).TotalSeconds : 0,
+                p.Value.TurnOn, p.Value.TurnOff, p.Value.Priority))];
+        feed.Settings(new AnkerSettings(switches, 0, "2.1.1.6", _options));
     }
 }

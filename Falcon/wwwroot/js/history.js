@@ -11,7 +11,19 @@ import { loadLocal, saveLocal } from './prefs.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const MARGIN = { left: 46, right: 14, top: 10, bottom: 22 };
+const CACHE_MAX = 80;
 const GAP_BUCKETS = 3; // shorter holes are bridged, longer ones are a gap: nothing was measured
+
+// Answers already seen: going back to a section, a range or a month shows them at once, and what
+// can still change is asked for again behind them. Only in memory: a reload starts empty.
+const cache = new Map(); // url -> { value, at }
+function cachePut(url, value) {
+  cache.delete(url);
+  cache.set(url, { value, at: Date.now() });
+  if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
+}
+/** Asked for over an hour after its end: everything of that time is written, it stays as it is. */
+const isFinal = (hit, end) => hit != null && hit.at > +end + 3600e3;
 
 const s = (tag, attrs, text) => {
   const el = document.createElementNS(NS, tag);
@@ -174,9 +186,14 @@ export function historyPanel(ctx, opts) {
     if (!quiet) { hover = null; renderTip(); }
     renderControls();
     renderCalendarMarks();
-    plots.classList.add('loading');
+    const url = `/api/${opts.id}/history/range?from=${+from / 1000}&to=${+to / 1000}&bucket=${opts.buckets[range]}`;
+    const hit = cache.get(url);
+    if (hit && !quiet) { data = hit.value; render(); }
+    plots.classList.toggle('loading', !hit);
+    if (isFinal(hit, to)) return;
     try {
-      const answer = await ctx.api(`/api/${opts.id}/history/range?from=${+from / 1000}&to=${+to / 1000}&bucket=${opts.buckets[range]}`);
+      const answer = await ctx.api(url);
+      cachePut(url, answer);
       if (stopped || mine !== request) return;
       data = answer;
       render();
@@ -367,17 +384,24 @@ export function historyPanel(ctx, opts) {
 
   async function loadCalendar({ quiet = false } = {}) {
     const mine = ++calendarRequest;
-    if (!quiet) { days = new Map(); renderCalendar(); }
-    try {
-      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone ?? '';
-      const answer = await ctx.api(`/api/${opts.id}/history/days?month=${dayKey(calendarMonth).slice(0, 7)}&tz=${encodeURIComponent(zone)}`);
-      if (stopped || mine !== calendarRequest) return;
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone ?? '';
+    const url = `/api/${opts.id}/history/days?month=${dayKey(calendarMonth).slice(0, 7)}&tz=${encodeURIComponent(zone)}`;
+    const show = (answer) => {
       first = answer.first == null ? null : answer.first * 1000;
       days = new Map(answer.days.map((d) => [d.day, d.values[opts.heat.key]?.[opts.heat.field]]));
       calNote.textContent = first == null ? t('hist.none')
         : `${opts.heat.label}. ${t('hist.kept', { date: dayLong.format(first), size: fmtBytes(answer.sizeBytes) })}`;
       renderCalendar();
       renderControls();
+    };
+    const hit = cache.get(url);
+    if (hit) show(hit.value);
+    else if (!quiet) { days = new Map(); renderCalendar(); }
+    if (isFinal(hit, period('month', calendarMonth)[1])) return;
+    try {
+      const answer = await ctx.api(url);
+      cachePut(url, answer);
+      if (!stopped && mine === calendarRequest) show(answer);
     } catch (err) {
       if (!stopped && mine === calendarRequest) calNote.textContent = `> ${err.message}`;
     }

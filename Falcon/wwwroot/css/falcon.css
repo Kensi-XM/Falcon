@@ -1258,6 +1258,20 @@ dialog.img-viewer::backdrop { background: rgb(0 0 0 / .7); }
 .charger-set-title { margin: 8px 0 6px; color: var(--secondary-color); font-size: .9em; }
 .charger-set-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
 .charger-set-row .btn { margin: 0; padding: 3px 12px; }
+.charger-star { margin-left: 6px; color: var(--warn); }
+.charger-ports.stale { opacity: .6; }
+.charger-general { margin-top: 10px; }
+.charger-general[hidden] { display: none; }
+.charger-general .btn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+.charger-general .charger-set-row > .btn { white-space: normal; }
+.charger-settings .charger-time { width: auto; margin: 0; padding: 3px 6px; }
+.charger-days { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.charger-days .hist-chip { padding: 3px 7px; }
+.charger-half { display: inline-flex; align-items: center; gap: 8px; min-width: 11em; margin: 0; }
+.charger-half input { width: auto; margin: 0; }
+.charger-opt { margin-top: 12px; }
+.charger-opt-name { display: block; margin-bottom: 5px; color: var(--secondary-color); font-size: .9em; }
+.charger-opt input[type="range"] { width: min(260px, 60vw); margin: 0; }
 .charger-set-own { display: inline-flex; align-items: center; gap: 8px; }
 .charger-settings .charger-num { width: 5.5em; margin: 0; padding: 3px 6px; }
 @media (max-width: 600px) { .charger-ports { grid-template-columns: repeat(2, 1fr); } }

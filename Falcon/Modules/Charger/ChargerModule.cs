@@ -24,7 +24,7 @@ public sealed class ChargerOptions
 }
 
 /// <summary>A switch on the page: C1-C4 or "A" (the USB-A pair). TimerEnds = when the port goes off.</summary>
-public sealed record ChargerSwitch(string Port, bool On, DateTimeOffset? TimerEnds);
+public sealed record ChargerSwitch(string Port, bool On, DateTimeOffset? TimerEnds, AnkerTime TurnOn, AnkerTime TurnOff, bool Priority);
 
 /// <summary>The device on a USB-C port, as it introduces itself.</summary>
 public sealed record ChargerDevice(string Name, string Code);
@@ -46,14 +46,15 @@ public sealed record ChargerSnapshot(
     IReadOnlyDictionary<string, ChargerDone> Charged,
     IReadOnlyDictionary<string, ChargeRule> Rules,
     IReadOnlyList<string> Faults,                             // heat, C1-C4, A
-    string? Firmware);
+    string? Firmware,
+    AnkerOptions? Options);                                   // null = not told yet
 
 /// <summary>Latest charger state kept in memory (the history is written by <see cref="ChargerRecorder"/>).</summary>
 public sealed class ChargerState(ChargeWatcher watcher)
 {
     private readonly Lock _lock = new();
     private ChargerSnapshot _snapshot = new("off", null, null, null, null, [], 0, [],
-        new Dictionary<string, ChargerDevice>(), new Dictionary<string, ChargerDone>(), watcher.Rules, [], null);
+        new Dictionary<string, ChargerDevice>(), new Dictionary<string, ChargerDone>(), watcher.Rules, [], null, null);
 
     public ChargerSnapshot Snapshot { get { lock (_lock) return _snapshot; } }
 
@@ -89,7 +90,7 @@ public sealed class ChargerState(ChargeWatcher watcher)
                 // The same timer read again differs by a second or two: keep the first answer.
                 var old = _snapshot.Switches.FirstOrDefault(x => x.Port == s.Port)?.TimerEnds;
                 if (ends is { } e && old is { } o && (e - o).Duration() < TimeSpan.FromSeconds(4)) ends = o;
-                return new ChargerSwitch(s.Port, s.On, ends);
+                return new ChargerSwitch(s.Port, s.On, ends, s.TurnOn, s.TurnOff, s.Priority);
             }).ToList();
             string[] names = ["heat", "C1", "C2", "C3", "C4", "A"];
             _snapshot = _snapshot with
@@ -97,6 +98,7 @@ public sealed class ChargerState(ChargeWatcher watcher)
                 Switches = switches,
                 Faults = names.Where((_, i) => (settings.Faults & (1 << i)) != 0).ToList(),
                 Firmware = settings.Firmware ?? _snapshot.Firmware,
+                Options = settings.Options,
                 Charged = StillCharged(_snapshot.Ports, switches),
             };
             return _snapshot;
@@ -110,7 +112,7 @@ public sealed class ChargerState(ChargeWatcher watcher)
         {
             var named = new Dictionary<string, ChargerDevice>();
             for (var i = 0; i < devices.Count; i++)
-                if (devices[i] is { } d) named[$"C{i + 1}"] = new ChargerDevice(UsbNames.Vendor(d.Vendor), $"{d.Vendor:X4}:{d.Product:X4}");
+                if (devices[i] is { } d) named[$"C{i + 1}"] = new ChargerDevice(UsbNames.Name(d), $"{d.Vendor:X4}:{d.Product:X4}");
             if (named.Count == _snapshot.Devices.Count && named.All(x => _snapshot.Devices.GetValueOrDefault(x.Key) == x.Value)) return null;
             _snapshot = _snapshot with { Devices = named };
             return _snapshot;
@@ -142,6 +144,9 @@ public sealed class ChargerState(ChargeWatcher watcher)
 public sealed record PortRequest(string? Port, bool On);
 public sealed record TimerRequest(string? Port, int Minutes);
 public sealed record RuleRequest(string? Port, string? Mode, double Watts, int Minutes);
+public sealed record ScheduleRequest(string? Port, AnkerTime? TurnOn, AnkerTime? TurnOff);
+public sealed record PriorityRequest(string[]? Ports);
+public sealed record OptionRequest(string? Name, int Value);
 
 /// <summary>Server -> browser push: "state" (the snapshot).</summary>
 [FalconHub("charger")]
@@ -192,7 +197,9 @@ public sealed class ChargerModule : IFalconModule
         _ => null,
     };
 
-    private static IResult UnknownPort() => Results.Problem("Unknown port", statusCode: StatusCodes.Status400BadRequest);
+    private static IResult Bad(string message) => Results.Problem(message, statusCode: StatusCodes.Status400BadRequest);
+
+    private static IResult UnknownPort() => Bad("Unknown port");
 
     private static IResult Sent(bool sent) => sent
         ? Results.NoContent()
@@ -222,6 +229,44 @@ public sealed class ChargerModule : IFalconModule
             if (body.Minutes is < 0 or > 1440) return Results.Problem("0 to 1440 minutes", statusCode: StatusCodes.Status400BadRequest);
             logger.LogInformation("CHARGER: port {Port} timer {Minutes} min by {User}", port, body.Minutes, user.Identity?.Name);
             return Sent(link.SetTimer(port, body.Minutes * 60));
+        });
+
+        // PUT /api/charger/schedule { port, turnOn, turnOff } - each { on, minute (of the day),
+        // days (bit 0 = Monday; 0 = once) }, by the charger's clock. The charger keeps it itself.
+        api.MapPut("/schedule", (ScheduleRequest body, IChargerLink link, ClaimsPrincipal user, ILogger<ChargerModule> logger) =>
+        {
+            if (PortName(body.Port) is not { } port) return UnknownPort();
+            if (body.TurnOn is not { Minute: >= 0 and < 1440, Days: >= 0 and < 128 } on || body.TurnOff is not { Minute: >= 0 and < 1440, Days: >= 0 and < 128 } off)
+                return Bad("Minutes 0 to 1439, days 0 to 127");
+            logger.LogInformation("CHARGER: port {Port} schedule by {User}: on {On}, off {Off}", port, user.Identity?.Name, on, off);
+            return Sent(link.SetSchedule(port, on, off));
+        });
+
+        // PUT /api/charger/priority { ports: ["C1", "C3"] } - one or two USB-C ports served first;
+        // switches to the priority mode. A change of mode interrupts all ports for about 8 seconds.
+        api.MapPut("/priority", (PriorityRequest body, IChargerLink link, ClaimsPrincipal user, ILogger<ChargerModule> logger) =>
+        {
+            var ports = (body.Ports ?? []).Select(PortName).OfType<string>().Distinct().ToList();
+            if (ports.Count is < 1 or > 2 || ports.Contains("A") || ports.Count != body.Ports!.Length) return Bad("One or two of C1 to C4");
+            logger.LogInformation("CHARGER: priority ports {Ports} by {User}", string.Join(", ", ports), user.Identity?.Name);
+            return Sent(link.SetPriority(ports));
+        });
+
+        // PUT /api/charger/option { name, value } - a setting of the whole charger (AnkerSession.Settable).
+        api.MapPut("/option", (OptionRequest body, IChargerLink link, ClaimsPrincipal user, ILogger<ChargerModule> logger) =>
+        {
+            if (body.Name is null || !AnkerSession.Settable.TryGetValue(body.Name, out var option)) return Bad("Unknown setting");
+            if (body.Value < option.Min || body.Value > option.Max) return Bad($"{option.Min} to {option.Max}");
+            logger.LogInformation("CHARGER: {Name} = {Value} by {User}", body.Name, body.Value, user.Identity?.Name);
+            return Sent(link.SetOption(body.Name, body.Value));
+        });
+
+        // PUT /api/charger/hours { from, to, days } - when the screen shows the clock.
+        api.MapPut("/hours", (AnkerHours body, IChargerLink link, ClaimsPrincipal user, ILogger<ChargerModule> logger) =>
+        {
+            if (body is not { From: >= 0 and < 1440, To: >= 0 and < 1440, Days: >= 0 and < 128 }) return Bad("Minutes 0 to 1439, days 0 to 127");
+            logger.LogInformation("CHARGER: screen hours by {User}: {Hours}", user.Identity?.Name, body);
+            return Sent(link.SetScreenHours(body));
         });
 
         // PUT /api/charger/rule { port, mode: none | notify | off, watts, minutes } - what to do

@@ -117,16 +117,27 @@ happens once. While Falcon is connected the Anker app reaches the charger over W
 - **Switch**: every port on or off (C1–C4 one by one; A1 and A2 only together, the charger
   switches the USB-A pair as one). It shows the position the charger reports, so "switched
   off" and "free" (nothing plugged in) are told apart. Falcon's log notes who switched what.
-- **TIMER…** under a port: switch it off after 30 minutes, 1, 2, 4 hours or your own time
+- **SETUP…** under a port, *Switch off after*: 30 minutes, 1, 2, 4 hours or your own time
   (up to 24 hours). The charger itself counts down, also when Falcon is off.
+- **Schedule** (same place): a time to switch the port on and a time to switch it off, each on
+  chosen weekdays, or once when no day is chosen. The charger keeps it and carries it out
+  itself, by its own clock, which it gets from Falcon (the time zone of the Falcon machine).
 - **When it is charged** (same place): NOTHING, TELL ME (a notification) or SWITCH OFF (and a
   notification). Charged = the port gave real power for at least 2 minutes and then less than
   2 W for 5 minutes; both numbers can be changed (a laptop that is in use draws more). It
   happens once per plugging in, and only while Falcon is connected to the charger. The
   notification goes to whoever chose it, on the devices with system notifications on (⚙ in
   CHAT), so it needs CHAT and push; switching off works without them.
-- **Device**: the maker of what is plugged into C1–C4, if the device tells it over USB-C
-  (hover for its numbers). Many say nothing.
+- **CHARGING MODE**: AI POWER (the charger shares the power itself), PRIORITY (one or two of
+  C1–C4 are served first, marked ★), TWO LAPTOPS or LOW CURRENT. A change takes effect with
+  APPLY, because all ports lose power for about 8 seconds. Limits per port (the fifth mode)
+  can only be set in the Anker app. Also here: maximum compatibility, device names on the
+  charger's screen.
+- **SCREEN AND KNOB**: brightness, when the screen goes off, the clock (three built-in themes,
+  12 / 24 hours, the hours it is shown), the direction of the knob.
+- **Device**: the model or the maker of what is plugged into C1–C4, if the device tells it over
+  USB-C (hover for its numbers). Many say nothing.
+- A command the charger does not confirm within 12 seconds is reported in the KERNEL_LOG.
 - **Warnings**: overheating and port faults reported by the charger.
 
 ## History of measurements (CHARGER and AIR_MONITOR)

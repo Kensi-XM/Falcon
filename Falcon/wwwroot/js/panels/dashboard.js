@@ -1,5 +1,6 @@
 // DASHBOARD: QUICK_ACTIONS (live LED + air tiles, shortcuts) + RESOURCE_MONITOR + KERNEL_LOG.
 import { h, panel, kv, fmtBytes, fmtUptime, fmtTime } from '../dom.js';
+import { remember } from '../live.js';
 
 export function mount(view, ctx) {
   const { t } = ctx;
@@ -200,6 +201,7 @@ function quickActions(ctx) {
       try {
         const r = await ctx.api('/api/air/latest');
         if (!r) return;
+        remember('air', r); // AIR_MONITOR opens with it
         co2.className = `qa-value ${r.co2 == null ? 'muted' : r.co2 < 800 ? 'ok' : r.co2 < 1200 ? 'warn' : 'err'}`;
         co2.textContent = r.co2 != null ? `CO2 ${r.co2} ppm` : '--';
         extra.textContent = [r.temperature != null ? `${r.temperature} °C` : null, r.humidity != null ? `${r.humidity} %` : null]
@@ -219,7 +221,7 @@ function quickActions(ctx) {
       h('a', { class: 'qa-label', href: '#/charger' }, 'CHARGER'), total, extra));
     refreshers.push(async () => {
       try {
-        const s = await ctx.api('/api/charger/state');
+        const s = remember('charger', await ctx.api('/api/charger/state')); // CHARGER opens with it
         const online = s.status === 'online';
         total.className = `qa-value ${online ? 'ok' : s.status === 'error' ? 'err' : 'muted'}`;
         total.textContent = online ? `${s.totalWatts.toFixed(1)} W` : t(`charger.status.${s.status}`);

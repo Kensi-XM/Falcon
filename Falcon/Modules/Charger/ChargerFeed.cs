@@ -9,6 +9,14 @@ public interface IChargerLink
 {
     bool SetPort(string port, bool on);
     bool SetTimer(string port, int seconds);
+    bool SetSchedule(string port, AnkerTime turnOn, AnkerTime turnOff);
+
+    /// <summary>The USB-C ports served first, e.g. "C1", "C3"; switches to the priority mode.</summary>
+    bool SetPriority(IReadOnlyList<string> ports);
+
+    /// <summary>One of <see cref="AnkerSession.Settable"/>.</summary>
+    bool SetOption(string name, int value);
+    bool SetScreenHours(AnkerHours hours);
 
     /// <summary>The page's CONNECT: stop waiting and try now.</summary>
     void ConnectNow();
@@ -74,18 +82,4 @@ public sealed class ChargerFeed(
     }
 
     private void Publish(ChargerSnapshot snapshot) => _ = hub.Clients.All.SendAsync("state", snapshot);
-}
-
-/// <summary>Names for the numbers USB-C devices report; an unknown one is shown as its numbers.</summary>
-public static class UsbNames
-{
-    private static readonly Dictionary<int, string> Vendors = new()
-    {
-        [0x03F0] = "HP", [0x045E] = "Microsoft", [0x04E8] = "Samsung", [0x0502] = "Acer", [0x054C] = "Sony",
-        [0x057E] = "Nintendo", [0x05AC] = "Apple", [0x0B05] = "ASUS", [0x1004] = "LG", [0x12D1] = "Huawei",
-        [0x1532] = "Razer", [0x17EF] = "Lenovo", [0x18D1] = "Google", [0x22B8] = "Motorola", [0x22D9] = "OPPO",
-        [0x2717] = "Xiaomi", [0x28DE] = "Valve", [0x291A] = "Anker", [0x2A70] = "OnePlus", [0x413C] = "Dell", [0x8087] = "Intel",
-    };
-
-    public static string Vendor(int id) => Vendors.GetValueOrDefault(id) ?? $"USB {id:X4}";
 }

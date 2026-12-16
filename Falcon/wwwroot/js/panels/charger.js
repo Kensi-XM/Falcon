@@ -1,10 +1,11 @@
 // CHARGER: the Anker Prime Charger 250W over Bluetooth, live via SignalR (/hubs/charger).
-// Event: "state" (connection status, the six ports, switches, timers, rules). Under it HISTORY (history.js): the power of
-// every port, kept for good.
+// Event: "state" (connection status, the six ports, switches, timers, rules, settings). Under it
+// HISTORY (history.js): the power of every port, kept for good.
 // The first connection is confirmed on the charger itself: a banner counts down the seconds.
 import { h, panel, fmtTime } from '../dom.js';
 import { getLang } from '../i18n.js';
 import { historyPanel } from '../history.js';
+import { openLive } from '../live.js';
 
 const MAX_WATTS = 250;   // the charger's total; also the top of a port bar
 const PORT_MAX = { C1: 140, C2: 140, C3: 100, C4: 100, A1: 18, A2: 18 }; // rough per-port ceilings for the bars
@@ -18,6 +19,7 @@ export async function mount(view, ctx) {
   const ports = h('div', { class: 'charger-ports' });
   const faults = h('div', { class: 'charger-banner err', role: 'alert', hidden: true });
   const settings = h('section', { class: 'charger-settings', hidden: true });
+  const general = h('div', { class: 'charger-general', hidden: true });
 
   // Energy: Wh, from 1000 on kWh. In the calendar's small cells without the unit (k = kWh).
   const num = (v, digits) => v.toLocaleString(getLang(), { maximumFractionDigits: digits });
@@ -42,7 +44,7 @@ export async function mount(view, ctx) {
       h('div', { class: 'charger-total' },
         h('span', { class: 'muted' }, t('charger.total')), totalEl, h('span', { class: 'muted' }, `/ ${MAX_WATTS} W`),
         h('span', { class: 'charger-bar charger-bar-total' }, totalBar)),
-      ports, settings, status)),
+      ports, settings, general, status)),
     h('div', { class: 'wide' }, history.el),
   ));
 
@@ -78,6 +80,7 @@ export async function mount(view, ctx) {
   const labelOf = (target) => (target === 'A' ? 'A1+A2' : target);
   const pending = new Map(); // target -> { on, until }: asked for, the charger has not confirmed yet
   const asked = new Map();   // target -> on: the last wish, for a firmware that does not tell the switches
+  const waiting = [];        // other commands on their way: { what, done(), until }
   let opened = null;         // the target whose settings are open
 
   const switchOf = (target) => snapshot?.switches?.find((x) => x.port === target);
@@ -95,28 +98,41 @@ export async function mount(view, ctx) {
     const bar = h('i');
     const device = h('span', { class: 'muted charger-port-dev' });
     const info = h('span', { class: 'charger-port-info' });
+    const star = h('span', { class: 'charger-star', hidden: true, title: t('charger.first') }, '★');
     const more = h('button', { class: 'msg-act charger-more', type: 'button', 'aria-expanded': 'false', onclick: () => openSettings(target) }, t('charger.more'));
     const el = h('div', { class: 'charger-port' },
-      h('span', { class: 'charger-port-top' }, h('span', { class: 'charger-port-name' }, name), toggle),
+      h('span', { class: 'charger-port-top' }, h('span', { class: 'charger-port-name' }, name, star), toggle),
       watts, va, h('span', { class: 'charger-bar' }, bar), device, info, more);
-    return { name, target, toggle, watts, va, bar, device, info, more, el };
+    return { name, target, toggle, watts, va, bar, device, info, star, more, el };
   });
   ports.append(...cards.map((c) => c.el));
 
-  async function send(target, path, method, body) {
+  // Sends a command. done(): the charger reports it as carried out; the log tells how it ended.
+  async function send(what, path, method, body, done = null) {
     try {
-      await ctx.api(`/api/charger/${path}`, { method, body: { port: target, ...body } });
+      await ctx.api(`/api/charger/${path}`, { method, body });
+      if (done) waiting.push({ what, done, until: Date.now() + 12000 });
       return true;
     } catch (err) {
-      ctx.log('err', `charger: ${labelOf(target)}: ${err.message}`);
+      ctx.log('err', `charger: ${what}: ${err.message}`);
       return false;
+    }
+  }
+
+  function checkWaiting() {
+    for (let i = waiting.length - 1; i >= 0; i--) {
+      const { what, done, until } = waiting[i];
+      const ok = done();
+      if (!ok && Date.now() < until) continue;
+      waiting.splice(i, 1);
+      ctx.log(ok ? 'ok' : 'warn', `charger: ${what}: ${t(ok ? 'charger.done' : 'charger.notTaken')}`);
     }
   }
 
   async function switchPort(target, on) {
     pending.set(target, { on, until: Date.now() + 6000 });
     render();
-    if (await send(target, 'port', 'POST', { on })) ctx.log('ok', `charger: ${t(on ? 'charger.portOn' : 'charger.portOff', { port: labelOf(target) })}`);
+    if (await send(labelOf(target), 'port', 'POST', { port: target, on })) ctx.log('ok', `charger: ${t(on ? 'charger.portOn' : 'charger.portOff', { port: labelOf(target) })}`);
     else { pending.delete(target); render(); }
   }
 
@@ -124,6 +140,7 @@ export async function mount(view, ctx) {
     const s = snapshot;
     if (!s) return;
     const online = s.status === 'online';
+    checkWaiting();
     totalEl.textContent = online ? s.totalWatts.toFixed(1) : '--';
     totalEl.className = `big ${online ? 'ok' : 'muted'}`;
     totalBar.style.width = online ? `${Math.min(100, (s.totalWatts / MAX_WATTS) * 100)}%` : '0';
@@ -157,9 +174,11 @@ export async function mount(view, ctx) {
       c.device.textContent = device?.name ?? '';
       c.device.title = device ? t('charger.device', { code: device.code }) : '';
       c.more.disabled = !online || !sw;
+      c.star.hidden = !(online && s.options?.mode === 2 && sw?.priority);
       c.more.setAttribute('aria-expanded', String(opened === c.target));
     }
     renderTimes();
+    renderGeneral();
 
     faults.hidden = !online || !s.faults?.length;
     faults.textContent = (s.faults ?? []).map((f) => t(f === 'heat' ? 'charger.heatFault' : 'charger.portFault', { port: labelOf(f) })).join(' · ');
@@ -167,6 +186,7 @@ export async function mount(view, ctx) {
     const parts = [t(`charger.status.${s.status}`)];
     if (s.device) parts.push(s.device);
     if (s.firmware) parts.push(t('charger.firmware', { v: s.firmware }));
+    if (s.options?.updating != null) parts.push(t('charger.updating', { n: s.options.updating }));
     if (s.updated && online) parts.push(t('charger.updated', { time: fmtTime(s.updated) }));
     if (s.status === 'error' && s.message) parts.push(s.message);
     status.className = s.status === 'error' ? 'err' : online ? 'muted' : 'warn';
@@ -184,7 +204,7 @@ export async function mount(view, ctx) {
       c.info.className = `charger-port-info ${ends ? 'warn' : done ? 'ok' : 'muted'}`;
       c.info.textContent = ends ? t('charger.offIn', { time: timeLeft(ends) })
         : done ? t('charger.chargedAt', { time: fmtTime(done.time).slice(0, 5) })
-          : online && mode !== 'none' ? t(`charger.will.${mode}`) : '';
+          : !online ? '' : mode !== 'none' ? t(`charger.will.${mode}`) : scheduleText(switchOf(c.target));
     }
     if (opened) {
       const ends = switchOf(opened)?.timerEnds;
@@ -209,14 +229,14 @@ export async function mount(view, ctx) {
   async function setTimer(value) {
     const n = Math.round(Number(value));
     if (!(n >= 0 && n <= 1440)) { minutes.focus(); return; }
-    if (await send(opened, 'timer', 'POST', { minutes: n })) {
-      ctx.log('ok', `charger: ${labelOf(opened)}: ${n ? t('charger.timerSet', { n }) : t('charger.timerOff')}`);
-    }
+    const target = opened;
+    await send(`${labelOf(target)}: ${n ? t('charger.timerSet', { n }) : t('charger.timerOff')}`, 'timer', 'POST', { port: target, minutes: n },
+      () => Boolean(switchOf(target)?.timerEnds) === n > 0);
   }
 
   async function setRule(mode = snapshot.rules[opened].mode) {
-    const rule = { mode, watts: Number(ruleWatts.value), minutes: Math.round(Number(ruleMinutes.value)) };
-    if (!(await send(opened, 'rule', 'PUT', rule))) fillRule();
+    const rule = { port: opened, mode, watts: Number(ruleWatts.value), minutes: Math.round(Number(ruleMinutes.value)) };
+    if (!(await send(labelOf(opened), 'rule', 'PUT', rule))) fillRule();
   }
 
   function fillRule() {
@@ -232,6 +252,211 @@ export async function mount(view, ctx) {
     ruleHint.textContent = t(`charger.hint.${rule.mode}`);
   }
 
+  // ---------- parts shared by the schedules and the settings of the charger ----------
+  const clock = (minute) => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+  const minuteOf = (value) => { const [hh, mm] = value.split(':').map(Number); return hh * 60 + mm; };
+  const dayName = new Intl.DateTimeFormat(getLang(), { weekday: 'short' });
+  const DAYS = Array.from({ length: 7 }, (_, i) => dayName.format(new Date(2024, 0, 1 + i)).replace('.', '')); // from Monday
+
+  function dayPicker(onchange) {
+    let mask = 0; // bit 0 = Monday
+    const set = (value) => {
+      mask = value;
+      buttons.forEach((b, i) => { const on = Boolean(mask & (1 << i)); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    };
+    const buttons = DAYS.map((name, i) => h('button', { class: 'hist-chip', type: 'button', onclick: () => { set(mask ^ (1 << i)); onchange(); } }, name));
+    set(0);
+    return { el: h('span', { class: 'charger-days' }, buttons), set, get: () => mask };
+  }
+
+  // Buttons of which one is chosen: items = [[value, label], ...].
+  function choice(items, onpick) {
+    const el = items.map(([value, label]) => h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => onpick(value) }, label));
+    const set = (value) => el.forEach((b, i) => {
+      const on = items[i][0] === value;
+      b.className = `btn ${on ? 'btn-primary' : 'btn-ghost'}`;
+      b.setAttribute('aria-pressed', String(on));
+    });
+    return { el, set };
+  }
+
+  // ---------- a port's schedule: kept and carried out by the charger ----------
+  let scheduleDirty = false; // being edited: a reading must not overwrite it
+  const scheduleSave = h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => saveSchedule() }, t('charger.save'));
+  const scheduleTouched = () => { scheduleDirty = true; scheduleSave.className = 'btn btn-primary'; };
+  function half(label) {
+    const on = h('input', { type: 'checkbox', onchange: scheduleTouched });
+    const edited = () => { on.checked = true; scheduleTouched(); };
+    const time = h('input', { type: 'time', class: 'charger-time', 'aria-label': label, onfocus: () => { scheduleDirty = true; }, onchange: edited });
+    const days = dayPicker(edited);
+    return {
+      el: h('div', { class: 'charger-set-row' }, h('label', { class: 'charger-half' }, on, label), time, days.el),
+      fill: (x) => { on.checked = x.on; time.value = clock(x.minute); days.set(x.days); },
+      read: () => ({ on: on.checked, minute: minuteOf(time.value || '12:00'), days: days.get() }),
+    };
+  }
+  const turnOn = half(t('charger.turnOn'));
+  const turnOff = half(t('charger.turnOff'));
+
+  function fillSchedule() {
+    const sw = switchOf(opened);
+    if (!sw || scheduleDirty) return;
+    turnOn.fill(sw.turnOn);
+    turnOff.fill(sw.turnOff);
+    scheduleSave.className = 'btn btn-ghost';
+  }
+
+  async function saveSchedule() {
+    const target = opened;
+    const wish = { turnOn: turnOn.read(), turnOff: turnOff.read() };
+    const same = (a, b) => a.on === b.on && (!b.on || (a.minute === b.minute && a.days === b.days));
+    scheduleSave.className = 'btn btn-ghost';
+    await send(`${labelOf(target)}: ${t('charger.schedule')}`, 'schedule', 'PUT', { port: target, ...wish }, () => {
+      const sw = switchOf(target);
+      const ok = Boolean(sw) && same(sw.turnOn, wish.turnOn) && same(sw.turnOff, wish.turnOff);
+      if (ok && opened === target) scheduleDirty = false;
+      return ok;
+    });
+  }
+
+  const scheduleText = (sw) => (!sw ? '' : [
+    sw.turnOn.on ? `${t('charger.onAt')} ${clock(sw.turnOn.minute)}` : '',
+    sw.turnOff.on ? `${t('charger.offAt')} ${clock(sw.turnOff.minute)}` : '',
+  ].filter(Boolean).join(' · '));
+
+  // ---------- settings of the whole charger: how it shares the power, its screen ----------
+  let openedGeneral = null; // 'mode' | 'screen'
+  let modeDraft = null;     // { mode, ports }: chosen, not applied yet
+  const option = (name) => snapshot?.options?.[name];
+  const setOption = (name, value, what = t(`charger.opt.${name}`)) =>
+    send(what, 'option', 'PUT', { name, value }, () => option(name) === value);
+  const priorityPorts = () => (snapshot?.switches ?? []).filter((x) => x.priority).map((x) => x.port);
+  const samePorts = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+
+  const modeBtn = h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => openGeneral('mode') });
+  const screenBtn = h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => openGeneral('screen') }, t('charger.screen'));
+
+  const modeChoice = choice([1, 2, 3, 4].map((m) => [m, t(`charger.power.${m}`)]), (mode) => {
+    modeDraft = { mode, ports: modeDraft?.ports ?? priorityPorts() };
+    renderGeneral();
+  });
+  const portChips = ['C1', 'C2', 'C3', 'C4'].map((name) => h('button', {
+    class: 'hist-chip', type: 'button',
+    onclick: () => {
+      const list = modeDraft?.ports ?? priorityPorts();
+      // Two at most: a third one takes the place of the one chosen first.
+      modeDraft = { mode: 2, ports: list.includes(name) ? list.filter((x) => x !== name) : [...list, name].slice(-2) };
+      renderGeneral();
+    },
+  }, name));
+  const portRow = h('div', { class: 'charger-set-row' }, t('charger.serveFirst'), portChips);
+  const modeHint = h('p', { class: 'muted hist-hint' });
+  const modeApply = h('button', { class: 'btn btn-primary', type: 'button', onclick: () => applyMode() }, t('charger.apply'));
+  const modeRow = h('div', { class: 'charger-set-row' }, modeApply, h('span', { class: 'warn' }, t('charger.pause')));
+
+  async function applyMode() {
+    const { mode, ports: list } = modeDraft;
+    modeDraft = null;
+    if (mode !== 2) await setOption('mode', mode, t('charger.mode'));
+    else await send(t('charger.mode'), 'priority', 'PUT', { ports: list }, () => option('mode') === 2 && samePorts(priorityPorts(), list));
+    renderGeneral();
+  }
+
+  const flag = (name) => choice([[1, t('charger.yes')], [0, t('charger.no')]], (v) => setOption(name, v));
+  const picks = {
+    identify: flag('identify'),
+    compatibility: flag('compatibility'),
+    timeout: choice([1, 2, 3, 4, 0].map((v) => [v, t(`charger.timeout.${v}`)]), (v) => setOption('timeout', v)),
+    clock: choice([[0, t('charger.no')], ...[1, 2, 3].map((v) => [v, t('charger.theme', { n: v })])], (v) => setOption('clock', v)),
+    clock24: choice([[1, '24'], [0, '12']], (v) => setOption('clock24', v)),
+    knob: choice([[0, t('charger.knob.0')], [1, t('charger.knob.1')]], (v) => setOption('knob', v)),
+  };
+  const brightnessValue = h('span', { class: 'muted' });
+  const brightness = h('input', {
+    type: 'range', min: 0, max: 100, step: 5, 'aria-label': t('charger.opt.brightness'),
+    oninput: () => { brightnessValue.textContent = `${brightness.value} %`; },
+    onchange: () => setOption('brightness', Number(brightness.value)),
+  });
+
+  let hoursDirty = false;
+  const hoursSave = h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => saveHours() }, t('charger.save'));
+  const hoursTouched = () => { hoursDirty = true; hoursSave.className = 'btn btn-primary'; };
+  const hourInput = (label) => h('input', { type: 'time', class: 'charger-time', 'aria-label': label, onfocus: () => { hoursDirty = true; }, onchange: hoursTouched });
+  const hoursFrom = hourInput(t('charger.from'));
+  const hoursTo = hourInput(t('charger.to'));
+  const hoursDays = dayPicker(hoursTouched);
+  async function saveHours() {
+    if (!hoursFrom.value || !hoursTo.value) return;
+    const wish = { from: minuteOf(hoursFrom.value), to: minuteOf(hoursTo.value), days: hoursDays.get() };
+    hoursSave.className = 'btn btn-ghost';
+    await send(t('charger.opt.hours'), 'hours', 'PUT', wish, () => {
+      const x = option('hours');
+      const ok = Boolean(x) && x.from === wish.from && x.to === wish.to && x.days === wish.days;
+      if (ok) hoursDirty = false;
+      return ok;
+    });
+  }
+
+  const optionRows = {};
+  const optionRow = (name, controls, hint) => (optionRows[name] = h('div', { class: 'charger-opt' },
+    h('span', { class: 'charger-opt-name' }, t(`charger.opt.${name}`)),
+    h('div', { class: 'charger-set-row' }, controls),
+    hint ? h('p', { class: 'muted hist-hint' }, t(`charger.hint.${name}`)) : null));
+  const boxHead = (title) => h('div', { class: 'charger-set-head' }, h('b', { class: 'info' }, title),
+    h('button', { class: 'msg-act muted', type: 'button', 'aria-label': t('charger.close'), onclick: () => openGeneral(openedGeneral) }, '×'));
+  const modeBox = h('section', { class: 'charger-settings', hidden: true }, boxHead(t('charger.mode')),
+    h('div', { class: 'charger-set-row' }, modeChoice.el), portRow, modeHint, modeRow,
+    optionRow('identify', picks.identify.el, true),
+    optionRow('compatibility', picks.compatibility.el, true));
+  const screenBox = h('section', { class: 'charger-settings', hidden: true }, boxHead(t('charger.screen')),
+    optionRow('brightness', [brightness, brightnessValue]),
+    optionRow('timeout', picks.timeout.el),
+    optionRow('clock', picks.clock.el, true),
+    optionRow('hours', [hoursFrom, '–', hoursTo, hoursDays.el, hoursSave], true),
+    optionRow('clock24', picks.clock24.el),
+    optionRow('knob', picks.knob.el));
+  general.append(h('div', { class: 'charger-set-row' }, modeBtn, screenBtn), modeBox, screenBox);
+
+  function openGeneral(id) {
+    const was = openedGeneral;
+    openedGeneral = was === id ? null : id;
+    modeDraft = null;
+    hoursDirty = false;
+    modeBox.hidden = openedGeneral !== 'mode';
+    screenBox.hidden = openedGeneral !== 'screen';
+    renderGeneral();
+    if (!openedGeneral) (was === 'mode' ? modeBtn : screenBtn).focus();
+  }
+
+  function renderGeneral() {
+    const o = snapshot?.options;
+    const online = snapshot?.status === 'online';
+    general.hidden = !o; // an older firmware does not tell its settings
+    if (!o) return;
+    modeBtn.textContent = `${t('charger.mode')}: ${o.mode == null ? '—' : t(`charger.power.${o.mode}`)}${o.mode === 2 ? ` ${priorityPorts().join(', ')}` : ''}`;
+    for (const [btn, id] of [[modeBtn, 'mode'], [screenBtn, 'screen']]) {
+      btn.disabled = !online;
+      btn.setAttribute('aria-expanded', String(openedGeneral === id));
+    }
+    const draft = modeDraft ?? { mode: o.mode, ports: priorityPorts() };
+    modeChoice.set(draft.mode);
+    portRow.hidden = draft.mode !== 2;
+    portChips.forEach((b) => { const on = draft.ports.includes(b.textContent); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    modeHint.textContent = draft.mode == null ? '' : t(`charger.powerHint.${draft.mode}`);
+    modeRow.hidden = !modeDraft || (draft.mode === o.mode && (draft.mode !== 2 || samePorts(draft.ports, priorityPorts())));
+    modeApply.disabled = draft.mode === 2 && !draft.ports.length;
+    for (const [name, row] of Object.entries(optionRows)) row.hidden = o[name] == null;
+    for (const [name, pick] of Object.entries(picks)) pick.set(o[name]);
+    if (document.activeElement !== brightness) brightness.value = o.brightness ?? 0;
+    brightnessValue.textContent = `${brightness.value} %`;
+    if (o.hours && !hoursDirty) {
+      hoursFrom.value = clock(o.hours.from);
+      hoursTo.value = clock(o.hours.to);
+      hoursDays.set(o.hours.days);
+      hoursSave.className = 'btn btn-ghost';
+    }
+  }
+
   settings.append(
     h('div', { class: 'charger-set-head' }, settingsTitle,
       h('button', { class: 'msg-act muted', type: 'button', 'aria-label': t('charger.close'), onclick: () => openSettings(opened) }, '×')),
@@ -240,6 +465,9 @@ export async function mount(view, ctx) {
       [30, 60, 120, 240].map((n) => h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => setTimer(n) }, n < 60 ? `${n} ${t('charger.min')}` : `${n / 60} ${t('charger.h')}`)),
       h('span', { class: 'charger-set-own' }, minutes, t('charger.min'), h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => setTimer(minutes.value || NaN) }, t('charger.start')))),
     h('div', { class: 'charger-set-row' }, timerState, timerCancel),
+    h('div', { class: 'charger-set-title' }, t('charger.schedule')),
+    turnOn.el, turnOff.el,
+    h('div', { class: 'charger-set-row' }, scheduleSave, h('span', { class: 'muted hist-hint' }, t('charger.hint.schedule'))),
     h('div', { class: 'charger-set-title' }, t('charger.whenCharged')),
     h('div', { class: 'charger-set-row' }, modes),
     ruleLimits, ruleHint);
@@ -248,21 +476,29 @@ export async function mount(view, ctx) {
     const was = opened;
     opened = was === target ? null : target;
     settings.hidden = !opened;
+    scheduleDirty = false;
     if (opened) {
       settingsTitle.textContent = `${t('charger.port')} ${labelOf(opened)}`;
       fillRule();
+      fillSchedule();
     }
     render();
     // Closed: the focus goes back to the button that had opened it.
     if (!opened) cards.find((c) => c.target === was)?.more.focus();
   }
 
-  const tick = setInterval(() => { renderBanner(); renderTimes(); }, 1000);
+  const tick = setInterval(() => { renderBanner(); renderTimes(); checkWaiting(); }, 1000);
 
   let hub;
   try {
-    hub = await ctx.connectHub('/hubs/charger', {
-      state: (s) => { snapshot = s; render(); if (opened) fillRule(); },
+    hub = await openLive(ctx, {
+      id: 'charger', url: '/api/charger/state', hub: '/hubs/charger', event: 'state',
+      onValue: (s, fresh) => {
+        snapshot = s;
+        ports.classList.toggle('stale', !fresh);
+        render();
+        if (opened) { fillRule(); fillSchedule(); }
+      },
     });
   } catch (err) {
     ctx.setLink('offline', 'err');

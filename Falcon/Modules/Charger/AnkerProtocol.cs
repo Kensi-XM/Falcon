@@ -141,13 +141,35 @@ public sealed record AnkerPort(string Name, int Status, double Volts, double Amp
 /// The switch and the shutdown timer of C1-C4 or of the USB-A pair ("A"). Unlike the live
 /// status, On says whether the port is switched on, also with nothing plugged in.
 /// </summary>
-public sealed record AnkerSwitch(string Port, bool On, bool TimerOn, int TimerSeconds, int TimerRemaining);
+public sealed record AnkerSwitch(string Port, bool On, bool TimerOn, int TimerSeconds, int TimerRemaining,
+    AnkerTime TurnOn, AnkerTime TurnOff, bool Priority);
 
-/// <summary>What a USB-C device says about itself (USB Power Delivery): vendor and product number.</summary>
-public sealed record AnkerDevice(int Vendor, int Product);
+/// <summary>
+/// One half of a port's daily schedule, by the charger's clock (it gets Falcon's time zone).
+/// Minute of the day; Days: bit 0 = Monday ... bit 6 = Sunday, 0 = only once.
+/// </summary>
+public sealed record AnkerTime(bool On, int Minute, int Days);
+
+/// <summary>When the screen shows the clock; outside these hours it goes dark. Minutes of the day.</summary>
+public sealed record AnkerHours(int From, int To, int Days);
+
+/// <summary>
+/// Settings of the charger as a whole; null = this firmware does not tell. Mode: 1 AI power,
+/// 2 priority ports, 3 two laptops first, 4 low current, 5 own limits (set in the Anker app).
+/// Timeout: 0 never, 1 = 30 s, 2 = 1 min, 3 = 5 min, 4 = 30 min. Clock: 0 off, 1-3 the built-in
+/// themes, more = a theme from the app. Updating: a firmware update is running, percent.
+/// </summary>
+public sealed record AnkerOptions(int? Mode, int? Brightness, int? Timeout, int? Clock, int? Clock24, int? Knob,
+    int? Compatibility, int? Identify, AnkerHours? Hours, int? Updating);
+
+/// <summary>
+/// What a USB-C device says about itself (USB Power Delivery: vendor and product number) and what
+/// the charger makes of it (class and model, 0xffff = not recognised).
+/// </summary>
+public sealed record AnkerDevice(int Vendor, int Product, int Class = 0xffff, int Model = 0xffff);
 
 /// <summary>The charger's settings as it reports them on request (message 4200).</summary>
-public sealed record AnkerSettings(IReadOnlyList<AnkerSwitch> Switches, int Faults, string? Firmware);
+public sealed record AnkerSettings(IReadOnlyList<AnkerSwitch> Switches, int Faults, string? Firmware, AnkerOptions Options);
 
 /// <summary>
 /// The negotiation as a state machine: <see cref="Start"/> gives the first frame, every frame the
@@ -166,6 +188,21 @@ public sealed class AnkerSession(string clientToken, string region, ILogger logg
     /// <summary>What can be switched; the place in the list is the number in the commands.</summary>
     public static readonly IReadOnlyList<string> Switchable = ["C1", "C2", "C3", "C4", "A"];
 
+    /// <summary>The settings that are one number: command and allowed values (meaning: <see cref="AnkerOptions"/>).</summary>
+    public static readonly IReadOnlyDictionary<string, (ushort Command, int Min, int Max)> Settable =
+        new Dictionary<string, (ushort, int, int)>
+        {
+            ["timeout"] = (0x4203, 0, 4),
+            ["brightness"] = (0x4204, 0, 100),
+            ["clock"] = (0x4205, 0, 3),
+            ["mode"] = (0x4206, 1, 4),
+            ["knob"] = (0x420e, 0, 1),
+            ["clock24"] = (0x4210, 0, 1),
+            ["compatibility"] = (0x4214, 0, 1),
+            ["identify"] = (0x4223, 0, 1),
+        };
+
+    private int _theme; // the clock theme last reported: switching the clock off must keep it
     private AnkerKeys? _sessionKeys;
     private ECDiffieHellman? _ecdh;
     private ushort? _mtu;
@@ -218,6 +255,39 @@ public sealed class AnkerSession(string clientToken, string region, ILogger logg
         ]);
     }
 
+    /// <summary>Half of a port's daily schedule (command 4208): when it goes on, or when it goes off.</summary>
+    public byte[] SetSchedule(string port, bool turnOn, AnkerTime time) => SessionCommand(0x4208, [
+        AnkerParam.Raw(0xa1, [0x21]),
+        AnkerParam.Typed(0xa2, 1, [Number(port)]),
+        AnkerParam.Typed(0xa3, 1, [(byte)(turnOn ? 1 : 0)]),
+        AnkerParam.Typed(0xa4, 3, [(byte)(time.On ? 1 : 0), (byte)(time.Minute / 60), (byte)(time.Minute % 60), (byte)time.Days]),
+    ]);
+
+    /// <summary>
+    /// The USB-C ports served first, two at most (command 420c). It also switches the charger to
+    /// the priority mode. As with every change of mode all ports lose power for about 8 seconds.
+    /// </summary>
+    public byte[] SetPriority(IReadOnlyList<string> ports) => Setting(0x420c, (byte)ports.Aggregate(0, (mask, p) => mask | 1 << Number(p)));
+
+    /// <summary>One of <see cref="Settable"/>.</summary>
+    public byte[] SetOption(string name, int value)
+    {
+        var (command, min, max) = Settable[name];
+        if (value < min || value > max) throw new ArgumentOutOfRangeException(nameof(value));
+        // The clock: bit 7 = shown, below it the theme, counted from 0.
+        if (name == "clock") value = value == 0 ? _theme : 0x80 | value - 1;
+        return Setting(command, (byte)value);
+    }
+
+    /// <summary>When the screen shows the clock (command 4213).</summary>
+    public byte[] SetScreenHours(AnkerHours hours) => SessionCommand(0x4213, [
+        AnkerParam.Raw(0xa1, [0x21]),
+        AnkerParam.Typed(0xa2, 4, [(byte)(hours.From / 60), (byte)(hours.From % 60), (byte)(hours.To / 60), (byte)(hours.To % 60), (byte)hours.Days]),
+    ]);
+
+    private byte[] Setting(ushort command, byte value) =>
+        SessionCommand(command, [AnkerParam.Raw(0xa1, [0x21]), AnkerParam.Typed(0xa2, 1, [value])]);
+
     private static byte Number(string port)
     {
         for (var i = 0; i < Switchable.Count; i++) if (Switchable[i] == port) return (byte)i;
@@ -247,7 +317,8 @@ public sealed class AnkerSession(string clientToken, string region, ILogger logg
         {
             if (frame.Encrypted && !Authorized) return MarkAuthorized(); // a push we could read proves it
             if (frame.MsgType == 0xA00) OnSettings(plain);
-            else OnTelemetry(plain);
+            else if (frame.MsgType == 0x303) OnTelemetry(plain);
+            // 0x300 = statistics for Anker's cloud, laid out differently (SolixBLE, prime_device.py)
         }
         return [];
     }
@@ -364,12 +435,12 @@ public sealed class AnkerSession(string clientToken, string region, ILogger logg
                 BinaryPrimitives.ReadUInt16LittleEndian(v.AsSpan(6)) / 100.0));
         }
         Telemetry?.Invoke(ports);
-        OnDevices(p, 0xa8);
+        OnDevices(p, 0xa8, 0xa9);
     }
 
     // The settings: aa-ad = C1-C4, ae = the USB-A pair, 19 bytes each: switch | schedule on (4) |
     // schedule off (4) | timer on, seconds, remaining (1 + 4 + 4) | priority. a2 = firmware,
-    // a3 = faults, bd = devices.
+    // a3 = faults, af-b9, bb, bf = the charger as a whole, bd, be = devices.
     private void OnSettings(byte[] plain)
     {
         var (_, p) = AnkerParams.Parse(plain);
@@ -381,25 +452,51 @@ public sealed class AnkerSession(string clientToken, string region, ILogger logg
             if (v[0] > 1 || v[9] > 1) continue; // not the layout we know
             switches.Add(new AnkerSwitch(Switchable[i], v[0] == 1, v[9] == 1,
                 (int)Math.Min(int.MaxValue, BinaryPrimitives.ReadUInt32LittleEndian(v.AsSpan(10))),
-                (int)Math.Min(int.MaxValue, BinaryPrimitives.ReadUInt32LittleEndian(v.AsSpan(14)))));
+                (int)Math.Min(int.MaxValue, BinaryPrimitives.ReadUInt32LittleEndian(v.AsSpan(14))),
+                Time(v, 1), Time(v, 5), v.Length > 18 && v[18] == 2));
         }
         if (switches.Count == 0) return;
 
         int Word(byte key) => p.TryGetValue(key, out var x) && x.Value.Length >= 2 ? BinaryPrimitives.ReadUInt16LittleEndian(x.Value) : 0;
         var version = Word(0xa2); // 2116 = 2.1.1.6
-        Settings?.Invoke(new AnkerSettings(switches, Word(0xa3), version > 0 ? string.Join('.', version.ToString().ToCharArray()) : null));
-        OnDevices(p, 0xbd);
+        Settings?.Invoke(new AnkerSettings(switches, Word(0xa3), version > 0 ? string.Join('.', version.ToString().ToCharArray()) : null, Options(p)));
+        OnDevices(p, 0xbd, 0xbe);
+    }
+
+    // On (ff = never set), hour, minute, days.
+    private static AnkerTime Time(byte[] v, int at) => new(v[at] == 1, Math.Min(v[at + 1] * 60 + v[at + 2], 1439), v[at + 3] & 0x7f);
+
+    private AnkerOptions Options(Dictionary<byte, AnkerParam> p)
+    {
+        int? Number(byte key) => p.TryGetValue(key, out var x) && x.Value.Length >= 1 ? x.Value[0] : null;
+        byte[]? Bytes(byte key, int length) => p.TryGetValue(key, out var x) && x.Value.Length >= length ? x.Value : null;
+        var clock = Number(0xaf);
+        if (clock is { } c) _theme = c & 0x3f;
+        return new AnkerOptions(
+            Mode: Number(0xb1),
+            Brightness: Number(0xb3),
+            Timeout: Number(0xb0),
+            Clock: clock is null ? null : (clock & 0x80) != 0 ? _theme + 1 : 0,
+            Clock24: Number(0xb5),
+            Knob: Number(0xb4),
+            Compatibility: Number(0xbb),
+            Identify: Number(0xbf),
+            Hours: Bytes(0xb9, 5) is { } h ? new AnkerHours(Math.Min(h[0] * 60 + h[1], 1439), Math.Min(h[2] * 60 + h[3], 1439), h[4] & 0x7f) : null,
+            Updating: Bytes(0xb2, 2) is [not 0, var percent, ..] ? percent : null);
     }
 
     // Vendor and product of the devices on C1-C4. fffa, ffff and 0 stand for "none".
-    private void OnDevices(Dictionary<byte, AnkerParam> p, byte key)
+    // The second list is the charger's own answer to them: class and model.
+    private void OnDevices(Dictionary<byte, AnkerParam> p, byte key, byte knownKey)
     {
         if (!p.TryGetValue(key, out var list) || list.Value.Length < 16) return;
+        var known = p.TryGetValue(knownKey, out var k) && k.Value.Length >= 16 ? k.Value : null;
+        int Known(int at) => known is null ? 0xffff : BinaryPrimitives.ReadUInt16LittleEndian(known.AsSpan(at));
         Devices?.Invoke(Enumerable.Range(0, 4).Select(i =>
         {
             var vendor = BinaryPrimitives.ReadUInt16LittleEndian(list.Value.AsSpan(i * 4));
             return vendor is 0 or 0xfffa or 0xffff ? null
-                : new AnkerDevice(vendor, BinaryPrimitives.ReadUInt16LittleEndian(list.Value.AsSpan(i * 4 + 2)));
+                : new AnkerDevice(vendor, BinaryPrimitives.ReadUInt16LittleEndian(list.Value.AsSpan(i * 4 + 2)), Known(i * 4), Known(i * 4 + 2));
         }).ToList());
     }
 

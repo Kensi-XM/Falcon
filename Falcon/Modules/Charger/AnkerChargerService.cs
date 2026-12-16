@@ -41,11 +41,21 @@ public sealed class AnkerChargerService(
 
     public bool SetTimer(string port, int seconds) => Send(s => s.SetTimer(port, seconds));
 
-    // A command, then the settings again: the page shows what the charger really did.
-    private bool Send(Func<AnkerSession, byte[]> command)
+    public bool SetSchedule(string port, AnkerTime turnOn, AnkerTime turnOff) =>
+        Send(s => s.SetSchedule(port, true, turnOn), s => s.SetSchedule(port, false, turnOff));
+
+    public bool SetPriority(IReadOnlyList<string> ports) => Send(s => s.SetPriority(ports));
+
+    public bool SetOption(string name, int value) => Send(s => s.SetOption(name, value));
+
+    public bool SetScreenHours(AnkerHours hours) => Send(s => s.SetScreenHours(hours));
+
+    // Commands, then the settings again: the page shows what the charger really did.
+    private bool Send(params Func<AnkerSession, byte[]>[] commands)
     {
         if (_session is not { Authorized: true } session || _outgoing is not { } outgoing) return false;
-        if (!outgoing.TryWrite(command(session))) return false;
+        foreach (var command in commands)
+            if (!outgoing.TryWrite(command(session))) return false;
         _ = Task.Run(async () =>
         {
             await Task.Delay(700);

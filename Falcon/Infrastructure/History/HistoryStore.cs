@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using System.IO.Compression;
+using System.Text.Json;
 using Falcon.Infrastructure.Storage;
 using Microsoft.Data.Sqlite;
 
@@ -228,7 +231,24 @@ public sealed class HistoryStore : BackgroundService
         return command.ExecuteScalar() is long t ? t : null;
     }
 
-    private static Dictionary<string, HistorySummary> Summarize(SqliteConnection connection, HistorySeries series, long from, long to)
+    // The past does not change: the totals of a finished period are added up once (a month of the
+    // charger is some 250 000 rows, and the calendar asks for 31 days every time it is opened).
+    private readonly ConcurrentDictionary<(string Table, long From, long To), Dictionary<string, HistorySummary>> _finished = new();
+
+    private Dictionary<string, HistorySummary> Summarize(SqliteConnection connection, HistorySeries series, long from, long to)
+    {
+        var key = (series.Table, from, to);
+        if (_finished.TryGetValue(key, out var known)) return known;
+        var summary = AddUp(connection, series, from, to);
+        if (to < DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 3600) // everything measured then is written by now
+        {
+            if (_finished.Count > 5000) _finished.Clear();
+            _finished[key] = summary;
+        }
+        return summary;
+    }
+
+    private static Dictionary<string, HistorySummary> AddUp(SqliteConnection connection, HistorySeries series, long from, long to)
     {
         using var command = connection.CreateCommand();
         command.CommandText = $"SELECT {string.Join(", ", series.Columns.Select(c =>
@@ -303,25 +323,39 @@ public static class HistoryEndpoints
     /// </summary>
     public static void MapHistory(this RouteGroupBuilder api, HistorySeries series)
     {
-        api.MapGet("/history/range", (long from, long to, int bucket, HistoryStore store) =>
+        api.MapGet("/history/range", (long from, long to, int bucket, HttpContext http, HistoryStore store) =>
         {
             if (from < 0 || to <= from || to - from > MaxRangeSeconds)
                 return Results.Problem("Bad range", statusCode: StatusCodes.Status400BadRequest);
             var smallest = Math.Max(series.StepSeconds, (int)((to - from + MaxPoints - 1) / MaxPoints));
-            return Results.Ok(store.Read(series, from, to, Math.Clamp(bucket, smallest, 86400)));
+            return Compressed(http, store.Read(series, from, to, Math.Clamp(bucket, smallest, 86400)));
         });
 
-        api.MapGet("/history/days", (string month, string? tz, HistoryStore store) =>
+        api.MapGet("/history/days", (string month, string? tz, HttpContext http, HistoryStore store) =>
         {
             if (!DateOnly.TryParseExact(month + "-01", "yyyy-MM-dd", out var first) || first.Year is < 2000 or > 2200)
                 return Results.Problem("Bad month", statusCode: StatusCodes.Status400BadRequest);
             if (string.IsNullOrEmpty(tz) || !TimeZoneInfo.TryFindSystemTimeZoneById(tz, out var zone)) zone = TimeZoneInfo.Local;
-            return Results.Ok(new
+            return Compressed(http, new
             {
                 days = store.Days(series, first.Year, first.Month, zone),
                 first = store.First(series),
                 sizeBytes = store.SizeBytes,
             });
         });
+    }
+
+    // Rows of numbers shrink several times over, which counts over Tor. Falcon does not compress other
+    // answers: next to secrets that can leak them (BREACH); here there are only measurements.
+    private static IResult Compressed(HttpContext http, object value)
+    {
+        var json = JsonSerializer.SerializeToUtf8Bytes(value, JsonSerializerOptions.Web);
+        http.Response.Headers.Vary = "Accept-Encoding";
+        if (!http.Request.Headers.AcceptEncoding.ToString().Contains("gzip", StringComparison.OrdinalIgnoreCase))
+            return Results.Bytes(json, "application/json; charset=utf-8");
+        using var packed = new MemoryStream();
+        using (var gzip = new GZipStream(packed, CompressionLevel.Fastest)) gzip.Write(json);
+        http.Response.Headers.ContentEncoding = "gzip";
+        return Results.Bytes(packed.ToArray(), "application/json; charset=utf-8");
     }
 }

@@ -3,6 +3,7 @@
 import { h, panel, fmtTime } from '../dom.js';
 import { getLang } from '../i18n.js';
 import { historyPanel } from '../history.js';
+import { openLive } from '../live.js';
 
 // Thresholds -> status color.
 const level = (value, ok, warn) => (value == null ? 'muted' : value < ok ? 'ok' : value < warn ? 'warn' : 'err');
@@ -48,7 +49,8 @@ export async function mount(view, ctx) {
         recent))),
   ));
 
-  const config = await ctx.api('/api/air/config').catch(() => ({ source: 'ble', staleAfterSeconds: 120 }));
+  let config = { source: 'ble', staleAfterSeconds: 120 };
+  ctx.api('/api/air/config').then((c) => { config = c; renderStatus(); }, () => { /* the defaults do */ });
   let last = null;
 
   const metric = (label, value, unit, cls) =>
@@ -93,11 +95,11 @@ export async function mount(view, ctx) {
 
   let hub;
   try {
-    hub = await ctx.connectHub('/hubs/air', { reading: onReading });
+    hub = await openLive(ctx, { id: 'air', url: '/api/air/latest', hub: '/hubs/air', event: 'reading', onValue: onReading });
   } catch (err) {
     ctx.setLink('offline', 'err');
     ctx.log('err', `air: ${err.message}`);
-    metrics.replaceChildren(h('p', { class: 'err' }, t('hub.failed', { msg: err.message })));
+    if (!last) metrics.replaceChildren(h('p', { class: 'err' }, t('hub.failed', { msg: err.message })));
   }
 
   return () => { clearInterval(timer); keep.stop(); hub?.stop(); };
