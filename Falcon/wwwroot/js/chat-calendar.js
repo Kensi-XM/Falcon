@@ -2,8 +2,10 @@
 // messages can be picked, and the chat jumps there. The days come from the server in one small
 // request (GET /api/chat/days: just dates and counts), cached for a minute.
 import { h } from './dom.js';
+import { getZone } from './time.js';
 
-const cache = new Map(); // room -> { at, days: Map(day -> count) }
+const cacheKey = (room) => `${room} ${getZone()}`; // a day depends on the time zone
+const cache = new Map(); // cacheKey -> { at, days: Map(day -> count) }
 
 /**
  * Opens the calendar inside `host` (the chat card).
@@ -83,11 +85,11 @@ export function openCalendar({ host, room, day, today, t, lang, load, onPick, on
   document.addEventListener('keydown', onKey, true);
   setTimeout(() => document.addEventListener('pointerdown', onOutside, true)); // not the opening click
 
-  const cached = cache.get(room);
+  const cached = cache.get(cacheKey(room));
   const ready = cached && Date.now() - cached.at < 60_000 ? Promise.resolve(cached.days)
     : load(room).then((list) => {
       const map = new Map(list.map((x) => [x.day, x.count]));
-      cache.set(room, { at: Date.now(), days: map });
+      cache.set(cacheKey(room), { at: Date.now(), days: map });
       return map;
     });
   ready.then((map) => {
@@ -101,4 +103,4 @@ export function openCalendar({ host, room, day, today, t, lang, load, onPick, on
 }
 
 /** New messages arrived: the counts of that room are stale. */
-export function forgetDays(room) { cache.delete(room); }
+export function forgetDays(room) { cache.delete(cacheKey(room)); }

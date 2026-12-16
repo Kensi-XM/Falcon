@@ -4,10 +4,11 @@
 //   line charts (one per unit, a shared time axis)   calendar: the fuller the day, the brighter
 //   table: average, maximum, energy of what is shown
 // Data: GET /api/<module>/history/range and /history/days (HistoryStore.cs).
-// Everything is computed in the browser's time zone.
+// Everything is computed in the user's time zone (time.js).
 import { h, panel, fmtBytes } from './dom.js';
 import { getLang } from './i18n.js';
 import { loadLocal, saveLocal } from './prefs.js';
+import { dayKey, formatter, getZone, moment, offsetAt, wall } from './time.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const MARGIN = { left: 46, right: 14, top: 10, bottom: 22 };
@@ -34,12 +35,15 @@ const s = (tag, attrs, text) => {
 
 /** First and last moment of the hour / day / week (from Monday) / month around a time. */
 function period(range, at) {
-  const d = new Date(at);
-  const [y, m, day] = [d.getFullYear(), d.getMonth(), d.getDate()];
-  if (range === 'hour') { const from = new Date(y, m, day, d.getHours()); return [from, new Date(+from + 3600e3)]; }
-  if (range === 'day') return [new Date(y, m, day), new Date(y, m, day + 1)];
-  if (range === 'week') { const mon = day - ((d.getDay() + 6) % 7); return [new Date(y, m, mon), new Date(y, m, mon + 7)]; }
-  return [new Date(y, m, 1), new Date(y, m + 1, 1)];
+  const { y, m, d, wd } = wall(at);
+  if (range === 'hour') {
+    const shift = offsetAt(at); // not by the clock's digits: in autumn an hour comes twice
+    const from = Math.floor((+at + shift) / 3600e3) * 3600e3 - shift;
+    return [new Date(from), new Date(from + 3600e3)];
+  }
+  if (range === 'day') return [moment(y, m, d), moment(y, m, d + 1)];
+  if (range === 'week') return [moment(y, m, d - wd), moment(y, m, d - wd + 7)];
+  return [moment(y, m, 1), moment(y, m + 1, 1)];
 }
 
 /** Round axis steps: 1, 2 or 5 times a power of ten. */
@@ -85,7 +89,7 @@ export function historyPanel(ctx, opts) {
   let request = 0;
   let stopped = false;
 
-  const fmt = (options) => new Intl.DateTimeFormat(lang, options);
+  const fmt = (options) => formatter(lang, options);
   const time = fmt({ hour: '2-digit', minute: '2-digit', hour12: false });
   const timeSec = fmt({ hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
   const dayTime = fmt({ weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
@@ -218,17 +222,18 @@ export function historyPanel(ctx, opts) {
 
   function timeTicks(from, to, width) {
     const ticks = [];
-    const d = new Date(from);
+    const { y, m, d } = wall(from);
     const narrow = width < 460;
     const days = narrow ? 7 : 4;
-    while (+d < +to) {
-      ticks.push(new Date(d));
-      if (range === 'hour') d.setMinutes(d.getMinutes() + (narrow ? 20 : 10));
-      else if (range === 'day') d.setHours(d.getHours() + (narrow ? 6 : 3));
-      else d.setDate(d.getDate() + (range === 'week' ? 1 : days));
+    for (let i = 0; ; i++) {
+      const x = range === 'hour' ? new Date(+from + i * (narrow ? 20 : 10) * 60e3)
+        : range === 'day' ? moment(y, m, d, i * (narrow ? 6 : 3))
+          : moment(y, m, d + i * (range === 'week' ? 1 : days));
+      if (+x >= +to) break;
+      ticks.push(x);
     }
     const label = range === 'hour' || range === 'day' ? time : range === 'week' ? weekday : dayShort;
-    return ticks.map((x) => ({ at: +x / 1000, text: range === 'week' && narrow ? String(x.getDate()) : label.format(x) }));
+    return ticks.map((x) => ({ at: +x / 1000, text: range === 'week' && narrow ? String(wall(x).d) : label.format(x) }));
   }
 
   function renderPlots() {
@@ -375,17 +380,16 @@ export function historyPanel(ctx, opts) {
   // ---------- calendar ----------
   let calendarRequest = 0;
   let days = new Map();
-  const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
   function moveCalendar(dir) {
-    calendarMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + dir, 1);
+    const { y, m } = wall(calendarMonth);
+    calendarMonth = moment(y, m + dir, 1);
     loadCalendar();
   }
 
   async function loadCalendar({ quiet = false } = {}) {
     const mine = ++calendarRequest;
-    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone ?? '';
-    const url = `/api/${opts.id}/history/days?month=${dayKey(calendarMonth).slice(0, 7)}&tz=${encodeURIComponent(zone)}`;
+    const url = `/api/${opts.id}/history/days?month=${dayKey(calendarMonth).slice(0, 7)}&tz=${encodeURIComponent(getZone())}`;
     const show = (answer) => {
       first = answer.first == null ? null : answer.first * 1000;
       days = new Map(answer.days.map((d) => [d.day, d.values[opts.heat.key]?.[opts.heat.field]]));
@@ -409,17 +413,16 @@ export function historyPanel(ctx, opts) {
 
   function renderCalendar() {
     calTitle.textContent = monthName.format(calendarMonth);
-    const [y, m] = [calendarMonth.getFullYear(), calendarMonth.getMonth()];
-    const offset = (calendarMonth.getDay() + 6) % 7;
-    const count = new Date(y, m + 1, 0).getDate();
+    const { y, m, wd: offset } = wall(calendarMonth);
+    const count = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
     const values = [...days.values()].filter((v) => v != null);
     const max = Math.max(...values, 0);
     const min = opts.heat.zero ? 0 : Math.min(...values, max);
     const name = fmt({ weekday: 'short' });
-    const cells = Array.from({ length: 7 }, (_, i) => h('span', { class: 'muted hist-wd' }, name.format(new Date(2024, 0, 1 + i)).replace('.', '')));
+    const cells = Array.from({ length: 7 }, (_, i) => h('span', { class: 'muted hist-wd' }, name.format(moment(2024, 0, 1 + i)).replace('.', '')));
     for (let i = 0; i < offset; i++) cells.push(h('span'));
     for (let d = 1; d <= count; d++) {
-      const date = new Date(y, m, d);
+      const date = moment(y, m, d);
       const v = days.get(dayKey(date));
       const has = v != null;
       const heat = has && max > min ? (v - min) / (max - min) : has && max > 0 ? 0.5 : 0;
@@ -432,7 +435,7 @@ export function historyPanel(ctx, opts) {
     }
     calGrid.replaceChildren(...cells);
     calPrev.disabled = first == null || +calendarMonth <= first;
-    calNext.disabled = new Date(y, m + 1, 1) > Date.now();
+    calNext.disabled = +moment(y, m + 1, 1) > Date.now();
     renderCalendarMarks();
   }
 
@@ -441,7 +444,7 @@ export function historyPanel(ctx, opts) {
     const today = +period('day', Date.now())[0];
     for (const cell of calGrid.querySelectorAll('.hist-day')) {
       const at = Number(cell.dataset.at);
-      const end = new Date(at).setDate(new Date(at).getDate() + 1);
+      const end = +period('day', at)[1];
       const inside = at < +to && end > +from;
       cell.classList.toggle('current', inside && range !== 'month' && at <= Date.now());
       cell.classList.toggle('today', at === today);

@@ -18,7 +18,7 @@ import { t } from './i18n.js';
 import * as transfers from './transfers.js';
 import * as notify from './notify.js';
 import * as player from './player.js';
-import { fmtTime } from './dom.js';
+import { fmtTime, getZone } from './time.js';
 import { isVoice, voiceSeconds, voicePrefs } from './voice.js';
 
 const KEEP = 20000;        // messages kept in memory per room (older pages loaded by scrolling up)
@@ -220,11 +220,11 @@ export async function loadOlder(room = state.room) {
 
 // ---------- the calendar (panels/chat.js) ----------
 
-/** The browser's offset from UTC in minutes (east = +): "a day" on the server = the user's day. */
-const tzMinutes = () => -new Date().getTimezoneOffset();
+/** The user's time zone: "a day" on the server = the user's day. */
+const tz = () => encodeURIComponent(getZone());
 
 /** Days of a room that have messages: [{ day: 'YYYY-MM-DD', count }]. */
-export const daysOf = (room = state.room) => api(`/api/chat/days?room=${room}&tz=${tzMinutes()}`);
+export const daysOf = (room = state.room) => api(`/api/chat/days?room=${room}&tz=${tz()}`);
 
 /**
  * Loads everything of a room from that day up to the oldest message loaded so far (the
@@ -235,7 +235,7 @@ export async function loadFromDay(day, room = state.room) {
   const current = state.byRoom[room] ?? [];
   const before = current[0]?.id ?? Number.MAX_SAFE_INTEGER;
   try {
-    const page = await api(`/api/chat/from?room=${room}&day=${day}&tz=${tzMinutes()}&before=${before}`);
+    const page = await api(`/api/chat/from?room=${room}&day=${day}&tz=${tz()}&before=${before}`);
     const now = state.byRoom[room] ?? [];
     const known = new Set(now.map((m) => m.id));
     const added = page.messages.filter((m) => !known.has(m.id));

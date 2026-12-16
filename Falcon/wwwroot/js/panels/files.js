@@ -3,6 +3,7 @@
 // Uploads keep running when another section is opened (see transfers.js).
 // Hotkeys: U = upload, M = my files, S = shared.
 import { h, panel, fmtBytes } from '../dom.js';
+import { fmtDateTime } from '../time.js';
 import { uploadConfig, kindTag } from '../upload.js';
 import * as transfers from '../transfers.js';
 import { viewImages, isPlainClick } from '../viewer.js';
@@ -93,7 +94,7 @@ export async function mount(view, ctx) {
           ? h('a', { href: url, target: '_blank', rel: 'noopener', class: 'file-img', 'data-name': f.name, onclick: openImage }, f.name)
           : h('a', { href: url, target: '_blank', rel: 'noopener' }, f.name)),
       h('td', null, fmtBytes(f.size)),
-      h('td', null, new Date(f.createdUtc).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })),
+      h('td', null, fmtDateTime(f.createdUtc)),
       h('td', { class: 'owner' }, f.owner),
       h('td', null, h('div', { class: 'actions' },
         h('a', { class: 'btn btn-ghost', href: url + '?download=true', download: f.name }, t('files.download')),

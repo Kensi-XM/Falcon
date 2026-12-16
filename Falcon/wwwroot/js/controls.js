@@ -1,12 +1,13 @@
-// Theme selector, EN/RU switch and upload chunk size. Used in the sidebar account menu.
+// Theme selector, EN/RU switch, time zone and upload chunk size. Used in the sidebar account menu.
 import { h } from './dom.js';
 import { t, getLang, setLang, LANGUAGES, onLangChange } from './i18n.js';
 import { THEMES, getTheme, setTheme } from './prefs.js';
+import { allZones, deviceZone, fmtTime, getZone, getZoneChoice, serverZone } from './time.js';
 import { uploadConfig, getChunkPref, setChunkPref, chunkSize, CHUNK_CHOICES_KB } from './upload.js';
 
 /**
  * Builds the controls into `container`.
- * onChange({ theme }) / onChange({ language }) is called after the user changes something
+ * onChange({ theme }) / onChange({ language }) / onChange({ timeZone }) is called after the user changes something
  * (the app uses it to save the choice on the server).
  * Returns a refresh() function that syncs the controls with the current state
  * (needed when the theme/language is changed by a hotkey).
@@ -41,6 +42,34 @@ export function mountPrefControls(container, onChange = () => {}, { nickColor = 
   const themeLabel = h('span');
   const langLabel = h('span');
 
+  // Time zone: saved on the server, because over Tor the browser does not tell the real one.
+  // The long list is built only when the settings are opened.
+  const zoneLabel = h('span');
+  const zoneSelect = h('select', { onchange: () => { onChange({ timeZone: zoneSelect.value }); refresh(); } });
+  let zonesListed = false;
+  const zoneName = (id) => id.split('/').pop().replaceAll('_', ' ');
+  function refreshZone() {
+    const open = !details || details.open;
+    zoneLabel.textContent = `${t('app.zone')}${open ? ` · ${fmtTime(Date.now()).slice(0, 5)}` : ''}`;
+    zoneSelect.title = `${getZone()}. ${t('app.zoneHint')}`;
+    zoneSelect.setAttribute('aria-label', t('app.zone'));
+    const choice = getZoneChoice();
+    const options = [
+      h('option', { value: 'falcon' }, t('app.zoneFalcon', { zone: zoneName(serverZone()) })),
+      h('option', { value: 'device' }, t('app.zoneDevice', { zone: zoneName(deviceZone()) })),
+    ];
+    const ids = zonesListed ? allZones() : [];
+    if (choice !== 'falcon' && choice !== 'device' && !ids.includes(choice)) options.push(h('option', { value: choice }, choice));
+    const groups = new Map();
+    for (const id of ids) {
+      const region = id.includes('/') ? id.split('/')[0] : '…';
+      if (!groups.has(region)) groups.set(region, []);
+      groups.get(region).push(h('option', { value: id }, id.slice(id.indexOf('/') + 1).replaceAll('_', ' ')));
+    }
+    zoneSelect.replaceChildren(...options, ...[...groups].map(([label, list]) => h('optgroup', { label }, list)));
+    zoneSelect.value = choice;
+  }
+
   // Upload chunk size: stored on this device only (a phone on Tor and a PC at home differ).
   let serverMax = 8 * 1024 * 1024; // until /api/uploads/config answers
   const chunkSelect = h('select', {
@@ -50,12 +79,13 @@ export function mountPrefControls(container, onChange = () => {}, { nickColor = 
   // Ask the server for its maximum only when the settings are opened (no extra request at start).
   const loadServerMax = () => uploadConfig().then((c) => { serverMax = c.chunkSize; refresh(); }, () => {});
   const details = container.closest('details');
-  if (details) details.addEventListener('toggle', () => { if (details.open) loadServerMax(); });
-  else loadServerMax();
+  if (details) details.addEventListener('toggle', () => { if (details.open) { zonesListed = true; refreshZone(); loadServerMax(); } });
+  else { zonesListed = true; loadServerMax(); }
 
   container.replaceChildren(
     h('label', null, themeLabel, select),
     h('div', { class: 'pref-lang' }, langLabel, h('div', { class: 'seg', role: 'group' }, langButtons)),
+    h('label', null, zoneLabel, zoneSelect),
     hasChat() ? nickRow : '',
     h('label', null, chunkLabel, chunkSelect));
 
@@ -76,6 +106,7 @@ export function mountPrefControls(container, onChange = () => {}, { nickColor = 
 
   function refresh() {
     refreshChunk();
+    refreshZone();
     themeLabel.textContent = t('app.theme');
     langLabel.textContent = t('app.lang');
     langLabel.className = 'muted';

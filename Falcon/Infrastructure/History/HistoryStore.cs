@@ -273,13 +273,8 @@ public sealed class HistoryStore : BackgroundService
         return result;
     }
 
-    private static long Midnight(DateOnly day, TimeZoneInfo zone)
-    {
-        var local = day.ToDateTime(TimeOnly.MinValue);
-        // A few zones change their clocks at midnight: that day begins an hour later.
-        if (zone.IsInvalidTime(local)) local = local.AddHours(1);
-        return new DateTimeOffset(local, zone.GetUtcOffset(local)).ToUnixTimeSeconds();
-    }
+    private static long Midnight(DateOnly day, TimeZoneInfo zone) =>
+        new DateTimeOffset(TimeZones.StartOfDayUtc(day, zone)).ToUnixTimeSeconds();
 
     // ---------- the file ----------
 
@@ -335,10 +330,9 @@ public static class HistoryEndpoints
         {
             if (!DateOnly.TryParseExact(month + "-01", "yyyy-MM-dd", out var first) || first.Year is < 2000 or > 2200)
                 return Results.Problem("Bad month", statusCode: StatusCodes.Status400BadRequest);
-            if (string.IsNullOrEmpty(tz) || !TimeZoneInfo.TryFindSystemTimeZoneById(tz, out var zone)) zone = TimeZoneInfo.Local;
             return Compressed(http, new
             {
-                days = store.Days(series, first.Year, first.Month, zone),
+                days = store.Days(series, first.Year, first.Month, TimeZones.Find(tz)),
                 first = store.First(series),
                 sizeBytes = store.SizeBytes,
             });

@@ -11,6 +11,7 @@ import { h, fmtTime, fmtBytes } from './dom.js';
 import { t, getLang, setLang, applyStatic, onLangChange } from './i18n.js';
 import { getTheme, setTheme, nextTheme, hasLocalTheme } from './prefs.js';
 import { mountPrefControls } from './controls.js';
+import { setZone, getZone, onZoneChange } from './time.js';
 import { initKeyboard } from './keyboard.js';
 import * as transfers from './transfers.js';
 import * as chat from './chat-session.js';
@@ -392,12 +393,14 @@ async function boot() {
   // saved anything yet, upload what they picked in this browser (e.g. on the login page).
   if (me.theme) setTheme(me.theme);
   else if (hasLocalTheme()) savePrefs({ theme: getTheme() });
+  setZone(me.timeZone, me.serverTimeZone); // before anything shows a time
   if (me.language) setLang(me.language);
   else savePrefs({ language: getLang() });
 
   refreshPrefControls = mountPrefControls($('prefs'), (change) => {
     if (change.theme) changeTheme(change.theme);
     if (change.language) changeLanguage(change.language);
+    if (change.timeZone) { savePrefs({ timeZone: change.timeZone }); setZone(change.timeZone); }
     if (change.nickColor) { me.nickColor = change.nickColor === 'default' ? null : change.nickColor; savePrefs({ nickColor: change.nickColor }); }
   }, {
     nickColor: () => me.nickColor,
@@ -421,6 +424,12 @@ async function boot() {
     npParts = null; // rebuild the now-playing bar in the new language
     renderNowPlaying();
     renderLink();
+    route();
+  });
+
+  // Another time zone: the panels have times, days and charts all over, so open the current one anew.
+  onZoneChange(() => {
+    log('info', t('app.zoneChanged', { zone: getZone() }));
     route();
   });
 

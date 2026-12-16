@@ -136,9 +136,12 @@ public static class ChatQueries
 public record ChatOlderDto(ChatMessageDto[] Messages, bool More);
 
 /// <summary>A day with messages (the calendar): "yyyy-MM-dd" in the user's time zone.</summary>
-public sealed class ChatDayDto
+public record ChatDayDto(string Day, int Count);
+
+/// <summary>Messages per quarter of an hour (quarters since 1970), as counted by the database.</summary>
+public sealed class ChatQuarter
 {
-    public string Day { get; set; } = "";
+    public long Quarter { get; set; }
     public int Count { get; set; }
 }
 
@@ -786,31 +789,33 @@ public sealed class ChatModule : IFalconModule
 
         // ---------- the calendar (chat.js: click a day separator) ----------
 
-        // GET /api/chat/days?room=1&tz=180 - the days with messages: [{ day: "2026-11-17", count: 34 }].
-        // tz = the browser's offset from UTC in minutes (east = +), so "a day" is the user's day.
-        // Counted by the database in one go - no messages are loaded for it.
-        api.MapGet("/days", async (int room, int tz, ClaimsPrincipal me, FalconDbContext db) =>
+        // GET /api/chat/days?room=1&tz=Europe/Kyiv - the days with messages: [{ day: "2026-11-17", count: 34 }].
+        // tz = the user's time zone, so "a day" is the user's day, in summer and winter time alike.
+        // The database counts per quarter of an hour (no messages are loaded): every zone's midnight falls on one.
+        api.MapGet("/days", async (int room, string? tz, ClaimsPrincipal me, FalconDbContext db) =>
         {
             if (!await db.CanSeeRoomAsync(me.UserId()!, room))
                 return Results.NotFound();
-            var shift = DayShift(tz);
-            var days = await db.Database.SqlQuery<ChatDayDto>(
-                    $"SELECT strftime('%Y-%m-%d', TimeUtc, {shift}) AS Day, COUNT(*) AS Count FROM ChatMessages WHERE RoomId = {room} GROUP BY 1 ORDER BY 1")
+            var zone = TimeZones.Find(tz);
+            var quarters = await db.Database.SqlQuery<ChatQuarter>(
+                    $"SELECT CAST(strftime('%s', TimeUtc) AS INTEGER) / 900 AS Quarter, COUNT(*) AS Count FROM ChatMessages WHERE RoomId = {room} GROUP BY 1 ORDER BY 1")
                 .ToListAsync();
-            return Results.Ok(days);
+            return Results.Ok(quarters
+                .GroupBy(q => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(q.Quarter * 900), zone).DateTime))
+                .Select(g => new ChatDayDto(g.Key.ToString("yyyy-MM-dd"), g.Sum(q => q.Count))));
         });
 
-        // GET /api/chat/from?room=1&day=2026-10-03&tz=180&before=250 - every message of a room from
+        // GET /api/chat/from?room=1&day=2026-10-03&tz=Europe/Kyiv&before=250 - every message of a room from
         // that day up to (not including) message "before": the calendar jumps to an old day, and
         // the list stays one piece (the page then has everything from that day on).
-        api.MapGet("/from", async (int room, string day, int tz, long before, ClaimsPrincipal me, FalconDbContext db) =>
+        api.MapGet("/from", async (int room, string day, string? tz, long before, ClaimsPrincipal me, FalconDbContext db) =>
         {
             if (!await db.CanSeeRoomAsync(me.UserId()!, room))
                 return Results.NotFound();
             if (!DateOnly.TryParseExact(day, "yyyy-MM-dd", out var date))
                 return Results.BadRequest();
             const int max = 3000;
-            var start = DateTime.SpecifyKind(date.ToDateTime(TimeOnly.MinValue), DateTimeKind.Utc).AddMinutes(-Math.Clamp(tz, -840, 840));
+            var start = TimeZones.StartOfDayUtc(date, TimeZones.Find(tz));
             var messages = await db.ChatMessages
                 .Where(m => m.RoomId == room && m.Id < before && m.TimeUtc >= start)
                 .WithDetails()
@@ -934,13 +939,6 @@ public sealed class ChatModule : IFalconModule
     private static readonly PartitionedRateLimiter<string> PushTestLimiter =
         PartitionedRateLimiter.Create<string, string>(id => RateLimitPartition.GetFixedWindowLimiter(id,
             _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
-
-    /// <summary>SQLite strftime modifier for the user's time zone, e.g. "+180 minutes" (clamped to ±14 h).</summary>
-    private static string DayShift(int tz)
-    {
-        tz = Math.Clamp(tz, -840, 840);
-        return $"{(tz < 0 ? "-" : "+")}{Math.Abs(tz)} minutes";
-    }
 
     /// <summary>A base64url key of the expected length (a device's push keys).</summary>
     private static bool ValidKey(string? text, int bytes)

@@ -7,6 +7,7 @@
 // Keyboard: the input is NOT focused on open, so 1-9 still switch sections.
 // Enter (or "/") jumps into the input, Enter sends, Esc leaves the input, A = attach.
 import { h, panel, fmtTime, fmtBytes } from '../dom.js';
+import { dayKey, fmtDateTime, formatter, moment, wall } from '../time.js';
 import { uploadConfig, kindTag } from '../upload.js';
 import * as chat from '../chat-session.js';
 import {
@@ -176,12 +177,6 @@ function loadPref(key, values, fallback) {
   return fallback;
 }
 const savePref = (key, value) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } };
-
-/** "YYYY-MM-DD" of a moment in the browser's time zone (the day a message belongs to). */
-export const dayKey = (time) => {
-  const d = new Date(time);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
 
 export async function mount(view, ctx) {
   const { t } = ctx;
@@ -773,7 +768,7 @@ export async function mount(view, ctx) {
     if (min < 1) return t('chat.ago.now');
     if (min < 60) return t('chat.ago.min', { n: min });
     if (min < 24 * 60) return t('chat.ago.h', { n: Math.floor(min / 60) });
-    return new Date(iso).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
+    return fmtDateTime(iso);
   }
   const minutesLeft = (until) => Math.max(1, Math.ceil((new Date(until).getTime() - Date.now()) / 60000));
 
@@ -1768,10 +1763,10 @@ export async function mount(view, ctx) {
   // ---------- time and day separators ----------
   // Intl formatters are made once (making one is the slow part, using it is cheap).
   const lang = document.documentElement.lang || undefined;
-  const fmtHM = new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-  const fmtHMS = new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
-  const fmtDM = new Intl.DateTimeFormat(lang, { day: '2-digit', month: '2-digit' });
-  const fmtFull = new Intl.DateTimeFormat(lang, { dateStyle: 'full', timeStyle: 'medium' });
+  const fmtHM = formatter(lang, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const fmtHMS = formatter(lang, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+  const fmtDM = formatter(lang, { day: '2-digit', month: '2-digit' });
+  const fmtFull = formatter(lang, { dateStyle: 'full', timeStyle: 'medium' });
   const fmtDay = new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'long', weekday: 'short' });
   const fmtDayYear = new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -1782,11 +1777,11 @@ export async function mount(view, ctx) {
 
   /** "Today", "Yesterday", "Mon, 15 November", or with the year for other years. */
   function dayLabel(key) {
-    const now = new Date();
-    if (key === dayKey(now)) return t('chat.day.today');
-    if (key === dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))) return t('chat.day.yesterday');
+    const now = wall(Date.now());
+    if (key === dayKey(Date.now())) return t('chat.day.today');
+    if (key === dayKey(moment(now.y, now.m, now.d - 1))) return t('chat.day.yesterday');
     const d = new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, Number(key.slice(8, 10)));
-    return (d.getFullYear() === now.getFullYear() ? fmtDay : fmtDayYear).format(d);
+    return (d.getFullYear() === now.y ? fmtDay : fmtDayYear).format(d);
   }
 
   // The day line: sticks to the top of the list while its messages scroll by (CSS position:

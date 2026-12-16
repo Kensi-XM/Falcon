@@ -14,10 +14,11 @@ public record ModuleInfo(string Id, string Title);
 
 public record MeResponse(
     string UserName, string? DisplayName, bool IsAdmin, IEnumerable<ModuleInfo> Modules,
-    string? Theme, string? Language, string[] Perms, string? NickColor);
+    string? Theme, string? Language, string[] Perms, string? NickColor,
+    string? TimeZone, string? ServerTimeZone);
 
 /// <summary>Personal UI settings. A null field means "leave unchanged".</summary>
-public record PreferencesRequest(string? Theme, string? Language, string? NickColor);
+public record PreferencesRequest(string? Theme, string? Language, string? NickColor, string? TimeZone);
 
 /// <summary>
 /// Login, logout, "who am I" and personal preferences. Authentication uses a cookie:
@@ -59,7 +60,8 @@ public static partial class AuthEndpoints
 
         return new MeResponse(
             user.UserName!, user.DisplayName, principal.IsInRole(FalconRoles.Admin), modules,
-            user.Theme, user.Language, perms, user.NickColor);
+            user.Theme, user.Language, perms, user.NickColor,
+            user.TimeZone, TimeZones.Server);
     }
 
     public static void MapAuthEndpoints(this WebApplication app)
@@ -147,6 +149,14 @@ public static partial class AuthEndpoints
                 if (!Languages.Contains(req.Language))
                     return ApiErrors.Problem("InvalidLanguage", "Unsupported language", StatusCodes.Status400BadRequest);
                 user.Language = req.Language;
+            }
+
+            if (req.TimeZone is not null)
+            {
+                // "falcon" = no choice of one's own: the zone of this machine.
+                if (req.TimeZone is not ("falcon" or "device") && !TimeZones.Exists(req.TimeZone))
+                    return ApiErrors.Problem("InvalidTimeZone", "Unknown time zone", StatusCodes.Status400BadRequest);
+                user.TimeZone = req.TimeZone == "falcon" ? null : req.TimeZone;
             }
 
             var nickChanged = false;

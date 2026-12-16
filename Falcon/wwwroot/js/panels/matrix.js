@@ -10,6 +10,7 @@
 // next visit opens straight into the rooms. SIGN OUT ends it on the homeserver too and wipes
 // this browser's keys for it.
 import { h, panel, fmtTime, fmtBytes } from '../dom.js';
+import { dayKey } from '../time.js';
 import { viewImages, isPlainClick } from '../viewer.js';
 import { audioCard } from '../audio-card.js';
 import * as player from '../player.js';
@@ -784,11 +785,8 @@ export async function mount(view, ctx) {
   /** "21:05" today, "17.11" earlier. */
   function listTime(ts) {
     if (!ts) return '';
-    const d = new Date(ts);
-    const today = new Date();
-    return d.toDateString() === today.toDateString()
-      ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-      : `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const day = dayKey(ts);
+    return day === dayKey(Date.now()) ? fmtTime(ts).slice(0, 5) : `${day.slice(8)}.${day.slice(5, 7)}`;
   }
 
   /** The last message of a room, as one line for the list. */

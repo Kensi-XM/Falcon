@@ -47,6 +47,4 @@ export function fmtUptime(seconds) {
   return `${d}d ${String(hh).padStart(2, '0')}h ${String(mm).padStart(2, '0')}m`;
 }
 
-export function fmtTime(date) {
-  return new Date(date).toLocaleTimeString([], { hour12: false });
-}
+export { fmtTime } from './time.js'; // in the user's time zone

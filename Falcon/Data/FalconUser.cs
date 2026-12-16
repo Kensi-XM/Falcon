@@ -20,6 +20,12 @@ public class FalconUser : IdentityUser
     public string? Language { get; set; }
 
     /// <summary>
+    /// Time zone for every time shown to the user: an IANA name ("Europe/Kyiv") or "device" = whatever
+    /// the browser says. Null = the zone of the Falcon machine. Kept here because Tor Browser hides the real one.
+    /// </summary>
+    public string? TimeZone { get; set; }
+
+    /// <summary>
     /// Colour of the name in the chat: a palette id (AuthEndpoints.NickColors, e.g. "violet"),
     /// not a free colour, so every theme can show it readably. Null = the default colour.
     /// </summary>

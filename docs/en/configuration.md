@@ -275,7 +275,7 @@ Windows Event Viewer (warnings and errors), Docker `docker compose logs -f`.
 Some settings belong to a person or a device and are set in Falcon itself, not in the server
 settings ([features.md](features.md)):
 
-- per user, on the server: theme, language, name colour, chat status, chat rooms and their
+- per user, on the server: theme, language, time zone, name colour, chat status, chat rooms and their
   auto-delete rules, users and their rights (USERS);
 - per device (in that browser): notifications and sounds, photo / video autoload, message
   width, time format, day lines, highlight under the mouse, voice settings, the hidden menu.
