@@ -72,7 +72,7 @@ export function fmtDuration(seconds) {
 const stampNow = () => new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
 
 // Recordings from another app (the phone's recorder, used when the browser itself can't record):
-// extension -> one the server serves as audio/* (".ogg"/".mp4" alone would count as video).
+// extension -> one the server serves as audio/* (".mp4"/".webm" alone would count as video).
 // Others (.amr, .3gp) can't be played by browsers - they are sent as ordinary files.
 const PLAYABLE = { m4a: 'm4a', mp4: 'm4a', aac: 'aac', mp3: 'mp3', ogg: 'oga', oga: 'oga', opus: 'opus', wav: 'wav', webm: 'weba', weba: 'weba', flac: 'flac' };
 

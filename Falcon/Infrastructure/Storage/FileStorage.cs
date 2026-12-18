@@ -63,9 +63,11 @@ public sealed class FileStorage
 {
     // + voice messages from the chat: Chrome/Edge record WebM audio (saved as .weba - plain .webm
     // would be taken for a video), .opus is Opus in Ogg. Firefox records .oga, Safari .m4a (known).
+    // + music .NET's own list does not know (.flac, .m4b) or takes for a video (.ogg; video is .ogv).
     private static readonly FileExtensionContentTypeProvider ContentTypes = new()
     {
-        Mappings = { [".weba"] = "audio/webm", [".opus"] = "audio/ogg" },
+        Mappings = { [".weba"] = "audio/webm", [".opus"] = "audio/ogg", [".ogg"] = "audio/ogg",
+            [".flac"] = "audio/flac", [".m4b"] = "audio/mp4" },
     };
 
     // Only these types are shown inside the browser. Everything else (HTML, SVG, scripts...)

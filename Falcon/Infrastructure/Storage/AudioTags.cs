@@ -92,8 +92,9 @@ public static class AudioTags
 }
 
 /// <summary>
-/// At startup: reads the tags of audio files uploaded before tags were read (once per file;
-/// MediaInfo != null marks a file as done).
+/// At startup: recognizes music that an older Falcon stored as an ordinary file or a video (.flac,
+/// .ogg), then reads the tags of audio files that have none yet (once per file; MediaInfo != null
+/// marks a file as done).
 /// </summary>
 public sealed class AudioScanService(IServiceScopeFactory scopes, FileStorage storage, ILogger<AudioScanService> logger)
     : BackgroundService
@@ -104,6 +105,14 @@ public sealed class AudioScanService(IServiceScopeFactory scopes, FileStorage st
         {
             using var scope = scopes.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<FalconDbContext>();
+            var unknown = await db.Files
+                .Where(f => f.Status == FileStatus.Ready && (f.ContentType == "application/octet-stream" || f.ContentType == "video/ogg"))
+                .ToListAsync(stoppingToken);
+            foreach (var f in unknown)
+                if (FileStorage.ContentTypeFor(f.FileName) is var type && type.StartsWith("audio/"))
+                    f.ContentType = type;
+            await db.SaveChangesAsync(stoppingToken);
+
             var pending = await db.Files
                 .Where(f => f.Status == FileStatus.Ready && f.MediaInfo == null && f.ContentType.StartsWith("audio/"))
                 .ToListAsync(stoppingToken);
