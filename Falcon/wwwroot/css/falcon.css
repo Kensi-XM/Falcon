@@ -770,7 +770,8 @@ dialog.help table td:first-child { white-space: nowrap; }
   background: var(--code-bg-color); width: min(340px, 100%); }
 .voice-bar .voice-player { flex: 1; width: auto; min-width: 110px; border: none; padding: 0; background: none; }
 .vp-play, .vp-speed { background: none; border: 1px solid var(--border); color: var(--accent); font: inherit; cursor: pointer; padding: 0 8px; line-height: 1.6; }
-.vp-play { min-width: 2.4em; }
+/* The pause sign is two characters from whatever font the browser finds: in a wide one they broke into two lines. */
+.vp-play { min-width: 2.4em; flex: none; white-space: nowrap; }
 .vp-play:hover, .vp-speed:hover, .vp-play:focus-visible, .vp-speed:focus-visible { border-color: var(--accent); }
 .vp-speed { font-size: .8em; color: var(--secondary-color); min-width: 3.4em; }
 .vp-track { flex: 1; height: 6px; background: var(--border); cursor: pointer; position: relative; }
