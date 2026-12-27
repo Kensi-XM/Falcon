@@ -1,6 +1,7 @@
 // Playback speed button with a small drop-down: 0.5× 0.75× 1× 1.25× 1.5× 1.75× 2×.
 // Our own menu (not <select>), so it looks the same in every browser. Used by the audio cards in
 // the chat and the "now playing" bar; the speed is global (player.js) and remembered.
+// A video has a speed of its own: it passes its own { get, set }.
 // Keyboard: Enter/Space opens, ↑/↓ move, Enter picks, Esc closes.
 
 import * as player from './player.js';
@@ -32,8 +33,10 @@ document.addEventListener('keydown', (e) => {
   next?.focus();
 }, true);
 
-/** Returns { el, update }: call update() when player.state.speed may have changed. */
-export function speedButton(t) {
+const ofPlayer = { get: () => player.state.speed, set: (speed) => player.setSpeed(speed) };
+
+/** Returns { el, update }: call update() when the speed may have changed. */
+export function speedButton(t, { get, set } = ofPlayer) {
   const btn = h('button', {
     class: 'vp-speed', type: 'button', title: t('player.speed'),
     'aria-haspopup': 'listbox', 'aria-expanded': 'false',
@@ -46,9 +49,9 @@ export function speedButton(t) {
     closeMenu();
     const menu = h('div', { class: 'speed-menu', role: 'listbox', 'aria-label': t('player.speed') },
       player.SPEEDS.map((speed) => h('button', {
-        class: `speed-opt${speed === player.state.speed ? ' on' : ''}`, type: 'button', role: 'option',
-        'aria-selected': String(speed === player.state.speed),
-        onclick: (ev) => { ev.stopPropagation(); player.setSpeed(speed); closeMenu(true); },
+        class: `speed-opt${speed === get() ? ' on' : ''}`, type: 'button', role: 'option',
+        'aria-selected': String(speed === get()),
+        onclick: (ev) => { ev.stopPropagation(); set(speed); closeMenu(true); },
       }, label(speed))));
     // Near the bottom of the window it opens upwards (the chat input is there).
     menu.classList.toggle('up', btn.getBoundingClientRect().bottom > window.innerHeight - 260);
@@ -58,7 +61,7 @@ export function speedButton(t) {
     (menu.querySelector('.on') ?? menu.firstChild)?.focus();
   });
 
-  const update = () => { btn.textContent = label(player.state.speed); };
+  const update = () => { btn.textContent = label(get()); };
   update();
   return { el: wrap, update };
 }

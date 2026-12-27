@@ -17,6 +17,7 @@ import {
 import * as audioPlayer from '../player.js';
 import { audioCard } from '../audio-card.js';
 import { viewImages, isPlainClick } from '../viewer.js';
+import { videoCard } from '../video-player.js';
 import { openCalendar, forgetDays } from '../chat-calendar.js';
 import * as notify from '../notify.js';
 import { swipeToReply } from '../swipe-reply.js';
@@ -1270,13 +1271,10 @@ export async function mount(view, ctx) {
   fitRow(); // the phone layout uses a bigger font - measure again when the window changes
   window.addEventListener('resize', fitRow);
 
-  // When the keyboard opens the list gets shorter - keep the newest message in view.
-  let keepBottom = false;
-  input.addEventListener('focus', () => { keepBottom = nearBottom(); setTimeout(() => keepBottom && toBottom(), 350); });
+  // The keyboard opens and the list gets shorter: from its very end it stays there (listResize).
+  input.addEventListener('focus', () => { if (nearBottom()) toBottom(); });
   // Typing again: the message selected before (its action line) is let go.
   input.addEventListener('focus', () => deselect());
-  const onViewport = () => { if (keepBottom) toBottom(); };
-  window.visualViewport?.addEventListener('resize', onViewport);
   const onEsc = (e) => {
     if (e.key !== 'Escape' || e.defaultPrevented) return;
     if (selected) { deselect(); input.focus(); } // back to typing
@@ -1322,7 +1320,59 @@ export async function mount(view, ctx) {
 
   // ---------- messages ----------
   const nearBottom = () => list.scrollHeight - list.scrollTop - list.clientHeight < 80;
-  const toBottom = () => { list.scrollTop = list.scrollHeight; };
+  const toBottom = () => { list.scrollTop = list.scrollHeight; remember(); };
+
+  // Only the user moves the view. Pictures, videos and text files get their size after they are
+  // drawn, some only when they come near the screen, and push everything below them. After each
+  // such change the view goes back to where it was: the very bottom, or the same message on top.
+  let atBottom = true;  // at the newest message
+  let lastTop = 0;      // scrollTop and scrollHeight as we left them: another scrollTop = the user
+  let lastHeight = 0;   // scrolled, another scrollHeight = something changed its size
+  let anchor = null;    // { el, at }: the first message wholly in view and its place in the content
+
+  // Place in the content (not on the screen), so scrolling does not change it.
+  const placeOf = (el) => el.getBoundingClientRect().top - historyTop.getBoundingClientRect().top;
+
+  /**
+   * The first message in view (they are in order: a binary search). One cut by the top edge is
+   * passed over: its picture may still grow, and what is read below it must not move.
+   */
+  function firstInView() {
+    const items = list.getElementsByClassName('chat-msg');
+    const top = list.getBoundingClientRect().top;
+    let lo = 0, hi = items.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (items[mid].getBoundingClientRect().bottom > top) hi = mid; else lo = mid + 1;
+    }
+    const next = items[lo + 1];
+    return items[lo]?.getBoundingClientRect().top < top && next?.getBoundingClientRect().top < top + list.clientHeight ? next : items[lo] ?? null;
+  }
+
+  function remember() {
+    atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 2;
+    lastTop = list.scrollTop;
+    lastHeight = list.scrollHeight;
+    const el = firstInView();
+    anchor = el && { el, at: placeOf(el) };
+  }
+
+  /** Something in the list changed its size, or the user scrolled: see above. */
+  function settle() {
+    if (!list.clientHeight) return; // not on screen
+    if (atBottom && Math.abs(list.scrollTop - lastTop) < 1) {
+      if (list.scrollHeight !== lastHeight) toBottom(); // else the very start of a slow scroll up
+      return;
+    }
+    if (anchor?.el.isConnected) {
+      const shift = placeOf(anchor.el) - anchor.at;
+      if (Math.abs(shift) >= 1) list.scrollTop += shift;
+    }
+    remember();
+  }
+  list.addEventListener('scroll', settle, { passive: true });
+  // Runs after layout and before paint, so nothing is seen to move.
+  const mediaResize = new ResizeObserver(settle);
 
   // The list gets shorter / taller when the player bar slides in or out, the phone keyboard
   // opens, the window is resized: keep the bottom edge where it was, so the newest message
@@ -1335,11 +1385,9 @@ export async function mount(view, ctx) {
   // "scrolled up" and used to push the newest message a little lower on every frame.
   let listHeight = 0;
   let wantTop = null; // where we put scrollTop last (null = the user scrolled since)
-  let atBottom = false;
-  const checkBottom = () => { atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 2; };
-  list.addEventListener('scroll', checkBottom, { passive: true });
   const listResize = new ResizeObserver(([entry]) => {
     const height = entry.contentRect.height;
+    settle(); // pictures may have grown in the same frame; a turned phone breaks the lines elsewhere
     if (listHeight > 0 && height > 0 && height !== listHeight) {
       // A grown list already pinned to its end by the browser counts as "at the bottom" too.
       if (atBottom || (height > listHeight && list.scrollHeight - list.scrollTop - height < 1)) {
@@ -1352,7 +1400,7 @@ export async function mount(view, ctx) {
       }
     }
     listHeight = height;
-    checkBottom();
+    if (height > 0) remember();
   });
   listResize.observe(list);
 
@@ -1500,14 +1548,14 @@ export async function mount(view, ctx) {
     }
   }
 
-  function attachmentView(a, stick, m) {
+  function attachmentView(a, m) {
     const url = `/api/chat/files/${a.id}/content`;
     const caption = h('a', { class: 'att-caption', href: url + '?download=true', download: a.name },
       `${kindTag(a.kind)} ${a.name} (${fmtBytes(a.size)})`);
 
     if (a.kind === 'image' || a.kind === 'video') {
       const box = h('div', { class: 'chat-att' });
-      const show = () => box.replaceChildren(mediaView(a, url, stick, box, caption), caption);
+      const show = () => box.replaceChildren(mediaView(a, url, box, caption), caption);
       // Autoload off: a button instead of the picture - nothing is downloaded until it is pressed.
       if (autoMedia || shownMedia.has(a.id)) show();
       else {
@@ -1637,20 +1685,18 @@ export async function mount(view, ctx) {
       links.indexOf(e.currentTarget));
   }
 
-  function mediaView(a, url, stick, box, caption) {
+  function mediaView(a, url, box, caption) {
     // A dropped Tor circuit breaks the download: offer a retry instead of a broken picture.
     const onError = () => box.replaceChildren(h('button', {
       class: 'btn btn-ghost att-load err', type: 'button',
-      onclick: () => box.replaceChildren(mediaView(a, url, stick, box, caption), caption),
+      onclick: () => box.replaceChildren(mediaView(a, url, box, caption), caption),
     }, `✗ ${t('chat.media.retry')}`), caption);
 
     if (a.kind === 'image') {
       const img = h('img', { src: url, alt: a.name, loading: 'lazy', onerror: onError });
-      img.addEventListener('load', () => { if (stick) toBottom(); });
       return h('a', { href: url, target: '_blank', rel: 'noopener', class: 'att-img', 'data-name': a.name, onclick: openImage }, img);
     }
-    // preload="metadata": only the first bytes until the user presses play (saves Tor traffic).
-    return h('video', { src: url, controls: true, preload: 'metadata', onerror: onError });
+    return videoCard(url).el;
   }
 
   // Message actions: tap (or click) a message to select it - an action line appears under it:
@@ -1790,13 +1836,13 @@ export async function mount(view, ctx) {
     h('button', { class: 'chat-day-label', type: 'button', title: t('chat.cal.open'), onclick: () => openCal(key) }, dayLabel(key)));
 
   /** Message elements with a day line before the first message of each day (prevDay: the day above them). */
-  function withDays(messages, prevDay, stick) {
+  function withDays(messages, prevDay) {
     const out = [];
     for (const m of messages) {
       const key = dayKey(m.time);
       if (showDays && key !== prevDay) out.push(daySep(key));
       prevDay = key;
-      out.push(messageView(m, stick));
+      out.push(messageView(m));
     }
     return out;
   }
@@ -1852,7 +1898,7 @@ export async function mount(view, ctx) {
     el.classList.add('flash');
   }
 
-  function messageView(m, stick) {
+  function messageView(m) {
     const mine = m.user === ctx.me.userName;
     const el = h('div', { class: `chat-msg${chat.mentionsMe(m) ? ' mentions-me' : ''}`, 'data-id': String(m.id), 'data-day': dayKey(m.time) },
       m.reply ? h('div', { class: 'msg-reply', title: t('chat.jump') },
@@ -1861,15 +1907,16 @@ export async function mount(view, ctx) {
       nickView(m.user),
       messageText(m.text),
       m.edited ? h('span', { class: 'muted msg-edited', title: fmtTime(m.edited) }, ` (${t('chat.edited')})`) : '',
-      (m.attachments ?? []).map((a) => attachmentView(a, stick, m)));
+      (m.attachments ?? []).map((a) => attachmentView(a, m)));
     el.querySelector('.msg-reply')?.addEventListener('click', () => jumpTo(m.reply.id));
     el.addEventListener('click', (e) => {
-      if (e.target.closest('a, button, video, audio, img, pre, .msg-actions, .msg-reply, .voice-player, .music-art')) return;
+      if (e.target.closest('a, button, video, audio, img, pre, .msg-actions, .msg-reply, .voice-player, .video-card, .music-art')) return;
       if (String(window.getSelection?.() ?? '').length) return; // the user is selecting text
       select(el, m);
     });
     el.addEventListener('falcon-select', () => select(el, m, { keyboard: true })); // keyboard ↑/↓
     messageOf.set(el, m);
+    for (const box of el.querySelectorAll('.chat-att')) mediaResize.observe(box);
     return el;
   }
 
@@ -1878,17 +1925,19 @@ export async function mount(view, ctx) {
     if (!old) return;
     const wasSelected = selected?.el === old;
     if (wasSelected) deselect();
-    const el = messageView(m, false);
+    const el = messageView(m);
     old.replaceWith(el);
     if (wasSelected) select(el, m);
+    if (anchor?.el === old) anchor.el = el;
+    settle();
   }
 
   function addMessage(m) {
     if (m.room !== state.room) { renderRooms(); return; } // other room: just the unread mark
     const stick = nearBottom();
     forgetDays(m.room);
-    list.append(...withDays([m], list.lastElementChild?.dataset.day ?? null, stick));
-    if (stick) toBottom();
+    list.append(...withDays([m], list.lastElementChild?.dataset.day ?? null));
+    if (stick) toBottom(); else settle();
   }
 
   function removeMessages(ids) {
@@ -1905,15 +1954,66 @@ export async function mount(view, ctx) {
       el?.remove();
     }
     tidyDays();
+    settle();
     if (neighbour?.isConnected) neighbour.dispatchEvent(new CustomEvent('falcon-select'));
   }
 
+  let shownRoom = null; // the room drawn in the list
+
+  /** Draws the whole room: a new room from its newest message, the same one where it was. */
   function renderAll() {
+    const place = shownRoom === state.room && !atBottom ? currentPlace() : null;
+    shownRoom = state.room;
     selected = null;
     closeCal?.();
-    list.replaceChildren(historyTop, ...withDays(chat.messagesOf(), null, true));
+    mediaResize.disconnect();
+    list.replaceChildren(historyTop, ...withDays(chat.messagesOf(), null));
     renderHistoryTop();
-    toBottom();
+    if (place) goToPlace(place); else toBottom();
+    fillUp();
+  }
+
+  // Where the view is: the message on top and how far it is from the top edge.
+  function currentPlace() {
+    const el = firstInView();
+    return el && { id: Number(el.dataset.id), offset: el.getBoundingClientRect().top - list.getBoundingClientRect().top };
+  }
+
+  function goToPlace({ id, offset }) {
+    const items = [...list.querySelectorAll('.chat-msg')];
+    const el = items.find((x) => Number(x.dataset.id) >= id) ?? items.at(-1); // deleted meanwhile: the next one
+    if (el) list.scrollTop += el.getBoundingClientRect().top - list.getBoundingClientRect().top - offset;
+    remember();
+  }
+
+  /**
+   * The history came again (a phone that slept reconnects). Messages that did not change keep
+   * their elements: pictures are not loaded again and a video goes on playing.
+   */
+  function refreshRoom() {
+    if (shownRoom !== state.room) { renderAll(); return; }
+    const place = atBottom ? null : currentPlace();
+    const have = new Map([...list.querySelectorAll('.chat-msg')].map((el) => [el.dataset.id, el]));
+    const wanted = [historyTop];
+    let prevDay = null;
+    for (const m of chat.messagesOf()) {
+      const key = dayKey(m.time);
+      if (showDays && key !== prevDay) wanted.push(daySep(key));
+      prevDay = key;
+      const old = have.get(String(m.id));
+      wanted.push(old && JSON.stringify(messageOf.get(old)) === JSON.stringify(m) ? old : messageView(m));
+    }
+    const keep = new Set(wanted);
+    for (const el of [...list.children]) if (!keep.has(el)) el.remove();
+    // What stays is never moved: a video taken out of the page, even for a moment, stops.
+    let last = null;
+    for (const el of wanted) {
+      if (el.parentNode !== list) { if (last) last.after(el); else list.prepend(el); }
+      last = el;
+    }
+    if (selected && !selected.el.isConnected) selected = null;
+    renderHistoryTop();
+    if (place) goToPlace(place); else toBottom();
     fillUp();
   }
 
@@ -1940,9 +2040,10 @@ export async function mount(view, ctx) {
   function prependOlder(messages) {
     if (messages.length) {
       const before = list.scrollHeight;
-      historyTop.after(...withDays(messages, null, false));
+      historyTop.after(...withDays(messages, null));
       tidyDays(); // the old top day line goes when the new messages end on the same day
       list.scrollTop += list.scrollHeight - before;
+      remember();
     }
     renderHistoryTop();
     fillUp();
@@ -2059,7 +2160,7 @@ export async function mount(view, ctx) {
   const off = chat.subscribe((event) => {
     if (event === 'reset') {
       if (editing && !chat.messagesOf().some((m) => m.id === editing.id)) stopEdit(); // switched room
-      renderAll();
+      refreshRoom();
       renderCompose();
     }
     else if (event === 'draft') renderDraft();
@@ -2101,8 +2202,8 @@ export async function mount(view, ctx) {
     off();
     clearInterval(peopleTimer);
     chat.setViewing(false);
-    window.visualViewport?.removeEventListener('resize', onViewport);
     listResize.disconnect();
+    mediaResize.disconnect();
     phoneLayout.removeEventListener('change', placeChatBar);
     chatBar.remove();
     document.body.classList.remove('bar-tools-on');

@@ -19,8 +19,9 @@ on the server.
   and calendars use the chosen zone.
 - **Keyboard.** `?` shows every shortcut, `1`–`9` open sections (`Alt+1`–`9` even while
   typing), `/` jumps to the first input field.
-- **Installable app.** In Edge or Chrome over HTTPS: browser menu → "Install Falcon" (on a
-  phone: "Add to phone"). It opens without the browser frame and can receive notifications
+- **Installable app.** In Edge or Chrome over HTTPS: "Install as an app" in the account menu, or
+  browser menu → "Install Falcon" (on a phone: "Add to phone"). The device needs the Falcon
+  certificate installed. It opens without the browser frame and can receive notifications
   when it is closed. Not in Tor Browser.
 - **Unread messages** also show in the tab title: `(3) FALCON :: CHAT`, `(@2)` when someone
   mentioned you.
@@ -41,6 +42,11 @@ on the server.
   mentions a user (in the colour they picked).
 - **Attachments.** "+" next to the input, drag and drop, or paste. Up to 4 GB per file,
   uploads resume after a dropped connection. Photos, videos and text files show in the chat.
+- **Videos** play in Falcon's own player: position, speed 0.5×–2×, volume, full screen (button,
+  double click or double tap). Keys while the video has the focus: Space or `K` play / pause,
+  `←` `→` 5 s, `F` full screen, `M` mute. The same one in MATRIX and FILES.
+- **Your place in the chat** is kept while photos load, when a picture is closed, the phone is
+  turned or the connection comes back; it follows new messages only when you are at the bottom.
 - **Voice messages.** The microphone button: a short press starts recording, holding records
   while held. Needs HTTPS (or .onion); otherwise the phone's own recorder app is offered, and
   the server makes its big files small (needs ffmpeg: [configuration](configuration.md#voice-message-compression-optional)).
@@ -104,7 +110,7 @@ Keys everywhere: `K` play / pause, `,` `.` back / forward 10 s, `[` `]` previous
 ## Files
 
 Personal folder (only you) and a shared folder (everyone with FILES). Resumable uploads up to
-4 GB, pictures open in the image viewer. The uploader (or, in the shared folder, an admin)
+4 GB, pictures and videos open in the viewer. The uploader (or, in the shared folder, an admin)
 deletes files.
 
 ## Charger (Anker Prime 250W)

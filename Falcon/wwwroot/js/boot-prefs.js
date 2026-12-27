@@ -19,5 +19,17 @@
     window.addEventListener('load', function () {
       navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () { /* not supported here */ });
     });
+    // The browser's offer to install comes once, maybe before the app has started: kept for the
+    // INSTALL button in the account menu (controls.js).
+    window.addEventListener('beforeinstallprompt', function (e) {
+      e.preventDefault();
+      window.falconInstall = e;
+      window.dispatchEvent(new Event('falcon-install'));
+    });
+    window.addEventListener('appinstalled', function () {
+      window.falconInstall = null;
+      window.falconInstalled = true;
+      window.dispatchEvent(new Event('falcon-install'));
+    });
   }
 })();

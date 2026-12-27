@@ -82,12 +82,35 @@ export function mountPrefControls(container, onChange = () => {}, { nickColor = 
   if (details) details.addEventListener('toggle', () => { if (details.open) { zonesListed = true; refreshZone(); loadServerMax(); } });
   else { zonesListed = true; loadServerMax(); }
 
+  // Falcon as an app (its own window and icon). Not offered where it is one already, nor in
+  // browsers that cannot do it at all (Tor Browser).
+  const installHint = h('p', { class: 'muted pref-hint', hidden: true });
+  const installBtn = h('button', {
+    type: 'button', class: 'btn btn-ghost',
+    onclick: async () => {
+      const offer = window.falconInstall;
+      if (!offer) { installHint.hidden = !installHint.hidden; return; } // the browser's menu does it
+      window.falconInstall = null; // an offer works once
+      await offer.prompt();
+      refreshInstall();
+    },
+  });
+  const installRow = h('div', { class: 'pref-install' }, installBtn, installHint);
+  function refreshInstall() {
+    installBtn.textContent = t('app.install');
+    installHint.textContent = t('app.installHint');
+    installRow.hidden = !('serviceWorker' in navigator) || !window.isSecureContext || window.falconInstalled === true ||
+      matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  }
+  window.addEventListener('falcon-install', refreshInstall);
+
   container.replaceChildren(
     h('label', null, themeLabel, select),
     h('div', { class: 'pref-lang' }, langLabel, h('div', { class: 'seg', role: 'group' }, langButtons)),
     h('label', null, zoneLabel, zoneSelect),
     hasChat() ? nickRow : '',
-    h('label', null, chunkLabel, chunkSelect));
+    h('label', null, chunkLabel, chunkSelect),
+    installRow);
 
   const sizeText = (bytes) => bytes >= 1024 * 1024 ? `${bytes / 1024 / 1024} MB` : `${bytes / 1024} KB`;
 
@@ -107,6 +130,7 @@ export function mountPrefControls(container, onChange = () => {}, { nickColor = 
   function refresh() {
     refreshChunk();
     refreshZone();
+    refreshInstall();
     themeLabel.textContent = t('app.theme');
     langLabel.textContent = t('app.lang');
     langLabel.className = 'muted';

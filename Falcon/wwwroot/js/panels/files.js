@@ -7,6 +7,7 @@ import { fmtDateTime } from '../time.js';
 import { uploadConfig, kindTag } from '../upload.js';
 import * as transfers from '../transfers.js';
 import { viewImages, isPlainClick } from '../viewer.js';
+import { viewVideo } from '../video-player.js';
 
 export async function mount(view, ctx) {
   const { t } = ctx;
@@ -75,7 +76,7 @@ export async function mount(view, ctx) {
     }, () => {});
   }
 
-  // Pictures open in the viewer (← → through the pictures of this folder); other files and
+  // Pictures and videos open in the viewer (← → through the pictures of this folder); other files and
   // Ctrl / middle click: a new tab as before.
   function openImage(e) {
     if (!isPlainClick(e)) return;
@@ -85,6 +86,12 @@ export async function mount(view, ctx) {
       links.indexOf(e.currentTarget));
   }
 
+  function openVideo(e) {
+    if (!isPlainClick(e)) return;
+    e.preventDefault();
+    viewVideo({ url: e.currentTarget.getAttribute('href'), name: e.currentTarget.textContent });
+  }
+
   function fileRow(f) {
     const url = `/api/files/${f.id}/content`;
     return h('tr', null,
@@ -92,7 +99,7 @@ export async function mount(view, ctx) {
         h('span', { class: 'muted' }, kindTag(f.kind), ' '),
         f.kind === 'image'
           ? h('a', { href: url, target: '_blank', rel: 'noopener', class: 'file-img', 'data-name': f.name, onclick: openImage }, f.name)
-          : h('a', { href: url, target: '_blank', rel: 'noopener' }, f.name)),
+          : h('a', { href: url, target: '_blank', rel: 'noopener', onclick: f.kind === 'video' ? openVideo : null }, f.name)),
       h('td', null, fmtBytes(f.size)),
       h('td', null, fmtDateTime(f.createdUtc)),
       h('td', { class: 'owner' }, f.owner),

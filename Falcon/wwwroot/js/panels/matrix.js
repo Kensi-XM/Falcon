@@ -12,6 +12,7 @@
 import { h, panel, fmtTime, fmtBytes } from '../dom.js';
 import { dayKey } from '../time.js';
 import { viewImages, isPlainClick } from '../viewer.js';
+import { videoCard } from '../video-player.js';
 import { audioCard } from '../audio-card.js';
 import * as player from '../player.js';
 import { voiceSupport, voicePrefs, startRecording, fmtDuration, MAX_MS } from '../voice.js';
@@ -1253,7 +1254,7 @@ export async function mount(view, ctx) {
           const img = h('img', { src: url, alt: name });
           box.replaceChildren(h('a', { href: url, class: 'att-img', 'data-name': name, onclick: openImage }, img), caption);
         } else {
-          box.replaceChildren(h('video', { src: url, controls: true, preload: 'metadata' }), caption);
+          box.replaceChildren(videoCard(url).el, caption);
         }
       } catch (err) { failed(err, show); }
     };

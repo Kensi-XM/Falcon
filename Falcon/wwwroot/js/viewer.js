@@ -300,7 +300,10 @@ function createViewer(items, start) {
     dialog.remove();
     current = null;
     if (!fromHistory && history.state?.falconViewer) history.back();
-    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+    // Not into a text box on a phone: that would open the keyboard.
+    const typing = returnFocus?.matches?.('input, textarea') && matchMedia('(hover: none)').matches;
+    if (typing) returnFocus.blur(); // the closed dialog has put the focus back there itself
+    else if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
   }
 
   dialog.addEventListener('cancel', (e) => { e.preventDefault(); close(); });

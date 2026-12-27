@@ -220,9 +220,11 @@ function pauseVideos() {
   document.querySelectorAll('video').forEach((v) => { if (!v.paused) v.pause(); });
 }
 
-// A video started somewhere on the page -> the audio makes way.
+// A video started somewhere on the page -> the audio and the other videos make way.
 document.addEventListener('play', (e) => {
-  if (e.target instanceof HTMLVideoElement && !audio.paused) audio.pause();
+  if (!(e.target instanceof HTMLVideoElement)) return;
+  if (!audio.paused) audio.pause();
+  document.querySelectorAll('video').forEach((v) => { if (v !== e.target && !v.paused) v.pause(); });
 }, true);
 
 audio.addEventListener('play', () => { audio.playbackRate = state.speed; state.playing = true; emit(); });

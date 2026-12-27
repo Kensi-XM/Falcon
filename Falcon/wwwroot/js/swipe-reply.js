@@ -20,7 +20,7 @@ const MAX = 96;          // the message never moves further than this
 export function swipeToReply(container, { selector, canReply = () => true, onReply }) {
   let g = null; // the running gesture: { el, x0, y0, dir, d, armed, icon }
 
-  const ignore = (target) => target.closest('input, textarea, button, a, video, audio, pre, .vp-track, .msg-actions, .mx-reactions');
+  const ignore = (target) => target.closest('input, textarea, button, a, video, audio, pre, .vp-track, .video-card, .msg-actions, .mx-reactions');
 
   container.addEventListener('touchstart', (e) => {
     if (g || e.touches.length !== 1) return;
