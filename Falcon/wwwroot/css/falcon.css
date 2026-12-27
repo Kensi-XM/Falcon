@@ -118,6 +118,110 @@
   --err: #ff5470;
 }
 
+/* The next ones follow well-known colour schemes; greys are picked so that small text stays readable. */
+
+/* green screen: the green monitor again, softer and with near-white text (iTerm2 "Green Screen"). */
+[data-theme="greenscreen"] {
+  color-scheme: dark;
+  --background-color: #031009;
+  --block-background-color: #06170d;
+  --font-color: #dff7e8;
+  --invert-font-color: #031009;
+  --primary-color: #70d19c;
+  --secondary-color: #78a88b;
+  --progress-bar-background: #12351f;
+  --code-bg-color: #0b2214;
+  --border: #1f4a2f;
+  --ok: #90dfb4;
+  --warn: #e5cc69;
+  --err: #ed8087;
+}
+
+/* everforest (sainnhe): warm text on a dark forest green-grey. */
+[data-theme="everforest"] {
+  color-scheme: dark;
+  --background-color: #1e2326;
+  --block-background-color: #272e33;
+  --font-color: #d3c6aa;
+  --invert-font-color: #1e2326;
+  --primary-color: #a7c080;
+  --secondary-color: #9da9a0;
+  --progress-bar-background: #374145;
+  --code-bg-color: #2e383c;
+  --border: #414b50;
+  --ok: #83c092;
+  --warn: #dbbc7f;
+  --err: #e67e80;
+}
+
+/* gruvbox (morhetz): retro, warm browns with an orange accent. */
+[data-theme="gruvbox"] {
+  color-scheme: dark;
+  --background-color: #1d2021;
+  --block-background-color: #282828;
+  --font-color: #ebdbb2;
+  --invert-font-color: #1d2021;
+  --primary-color: #fe8019;
+  --secondary-color: #a89984;
+  --progress-bar-background: #3c3836;
+  --code-bg-color: #32302f;
+  --border: #45403c;
+  --ok: #b8bb26;
+  --warn: #fabd2f;
+  --err: #fb4934;
+}
+
+/* tokyo night (folke / enkia): deep blue. */
+[data-theme="tokyonight"] {
+  color-scheme: dark;
+  --background-color: #16161e;
+  --block-background-color: #1a1b26;
+  --font-color: #c0caf5;
+  --invert-font-color: #16161e;
+  --primary-color: #7aa2f7;
+  --secondary-color: #8089b3;
+  --progress-bar-background: #292e42;
+  --code-bg-color: #1f2335;
+  --border: #343a55;
+  --ok: #9ece6a;
+  --warn: #e0af68;
+  --err: #f7768e;
+}
+
+/* nord (Arctic Ice Studio): cold blue-grey. The red is lighter than nord11, which is hard to read as text. */
+[data-theme="nord"] {
+  color-scheme: dark;
+  --background-color: #242933;
+  --block-background-color: #2e3440;
+  --font-color: #d8dee9;
+  --invert-font-color: #242933;
+  --primary-color: #88c0d0;
+  --secondary-color: #a3aec2;
+  --progress-bar-background: #434c5e;
+  --code-bg-color: #3b4252;
+  --border: #434c5e;
+  --ok: #a3be8c;
+  --warn: #ebcb8b;
+  --err: #e08791;
+}
+
+/* catppuccin mocha: soft violet pastels. */
+[data-theme="catppuccin"] {
+  color-scheme: dark;
+  --background-color: #181825;
+  --block-background-color: #1e1e2e;
+  --font-color: #cdd6f4;
+  --invert-font-color: #181825;
+  --primary-color: #cba6f7;
+  --secondary-color: #9399b2;
+  --progress-bar-background: #45475a;
+  --code-bg-color: #313244;
+  --border: #45475a;
+  --ok: #a6e3a1;
+  --warn: #f9e2af;
+  --err: #f38ba8;
+}
+
 /* paper: light theme for daytime. */
 [data-theme="paper"] {
   color-scheme: light;

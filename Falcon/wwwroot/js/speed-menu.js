@@ -1,7 +1,7 @@
 // Playback speed button with a small drop-down: 0.5× 0.75× 1× 1.25× 1.5× 1.75× 2×.
 // Our own menu (not <select>), so it looks the same in every browser. Used by the audio cards in
-// the chat and the "now playing" bar; the speed is global (player.js) and remembered.
-// A video has a speed of its own: it passes its own { get, set }.
+// the chat, videos and the "now playing" bar. Each recording has a speed of its own, 1x at first:
+// a card or a video passes its { get, set }; without them it is the track that is playing.
 // Keyboard: Enter/Space opens, ↑/↓ move, Enter picks, Esc closes.
 
 import * as player from './player.js';

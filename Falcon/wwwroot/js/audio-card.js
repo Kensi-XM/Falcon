@@ -28,7 +28,7 @@ export function audioCard(src, meta, t) {
   const fill = h('i');
   const track = h('div', { class: 'vp-track', role: 'slider', 'aria-label': t('player.seek') }, fill);
   const time = h('span', { class: 'vp-time muted' });
-  const speed = speedButton(t);
+  const speed = speedButton(t, { get: () => player.speedOf(src), set: (v) => player.setSpeed(v, src) });
   const el = h('div', { class: 'voice-player' }, playBtn, track, time, speed.el);
 
   const current = () => player.state.src === src;

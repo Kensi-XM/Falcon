@@ -53,8 +53,14 @@ const dict = {
 
     'theme.falcon': 'Falcon (cyan)',
     'theme.phosphor': 'Phosphor (green)',
+    'theme.greenscreen': 'Green Screen (soft green)',
     'theme.amber': 'Amber',
     'theme.neon': 'Neon',
+    'theme.everforest': 'Everforest (forest)',
+    'theme.gruvbox': 'Gruvbox (warm)',
+    'theme.tokyonight': 'Tokyo Night (blue)',
+    'theme.nord': 'Nord (arctic)',
+    'theme.catppuccin': 'Catppuccin (violet)',
     'theme.paper': 'Paper (light)',
 
     'help.title': 'HOTKEYS',
@@ -835,8 +841,14 @@ const dict = {
 
     'theme.falcon': 'Falcon (голубая)',
     'theme.phosphor': 'Фосфор (зелёная)',
+    'theme.greenscreen': 'Green Screen (мягкая зелёная)',
     'theme.amber': 'Янтарь',
     'theme.neon': 'Неон',
+    'theme.everforest': 'Everforest (лесная)',
+    'theme.gruvbox': 'Gruvbox (тёплая)',
+    'theme.tokyonight': 'Tokyo Night (синяя)',
+    'theme.nord': 'Nord (северная)',
+    'theme.catppuccin': 'Catppuccin (сиреневая)',
     'theme.paper': 'Бумага (светлая)',
 
     'help.title': 'HOTKEYS',

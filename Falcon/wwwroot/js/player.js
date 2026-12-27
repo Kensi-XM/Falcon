@@ -9,7 +9,6 @@
 //   player.setQueue([{ src, meta }, ...], index)  // a playlist: plays on to the next track
 //   const off = player.subscribe(() => ...);       // redraw on any change
 
-const SPEED_KEY = 'falcon.chat.voiceSpeed';
 const VOLUME_KEY = 'falcon.player.volume';
 const SHUFFLE_KEY = 'falcon.player.shuffle';
 export const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -22,7 +21,7 @@ export const state = {
   meta: null,       // { title, subtitle, seconds (known length), section (menu id), cover }
   playing: false,
   error: false,
-  speed: loadSpeed(),
+  speed: 1,         // of this track only: the next one starts at 1x again
   queue: [],        // [{ src, meta }] - one item when a single track was started
   index: -1,        // position of the current track in the queue
   shuffle: loadFlag(SHUFFLE_KEY),
@@ -57,13 +56,6 @@ function emit(force = true) {
 export function subscribe(fn) {
   listeners.add(fn);
   return () => listeners.delete(fn);
-}
-
-function loadSpeed() {
-  try {
-    const saved = Number(localStorage.getItem(SPEED_KEY));
-    return SPEEDS.includes(saved) ? saved : 1;
-  } catch { return 1; }
 }
 
 /** Current position and length in seconds (length: from the file, else the known one). */
@@ -152,6 +144,10 @@ export function toggleMute() {
 
 function load(src, meta, startAt) {
   audio.pause();
+  if (src !== state.src) { // the same one again = a retry after an error: keeps its speed
+    state.speed = chosenSpeed.get(src) ?? 1;
+    chosenSpeed.delete(src);
+  }
   state.src = src;
   state.meta = meta;
   state.error = false;
@@ -191,12 +187,19 @@ export function seekBy(seconds) {
   emit();
 }
 
-/** Playback speed (one of SPEEDS), remembered on this device. */
-export function setSpeed(speed) {
+// Speeds picked on cards that are not playing yet: src -> speed, used when they start.
+const chosenSpeed = new Map();
+
+/** Playback speed of a track: the playing one or any other card. */
+export const speedOf = (src) => (src === state.src ? state.speed : chosenSpeed.get(src) ?? 1);
+
+/** Sets the speed (one of SPEEDS) of one track; it is forgotten when the track ends or another starts. */
+export function setSpeed(speed, src = state.src) {
   if (!SPEEDS.includes(speed)) return;
-  state.speed = speed;
-  try { localStorage.setItem(SPEED_KEY, String(state.speed)); } catch { /* storage blocked */ }
-  audio.playbackRate = state.speed;
+  if (src === state.src) {
+    state.speed = speed;
+    audio.playbackRate = speed;
+  } else chosenSpeed.set(src, speed);
   emit();
 }
 
@@ -206,6 +209,7 @@ export function close(src) {
   audio.pause();
   audio.removeAttribute('src');
   audio.load();
+  state.speed = 1;
   state.src = null;
   state.meta = null;
   state.playing = false;
@@ -244,6 +248,7 @@ audio.addEventListener('ended', () => {
   if (next()) return;
   try { if (endHook()) return; } catch (err) { console.error(err); }
   audio.currentTime = 0;
+  state.speed = 1;
   state.playing = false;
   emit();
 });

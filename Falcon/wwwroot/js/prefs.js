@@ -2,7 +2,7 @@
 // Theme colors live in css/falcon.css as [data-theme="id"] blocks.
 
 /** Theme ids in switching order. Add a new id here after adding its CSS block. */
-export const THEMES = ['falcon', 'phosphor', 'amber', 'neon', 'paper'];
+export const THEMES = ['falcon', 'phosphor', 'greenscreen', 'amber', 'neon', 'everforest', 'gruvbox', 'tokyonight', 'nord', 'catppuccin', 'paper'];
 
 const THEME_KEY = 'falcon.theme';
 

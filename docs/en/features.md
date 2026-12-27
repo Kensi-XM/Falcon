@@ -12,7 +12,8 @@ on the server.
   a section gets the whole width; a dot on it shows unread chat messages. On a phone the menu
   is a drawer.
 - **Themes and language** (EN / RU): in the account menu at the bottom of the menu.
-  `T` switches the theme, `L` the language.
+  `T` switches the theme, `L` the language. Eleven themes: Falcon's own and some after well-known
+  palettes (Green Screen, Everforest, Gruvbox, Tokyo Night, Nord, Catppuccin).
 - **Time zone**: in the same menu, for each user, saved on the server. Without a choice everyone
   sees the time of the Falcon machine. The browser is not asked, because Tor Browser hides the
   real zone; "this device's" does follow it, for travelling without Tor. All times, days, charts
@@ -106,6 +107,8 @@ Every music file sent to the chat (in the rooms you see), as one playlist with t
 covers. The player keeps playing in other sections; its bar sits under the top bar.
 Keys everywhere: `K` play / pause, `,` `.` back / forward 10 s, `[` `]` previous / next,
 `-` `=` volume, `M` mute; speed 0.5×–2× in the bar.
+The speed is for the one recording it was picked on (voice messages and videos too): when that
+ends or another one starts, it is 1× again.
 
 ## Files
 

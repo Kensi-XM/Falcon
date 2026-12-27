@@ -31,7 +31,7 @@ export function videoCard(src) {
     h('div', { class: 'vc-line' }, loaded, fill));
   const play = h('button', { class: 'vp-play', type: 'button', 'aria-label': t('player.play'), onclick: () => toggle() });
   const time = h('span', { class: 'vp-time muted' });
-  let speedNow = 1; // of this video; the speed of voice messages is another matter
+  let speedNow = 1; // of this video only, until it ends
   const speed = speedButton(t, { get: () => speedNow, set: (v) => { speedNow = v; video.playbackRate = v; speed.update(); } });
   const mute = h('button', { class: 'vp-speed vc-mute', type: 'button', 'aria-label': t('player.mute'), onclick: () => { video.muted = !video.muted; } });
   const volume = h('input', { class: 'np-volume vc-volume', type: 'range', min: '0', max: '100', step: '1', 'aria-label': t('player.volume') });
@@ -110,6 +110,7 @@ export function videoCard(src) {
   });
   for (const type of ['play', 'pause', 'ended', 'timeupdate', 'seeked', 'loadedmetadata', 'durationchange', 'volumechange']) video.addEventListener(type, draw);
   for (const type of ['progress', 'timeupdate', 'loadedmetadata']) video.addEventListener(type, drawLoaded);
+  video.addEventListener('ended', () => { speedNow = video.playbackRate = 1; speed.update(); });
   video.addEventListener('play', () => wake());
   video.addEventListener('pause', () => wake());
 
