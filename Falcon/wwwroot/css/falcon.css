@@ -222,6 +222,91 @@
   --err: #f38ba8;
 }
 
+/* kanagawa wave (rebelot): ink blue and old paper, after Hokusai. */
+[data-theme="kanagawa"] {
+  color-scheme: dark;
+  --background-color: #16161d;
+  --block-background-color: #1f1f28;
+  --font-color: #dcd7ba;
+  --invert-font-color: #16161d;
+  --primary-color: #86a2da;
+  --secondary-color: #93928a;
+  --progress-bar-background: #363646;
+  --code-bg-color: #2a2a37;
+  --border: #363646;
+  --ok: #98bb6c;
+  --warn: #e6c384;
+  --err: #e56c7a;
+}
+
+/* hacker (GitHub Pages): lime on neutral black. */
+[data-theme="hacker"] {
+  color-scheme: dark;
+  --background-color: #151515;
+  --block-background-color: #1a1a1a;
+  --font-color: #eaeaea;
+  --invert-font-color: #151515;
+  --primary-color: #b5e853;
+  --secondary-color: #999999;
+  --progress-bar-background: #2e2e2e;
+  --code-bg-color: #222222;
+  --border: #383838;
+  --ok: #b5e853;
+  --warn: #f0c75e;
+  --err: #ff6b6b;
+}
+
+/* citruszest (zootedb0t): citrus yellow and orange on black. */
+[data-theme="citruszest"] {
+  color-scheme: dark;
+  --background-color: #121212;
+  --block-background-color: #1a1a1a;
+  --font-color: #bfbfbf;
+  --invert-font-color: #121212;
+  --primary-color: #ffd700;
+  --secondary-color: #858b86;
+  --progress-bar-background: #383838;
+  --code-bg-color: #232323;
+  --border: #404040;
+  --ok: #1affa3;
+  --warn: #ffaa54;
+  --err: #ff5454;
+}
+
+/* rose pine: muted rose on dusk violet. */
+[data-theme="rosepine"] {
+  color-scheme: dark;
+  --background-color: #191724;
+  --block-background-color: #1f1d2e;
+  --font-color: #e0def4;
+  --invert-font-color: #191724;
+  --primary-color: #ebbcba;
+  --secondary-color: #908caa;
+  --progress-bar-background: #403d52;
+  --code-bg-color: #26233a;
+  --border: #393552;
+  --ok: #9ccfd8;
+  --warn: #f6c177;
+  --err: #eb6f92;
+}
+
+/* dracula: pink, green and yellow on blue-grey. */
+[data-theme="dracula"] {
+  color-scheme: dark;
+  --background-color: #21222c;
+  --block-background-color: #282a36;
+  --font-color: #f8f8f2;
+  --invert-font-color: #21222c;
+  --primary-color: #ff93d1;
+  --secondary-color: #96a0c2;
+  --progress-bar-background: #44475a;
+  --code-bg-color: #343746;
+  --border: #44475a;
+  --ok: #50fa7b;
+  --warn: #f1fa8c;
+  --err: #ff7979;
+}
+
 /* paper: light theme for daytime. */
 [data-theme="paper"] {
   color-scheme: light;
@@ -237,6 +322,110 @@
   --ok: #1a7f37;
   --warn: #9a6700;
   --err: #cf222e;
+}
+
+/* Light ones after known schemes. Their accents are deeper than in the originals, which are too pale for small text. */
+
+/* solarized light (Ethan Schoonover). */
+[data-theme="solarized-light"] {
+  color-scheme: light;
+  --background-color: #eee8d5;
+  --block-background-color: #fdf6e3;
+  --font-color: #46585e;
+  --invert-font-color: #fdf6e3;
+  --primary-color: #1b6396;
+  --secondary-color: #586b72;
+  --progress-bar-background: #e0d9c3;
+  --code-bg-color: #eee8d5;
+  --border: #d9d2bd;
+  --ok: #5d6b00;
+  --warn: #826200;
+  --err: #ca2522;
+}
+
+/* gruvbox light: old paper with a rust accent. */
+[data-theme="gruvbox-light"] {
+  color-scheme: light;
+  --background-color: #f2e5bc;
+  --block-background-color: #fbf1c7;
+  --font-color: #3c3836;
+  --invert-font-color: #fbf1c7;
+  --primary-color: #9b3303;
+  --secondary-color: #6e6259;
+  --progress-bar-background: #e4d3a6;
+  --code-bg-color: #f2e5bc;
+  --border: #d5c4a1;
+  --ok: #6b670c;
+  --warn: #8c5b0f;
+  --err: #9d0006;
+}
+
+/* everforest light: leaf green on cream. */
+[data-theme="everforest-light"] {
+  color-scheme: light;
+  --background-color: #f4f0d9;
+  --block-background-color: #fffbef;
+  --font-color: #4e5a61;
+  --invert-font-color: #fffbef;
+  --primary-color: #586401;
+  --secondary-color: #626f61;
+  --progress-bar-background: #e0dcc7;
+  --code-bg-color: #f4f0d9;
+  --border: #d8d3ba;
+  --ok: #26795a;
+  --warn: #8d6500;
+  --err: #d60c09;
+}
+
+/* catppuccin latte: violet on cool grey. */
+[data-theme="catppuccin-latte"] {
+  color-scheme: light;
+  --background-color: #e6e9ef;
+  --block-background-color: #eff1f5;
+  --font-color: #4c4f69;
+  --invert-font-color: #eff1f5;
+  --primary-color: #771ded;
+  --secondary-color: #65687d;
+  --progress-bar-background: #ccd0da;
+  --code-bg-color: #e6e9ef;
+  --border: #ccd0da;
+  --ok: #307820;
+  --warn: #925d13;
+  --err: #cd0f38;
+}
+
+/* rose pine dawn: iris on warm white. */
+[data-theme="rosepine-dawn"] {
+  color-scheme: light;
+  --background-color: #f2e9e1;
+  --block-background-color: #fffaf3;
+  --font-color: #464261;
+  --invert-font-color: #fffaf3;
+  --primary-color: #715a8c;
+  --secondary-color: #6a6683;
+  --progress-bar-background: #dfdad9;
+  --code-bg-color: #f2e9e1;
+  --border: #dfdad9;
+  --ok: #286983;
+  --warn: #945c0f;
+  --err: #a44f67;
+}
+
+/* kanagawa lotus: indigo on straw. */
+[data-theme="kanagawa-lotus"] {
+  color-scheme: light;
+  --background-color: #e5ddb0;
+  --block-background-color: #f2ecbc;
+  --font-color: #4d4d5c;
+  --invert-font-color: #f2ecbc;
+  --primary-color: #415983;
+  --secondary-color: #636155;
+  --progress-bar-background: #d5cea3;
+  --code-bg-color: #e5ddb0;
+  --border: #d0c99e;
+  --ok: #52653a;
+  --warn: #825900;
+  --err: #ad3243;
 }
 
 html, body { height: 100%; }
@@ -677,6 +866,29 @@ dialog.help {
   padding: 0;
   width: min(560px, calc(100vw - 32px));
 }
+/* Themes (js/theme-picker.js, Ctrl+K): each row wears its own theme. */
+dialog.theme-picker { position: fixed; inset: 0 0 auto; margin: 8vh auto 0; width: min(460px, calc(100vw - 16px)); max-width: none; padding: 0;
+  max-height: min(620px, calc(var(--app-h, 100dvh) - 10vh)); overflow: hidden; background: var(--block-background-color); color: var(--font-color);
+  border: 1px solid var(--accent); box-shadow: 0 12px 40px rgb(0 0 0 / .5); }
+dialog.theme-picker[open] { display: flex; flex-direction: column; }
+dialog.theme-picker::backdrop { background: rgb(0 0 0 / .25); }   /* light: the page behind is the preview */
+.theme-picker .tp-find { width: 100%; margin: 0; padding: 10px 12px; border: 0; border-bottom: 1px solid var(--border); background: var(--code-bg-color);
+  color: var(--font-color); font: inherit; outline: none; flex: none; }
+.tp-list { overflow-y: auto; flex: 1; min-height: 0; padding: 6px; }
+.tp-group { padding: 6px 6px 2px; font-size: .8em; }
+.tp-row { display: flex; align-items: center; gap: 10px; width: 100%; margin: 0 0 3px; padding: 6px 10px; font: inherit; text-align: left; cursor: pointer;
+  background: var(--block-background-color); color: var(--font-color); border: 1px solid var(--border); border-left: 3px solid var(--primary-color); }
+.tp-row[hidden] { display: none; }
+.tp-row[aria-selected="true"] { outline: 2px solid var(--primary-color); outline-offset: -2px; }
+.tp-name { flex: 1; min-width: 0; }
+.tp-dots { display: flex; gap: 4px; }
+.tp-dots i { width: 12px; height: 12px; }
+.tp-hint { padding: 6px 12px; font-size: .8em; border-top: 1px solid var(--border); flex: none; }
+.tp-tap { display: none; }
+@media (hover: none) { .tp-keys { display: none; } .tp-tap { display: inline; } }
+.pref-theme { display: flex; gap: 6px; }
+.pref-theme select { flex: 1; min-width: 0; }
+.pref-theme .btn { flex: none; padding: 0 8px; }
 dialog.help::backdrop { background: rgb(0 0 0 / .6); }
 dialog.help table td { border: none; padding: 3px 8px; }
 dialog.help table td:first-child { white-space: nowrap; }
@@ -983,12 +1195,12 @@ body.np-sliding .np-slot { overflow: hidden; }
 .speed-opt.on { color: var(--accent); font-weight: 700; }
 .speed-opt.on::before { content: '› '; }
 
-/* Chat name colours (account settings): bright on the dark themes, deeper on "paper". */
+/* Chat name colours (account settings): bright on the dark themes, deeper on the light ones. */
 :root {
   --nick-red: #f87171; --nick-orange: #fb923c; --nick-yellow: #facc15; --nick-green: #4ade80; --nick-teal: #2dd4bf;
   --nick-cyan: #22d3ee; --nick-blue: #60a5fa; --nick-violet: #a78bfa; --nick-pink: #f472b6;
 }
-[data-theme="paper"] {
+:is([data-theme="paper"], [data-theme="solarized-light"], [data-theme="gruvbox-light"], [data-theme="everforest-light"], [data-theme="catppuccin-latte"], [data-theme="rosepine-dawn"], [data-theme="kanagawa-lotus"]) {
   --nick-red: #c62828; --nick-orange: #c2410c; --nick-yellow: #946200; --nick-green: #1a7f37; --nick-teal: #0f766e;
   --nick-cyan: #0e7490; --nick-blue: #1d4ed8; --nick-violet: #6d28d9; --nick-pink: #be185d;
 }
@@ -1430,7 +1642,8 @@ dialog.img-viewer::backdrop { background: rgb(0 0 0 / .7); }
 }
 
 /* HISTORY (js/history.js): CHARGER and AIR_MONITOR. Six series colors, checked for color
-   blindness and contrast on every theme's panel; 0 = the main line in the text color. */
+   blindness and contrast on every theme's panel; 0 = the main line in the text color.
+   The tinted light themes keep the deeper base set: the one of "paper" is too pale on them. */
 :root { --h0: var(--font-color); --h1: #338ced; --h2: #e76624; --h3: #00a888; --h4: #d28e05; --h5: #e24d8b; --h6: #0aac23; }
 [data-theme="paper"] { --h1: #257de0; --h2: #f47230; --h3: #00b894; --h4: #f2a600; --h5: #ee7fac; --h6: #008a17; }
 .hist-c0 { --c: var(--h0); } .hist-c1 { --c: var(--h1); } .hist-c2 { --c: var(--h2); } .hist-c3 { --c: var(--h3); }

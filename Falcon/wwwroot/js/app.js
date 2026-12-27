@@ -13,6 +13,7 @@ import { getTheme, setTheme, nextTheme, hasLocalTheme } from './prefs.js';
 import { mountPrefControls } from './controls.js';
 import { setZone, getZone, onZoneChange } from './time.js';
 import { initKeyboard } from './keyboard.js';
+import { openThemePicker } from './theme-picker.js';
 import * as transfers from './transfers.js';
 import * as chat from './chat-session.js';
 import * as notify from './notify.js';
@@ -366,6 +367,11 @@ function changeTheme(theme) {
   savePrefs({ theme });
 }
 
+/** The window with all themes (Ctrl+K, or the button next to the list in the account menu). */
+function chooseTheme() {
+  openThemePicker((theme) => { setTheme(theme); changeTheme(theme); refreshPrefControls(); });
+}
+
 function changeLanguage(language) {
   savePrefs({ language });
 }
@@ -405,6 +411,7 @@ async function boot() {
   }, {
     nickColor: () => me.nickColor,
     hasChat: () => me.modules.some((m) => m.id === 'chat'),
+    chooseTheme,
   });
 
   renderUser();
@@ -454,6 +461,7 @@ async function boot() {
       ];
     },
     nextTheme: () => { changeTheme(nextTheme()); refreshPrefControls(); },
+    chooseTheme,
     toggleLanguage: () => { const l = setLang(getLang() === 'ru' ? 'en' : 'ru'); changeLanguage(l); },
     helpButton: $('help-btn'),
   });

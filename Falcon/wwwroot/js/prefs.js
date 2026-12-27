@@ -1,8 +1,12 @@
 // Theme handling + safe localStorage helpers.
 // Theme colors live in css/falcon.css as [data-theme="id"] blocks.
 
-/** Theme ids in switching order. Add a new id here after adding its CSS block. */
-export const THEMES = ['falcon', 'phosphor', 'greenscreen', 'amber', 'neon', 'everforest', 'gruvbox', 'tokyonight', 'nord', 'catppuccin', 'paper'];
+/** Theme ids in switching order. Add a new id here after adding its CSS block (a light one also to
+ * the list of light themes at the name colours there). */
+export const DARK_THEMES = ['falcon', 'phosphor', 'greenscreen', 'hacker', 'amber', 'neon', 'everforest', 'gruvbox', 'citruszest',
+  'tokyonight', 'kanagawa', 'nord', 'catppuccin', 'rosepine', 'dracula'];
+export const LIGHT_THEMES = ['paper', 'solarized-light', 'gruvbox-light', 'everforest-light', 'catppuccin-latte', 'rosepine-dawn', 'kanagawa-lotus'];
+export const THEMES = [...DARK_THEMES, ...LIGHT_THEMES];
 
 const THEME_KEY = 'falcon.theme';
 
@@ -26,6 +30,11 @@ export function setTheme(id) {
   document.documentElement.dataset.theme = theme;
   saveLocal(THEME_KEY, theme);
   return theme;
+}
+
+/** Shows a theme without choosing it (theme-picker.js). */
+export function previewTheme(id) {
+  document.documentElement.dataset.theme = id;
 }
 
 export function nextTheme() {

@@ -1,7 +1,7 @@
 // Theme selector, EN/RU switch, time zone and upload chunk size. Used in the sidebar account menu.
 import { h } from './dom.js';
 import { t, getLang, setLang, LANGUAGES, onLangChange } from './i18n.js';
-import { THEMES, getTheme, setTheme } from './prefs.js';
+import { DARK_THEMES, LIGHT_THEMES, getTheme, setTheme } from './prefs.js';
 import { allZones, deviceZone, fmtTime, getZone, getZoneChoice, serverZone } from './time.js';
 import { uploadConfig, getChunkPref, setChunkPref, chunkSize, CHUNK_CHOICES_KB } from './upload.js';
 
@@ -15,7 +15,7 @@ import { uploadConfig, getChunkPref, setChunkPref, chunkSize, CHUNK_CHOICES_KB }
 // Name colours in the chat (the same ids as AuthEndpoints.NickColors; --nick-{id} in falcon.css).
 const NICK_COLORS = ['default', 'red', 'orange', 'yellow', 'green', 'teal', 'cyan', 'blue', 'violet', 'pink'];
 
-export function mountPrefControls(container, onChange = () => {}, { nickColor = () => null, hasChat = () => false } = {}) {
+export function mountPrefControls(container, onChange = () => {}, { nickColor = () => null, hasChat = () => false, chooseTheme = null } = {}) {
   // Name colour: a row of swatches; the choice is saved on the server and everyone in the
   // chat sees it at once. Only for users with the chat.
   const nickLabel = h('span');
@@ -40,6 +40,7 @@ export function mountPrefControls(container, onChange = () => {}, { nickColor = 
     }, code.toUpperCase()));
 
   const themeLabel = h('span');
+  const themesBtn = h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => chooseTheme() }, '◧');
   const langLabel = h('span');
 
   // Time zone: saved on the server, because over Tor the browser does not tell the real one.
@@ -105,7 +106,7 @@ export function mountPrefControls(container, onChange = () => {}, { nickColor = 
   window.addEventListener('falcon-install', refreshInstall);
 
   container.replaceChildren(
-    h('label', null, themeLabel, select),
+    h('label', null, themeLabel, h('div', { class: 'pref-theme' }, select, chooseTheme ? themesBtn : '')),
     h('div', { class: 'pref-lang' }, langLabel, h('div', { class: 'seg', role: 'group' }, langButtons)),
     h('label', null, zoneLabel, zoneSelect),
     hasChat() ? nickRow : '',
@@ -135,7 +136,10 @@ export function mountPrefControls(container, onChange = () => {}, { nickColor = 
     langLabel.textContent = t('app.lang');
     langLabel.className = 'muted';
     select.setAttribute('aria-label', t('app.theme'));
-    select.replaceChildren(...THEMES.map((id) => h('option', { value: id }, t('theme.' + id))));
+    const group = (label, ids) => h('optgroup', { label }, ids.map((id) => h('option', { value: id }, t('theme.' + id))));
+    select.replaceChildren(group(t('themes.dark'), DARK_THEMES), group(t('themes.light'), LIGHT_THEMES));
+    themesBtn.title = `${t('help.themes')} (Ctrl+K)`;
+    themesBtn.setAttribute('aria-label', t('help.themes'));
     select.value = getTheme();
     langButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.lang === getLang())));
     nickLabel.textContent = t('app.nickColor');

@@ -12,8 +12,10 @@ on the server.
   a section gets the whole width; a dot on it shows unread chat messages. On a phone the menu
   is a drawer.
 - **Themes and language** (EN / RU): in the account menu at the bottom of the menu.
-  `T` switches the theme, `L` the language. Eleven themes: Falcon's own and some after well-known
-  palettes (Green Screen, Everforest, Gruvbox, Tokyo Night, Nord, Catppuccin).
+  `T` switches the theme, `L` the language. 15 dark and 7 light themes: Falcon's own and some
+  after well-known palettes (Gruvbox, Tokyo Night, Kanagawa, Nord, Catppuccin, Solarized...).
+  `Ctrl+K` or the button next to the list opens a window with all of them: `↑ ↓` try on, `Enter`
+  takes, `Esc` goes back. `Ctrl+T` opens it only in the installed app: in a tab the browser keeps it.
 - **Time zone**: in the same menu, for each user, saved on the server. Without a choice everyone
   sees the time of the Falcon machine. The browser is not asked, because Tor Browser hides the
   real zone; "this device's" does follow it, for travelling without Tor. All times, days, charts

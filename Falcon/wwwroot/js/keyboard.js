@@ -4,6 +4,8 @@
 //   1-9     open the n-th menu section
 //   Alt+1-9 the same, but works even while typing
 //   T       next theme
+//   Ctrl+K  the theme window (theme-picker.js), even while typing. Ctrl+T too, as in VS Code, where the
+//           browser lets the page have it: in the installed app, not in a tab (there it is "new tab")
 //   L       switch language EN/RU
 //   /       focus the first input field of the panel
 //   ?       hotkey help (Shift+/ in EN layout, Shift+7 in RU layout)
@@ -17,7 +19,7 @@
 import { h } from './dom.js';
 import { t, applyStatic } from './i18n.js';
 
-export function initKeyboard({ modules, navigate, panelHotkeys, globalHotkeys = () => [], nextTheme, toggleLanguage, helpButton }) {
+export function initKeyboard({ modules, navigate, panelHotkeys, globalHotkeys = () => [], nextTheme, chooseTheme, toggleLanguage, helpButton }) {
   const help = document.getElementById('help');
   const menu = document.getElementById('menu');
 
@@ -33,6 +35,11 @@ export function initKeyboard({ modules, navigate, panelHotkeys, globalHotkeys = 
       const altDigit = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
       const module = altDigit && modules()[Number(altDigit[1]) - 1];
       if (module) { e.preventDefault(); navigate(module.id); }
+      return;
+    }
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && (e.code === 'KeyK' || e.code === 'KeyT')) {
+      e.preventDefault();
+      if (!document.querySelector('dialog[open]')) chooseTheme();
       return;
     }
     if (e.ctrlKey || e.altKey) return;
@@ -105,6 +112,7 @@ export function initKeyboard({ modules, navigate, panelHotkeys, globalHotkeys = 
       row(['↑', '↓'], t('help.menu')),
       row(['/'], t('help.focus')),
       row(['T'], t('help.theme')),
+      row(['Ctrl', '+', 'K'], t('help.themes')),
       row(['L'], t('help.lang')),
       row(['\\'], t('app.keyMenu')),
       row(['?'], t('help.help')),
