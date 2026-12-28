@@ -34,9 +34,9 @@ public static class GuestEndpoints
         {
             var nick = GuestChat.Clean(req.Nick);
             var text = GuestChat.Clean(req.Text);
-            if (nick.Length is 0 or > GuestChat.MaxNick)
+            if (nick.Length > GuestChat.MaxNick || !GuestChat.Visible(nick))
                 return ApiErrors.Problem("GuestNick", "Nickname: 1-24 characters", StatusCodes.Status400BadRequest);
-            if (text.Length is 0 or > GuestChat.MaxText)
+            if (text.Length > GuestChat.MaxText || !GuestChat.Visible(text))
                 return ApiErrors.Problem("GuestText", "Message: 1-1000 characters", StatusCodes.Status400BadRequest);
             return chat.Add(http, nick, text) is { } message
                 ? Results.Ok(message)

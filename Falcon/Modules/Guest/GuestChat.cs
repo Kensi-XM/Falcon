@@ -22,6 +22,7 @@ public sealed class GuestChat : IDisposable
     public const int MaxNick = 24;
     public const int MaxText = 1000;
     private const int MaxMessages = 300;
+    private const int MaxPerRead = 100; // a stranger can ask again and again: keep one answer small
     private static readonly TimeSpan KeepFor = TimeSpan.FromDays(30);
     private const string CookieName = "falcon.guest";
 
@@ -59,7 +60,7 @@ public sealed class GuestChat : IDisposable
         {
             if (File.Exists(_file) && JsonSerializer.Deserialize<Saved>(File.ReadAllText(_file)) is { } saved)
             {
-                _messages.AddRange(saved.Messages);
+                _messages.AddRange(saved.Messages ?? []);
                 _lastId = saved.LastId;
             }
         }
@@ -75,7 +76,17 @@ public sealed class GuestChat : IDisposable
         lock (_lock)
         {
             Prune();
-            return (_revision, _messages.Where(m => revision != _revision || m.Id > after).ToList());
+            return (_revision, _messages.Where(m => revision != _revision || m.Id > after).TakeLast(MaxPerRead).ToList());
+        }
+    }
+
+    /// <summary>Everything that is kept (for the admin).</summary>
+    public List<GuestMessage> All()
+    {
+        lock (_lock)
+        {
+            Prune();
+            return [.. _messages];
         }
     }
 
@@ -180,6 +191,11 @@ public sealed class GuestChat : IDisposable
         }
         return result.ToString();
     }
+
+    /// <summary>Is there anything to see? Some letters and symbols are blank (Hangul fillers, empty Braille).</summary>
+    public static bool Visible(string text) => text.EnumerateRunes().Any(r =>
+        r.Value is not (0x200D or 0x115F or 0x1160 or 0x3164 or 0xFFA0 or 0x2800) &&
+        (Rune.IsLetterOrDigit(r) || Rune.IsPunctuation(r) || Rune.IsSymbol(r)));
 
     private void Prune()
     {

@@ -36,7 +36,8 @@ and under it is a chat for everyone: a nickname, text, no login or password. It 
 inside: an API of its own (`/api/guest`) and a file of its own (`guest-chat.json` in the data
 folder); it never touches the database, users, rooms or files, and a guest's mark opens nothing.
 
-- Text only: no files, pictures or links. The last 300 messages, for up to 30 days.
+- Text only: no files, pictures or links. The last 300 messages, for up to 30 days; the page
+  shows the last 100.
 - The mark after a nickname (`~Anna#5d097e`) belongs to one browser: anyone can take a nickname, not
   the mark.
 - Limits: 5 messages in a row, then one every 3 seconds; 12 new guests and 60 messages a minute for

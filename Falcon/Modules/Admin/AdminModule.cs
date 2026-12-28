@@ -162,7 +162,7 @@ public sealed class AdminModule : IFalconModule
         });
 
         // The guest chat on the login page (Modules/Guest): read and tidy up, also while it is closed.
-        api.MapGet("/guest", (GuestChat chat) => chat.Read(0, 0).Messages);
+        api.MapGet("/guest", (GuestChat chat) => chat.All());
         api.MapDelete("/guest/{id:long}", (long id, GuestChat chat) => chat.Delete(id) ? Results.NoContent() : Results.NotFound());
         api.MapDelete("/guest", (GuestChat chat) => { chat.Clear(); return Results.NoContent(); });
 
