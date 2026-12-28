@@ -26,7 +26,10 @@ public sealed class GuestChat : IDisposable
     private static readonly TimeSpan KeepFor = TimeSpan.FromDays(30);
     private const string CookieName = "falcon.guest";
 
-    private sealed record Saved(long LastId, List<GuestMessage> Messages);
+    private const int MaxBanned = 500;
+
+    private sealed record Saved(long LastId, List<GuestMessage> Messages, List<string>? Banned = null);
+    private sealed record Visitor(string Id, DateTimeOffset Since);
 
     private readonly Lock _lock = new();
     private readonly Lock _fileLock = new();
@@ -34,34 +37,38 @@ public sealed class GuestChat : IDisposable
     private readonly ILogger<GuestChat> _logger;
     private readonly IDataProtector _protector;
     private readonly List<GuestMessage> _messages = [];
+    private readonly List<string> _banned = []; // tags
+    private readonly GuestWork _work;
     private long _lastId;
     private bool _savePending;
     // Changes when messages disappear: pages then load the list anew instead of only what is new.
     private long _revision = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-    // Over Tor every visitor has the same address, so the limits count browsers (cookie), new
-    // browsers (somebody dropping the cookie each time) and the chat as a whole - not addresses.
+    // Over Tor every visitor has the same address, so nothing here counts addresses. One shared limit
+    // would let a flooder use it up for all; instead: each browser has its own limit, a new browser
+    // must do some work first (GuestWork), and when the chat is busy the quiet ones go first (FairShare).
     private readonly PartitionedRateLimiter<string> _perGuest = PartitionedRateLimiter.Create<string, string>(id =>
         RateLimitPartition.GetTokenBucketLimiter(id, _ => new TokenBucketRateLimiterOptions
         {
             TokenLimit = 5, TokensPerPeriod = 1, ReplenishmentPeriod = TimeSpan.FromSeconds(3), QueueLimit = 0,
         }));
-    private readonly FixedWindowRateLimiter _newGuests = new(new FixedWindowRateLimiterOptions
-        { PermitLimit = 12, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 });
-    private readonly FixedWindowRateLimiter _everyone = new(new FixedWindowRateLimiterOptions
-        { PermitLimit = 60, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 });
+    private static readonly TimeSpan KnownAfter = TimeSpan.FromDays(1);
+    private readonly FairShare _newcomers = new();
+    private readonly FairShare _known = new(); // here since yesterday: a flood of new guests can't touch them
 
     public GuestChat(FalconPaths paths, IDataProtectionProvider dataProtection, ILogger<GuestChat> logger)
     {
         _file = Path.Combine(paths.DataDirectory, "guest-chat.json");
         _logger = logger;
         _protector = dataProtection.CreateProtector("Falcon.GuestChat.v1");
+        _work = new GuestWork(dataProtection);
         try
         {
             if (File.Exists(_file) && JsonSerializer.Deserialize<Saved>(File.ReadAllText(_file)) is { } saved)
             {
                 _messages.AddRange(saved.Messages ?? []);
                 _lastId = saved.LastId;
+                _banned.AddRange(saved.Banned ?? []);
             }
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
@@ -90,17 +97,18 @@ public sealed class GuestChat : IDisposable
         }
     }
 
-    /// <summary>Null = too many messages.</summary>
-    public GuestMessage? Add(HttpContext http, string nick, string text)
+    public enum Refusal { None, WorkNeeded, TooMany, Banned }
+
+    public (GuestMessage? Message, Refusal Refusal) Add(HttpContext http, string nick, string text, string? work, long answer)
     {
-        var guest = GuestId(http.Request);
+        var guest = GuestOf(http.Request);
         if (guest is null)
         {
-            using var fresh = _newGuests.AttemptAcquire();
-            if (!fresh.IsAcquired)
-                return null;
-            guest = RandomNumberGenerator.GetHexString(32);
-            http.Response.Cookies.Append(CookieName, _protector.Protect(guest), new CookieOptions
+            if (!_work.Accept(work, answer))
+                return (null, Refusal.WorkNeeded);
+            guest = new Visitor(RandomNumberGenerator.GetHexString(32), DateTimeOffset.UtcNow);
+            var value = _protector.Protect($"{guest.Id}|{guest.Since.ToUnixTimeSeconds()}");
+            http.Response.Cookies.Append(CookieName, value, new CookieOptions
             {
                 HttpOnly = true,
                 SameSite = SameSiteMode.Strict,
@@ -110,18 +118,43 @@ public sealed class GuestChat : IDisposable
             });
         }
 
-        using (var own = _perGuest.AttemptAcquire(guest))
-            if (!own.IsAcquired) return null;
-        using (var all = _everyone.AttemptAcquire())
-            if (!all.IsAcquired) return null;
+        var tag = Tag(guest.Id);
+        lock (_lock)
+            if (_banned.Contains(tag)) return (null, Refusal.Banned);
+        using (var own = _perGuest.AttemptAcquire(guest.Id))
+            if (!own.IsAcquired) return (null, Refusal.TooMany);
 
         lock (_lock)
         {
-            var message = new GuestMessage(++_lastId, nick, Tag(guest), text, DateTime.UtcNow);
+            var share = DateTimeOffset.UtcNow - guest.Since > KnownAfter ? _known : _newcomers;
+            if (!share.Take(tag))
+                return (null, Refusal.TooMany);
+            var message = new GuestMessage(++_lastId, nick, tag, text, DateTime.UtcNow);
             _messages.Add(message);
             Prune();
             SaveSoon();
-            return message;
+            return (message, Refusal.None);
+        }
+    }
+
+    /// <summary>
+    /// Who may write in the last minute's rush: anybody while it is calm, then only those who wrote
+    /// little themselves. A few loud browsers can't silence the others.
+    /// </summary>
+    private sealed class FairShare
+    {
+        private const int Calm = 60, Quiet = 2, Most = 180;
+        private readonly Queue<(DateTime Time, string Tag)> _minute = new();
+
+        public bool Take(string tag)
+        {
+            var now = DateTime.UtcNow;
+            while (_minute.TryPeek(out var first) && now - first.Time > TimeSpan.FromMinutes(1))
+                _minute.Dequeue();
+            if (_minute.Count >= Most || _minute.Count >= Calm && _minute.Count(m => m.Tag == tag) >= Quiet)
+                return false;
+            _minute.Enqueue((now, tag));
+            return true;
         }
     }
 
@@ -137,6 +170,19 @@ public sealed class GuestChat : IDisposable
         }
     }
 
+    /// <summary>Deletes everything this guest wrote and takes nothing more from that browser.</summary>
+    public void Ban(string tag)
+    {
+        lock (_lock)
+        {
+            if (!_banned.Contains(tag)) _banned.Add(tag);
+            if (_banned.Count > MaxBanned) _banned.RemoveAt(0);
+            _messages.RemoveAll(m => m.Tag == tag);
+            _revision++;
+            SaveSoon();
+        }
+    }
+
     public void Clear()
     {
         lock (_lock)
@@ -148,16 +194,24 @@ public sealed class GuestChat : IDisposable
     }
 
     /// <summary>The mark this browser's messages carry; null = it has not written yet.</summary>
-    public string? TagOf(HttpRequest request) => GuestId(request) is { } id ? Tag(id) : null;
+    public string? TagOf(HttpRequest request) => GuestOf(request) is { } guest ? Tag(guest.Id) : null;
+
+    /// <summary>The small sum a new browser does before its first message (GuestWork.cs).</summary>
+    public GuestWork.Task NewWork() => _work.Create();
 
     private static string Tag(string guest) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(guest)))[..6];
 
-    private string? GuestId(HttpRequest request)
+    private Visitor? GuestOf(HttpRequest request)
     {
         if (!request.Cookies.TryGetValue(CookieName, out var cookie) || cookie.Length is 0 or > 1024)
             return null;
-        try { return _protector.Unprotect(cookie); }
+        try
+        {
+            var parts = _protector.Unprotect(cookie).Split('|'); // id | since (missing in the first cookies)
+            return new Visitor(parts[0], parts.Length > 1 && long.TryParse(parts[1], out var since)
+                ? DateTimeOffset.FromUnixTimeSeconds(since) : DateTimeOffset.UtcNow);
+        }
         catch (CryptographicException) { return null; } // forged or from old keys
     }
 
@@ -222,7 +276,7 @@ public sealed class GuestChat : IDisposable
             {
                 if (!_savePending) return;
                 _savePending = false;
-                json = JsonSerializer.Serialize(new Saved(_lastId, _messages));
+                json = JsonSerializer.Serialize(new Saved(_lastId, _messages, _banned));
             }
             try
             {
@@ -241,7 +295,5 @@ public sealed class GuestChat : IDisposable
     {
         Save(); // stopping: what the delay still holds
         _perGuest.Dispose();
-        _newGuests.Dispose();
-        _everyone.Dispose();
     }
 }

@@ -158,6 +158,11 @@ export async function mount(view, ctx) {
         class: 'btn btn-ghost', type: 'button', title: t('admin.guestDelete'), 'aria-label': t('admin.guestDelete'),
         onclick: () => ctx.api(`/api/admin/guest/${m.id}`, { method: 'DELETE' }).then(loadGuest).catch(fail),
       }, '✕'),
+      h('button', {
+        class: 'btn btn-ghost', type: 'button', title: t('admin.guestBan'),
+        onclick: () => confirm(t('admin.guestBanAsk', { who: `~${m.nick}#${m.tag}` })) &&
+          ctx.api(`/api/admin/guest/ban/${m.tag}`, { method: 'POST' }).then(loadGuest).catch(fail),
+      }, 'BAN'),
       h('span', { class: 'muted' }, fmtDateTime(m.time)),
       h('b', null, `~${m.nick}#${m.tag}`), h('span', null, m.text))));
   }

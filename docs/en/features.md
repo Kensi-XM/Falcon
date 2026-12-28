@@ -40,9 +40,12 @@ folder); it never touches the database, users, rooms or files, and a guest's mar
   shows the last 100.
 - The mark after a nickname (`~Anna#5d097e`) belongs to one browser: anyone can take a nickname, not
   the mark.
-- Limits: 5 messages in a row, then one every 3 seconds; 12 new guests and 60 messages a minute for
-  the whole chat (over Tor everybody has the same address, so addresses are not what is counted).
-- Admins see the messages in USERS → SERVER and delete them one by one or all at once. "Open the
+- Against floods (over Tor everybody has the same address, so addresses are not what is counted):
+  each browser gets 5 messages in a row, then one every 3 seconds; before its first message a browser
+  solves a small task by itself, harder the more new guests there are; above 60 messages a minute
+  those who write little go first. Guests of more than a day have a share of their own.
+- Admins see the messages in USERS → SERVER and delete them one by one or all at once; BAN
+  deletes everything a guest wrote and blocks that browser. "Open the
   page" shows the chat without leaving Falcon; there an admin writes as a guest too.
 
 ## Chat

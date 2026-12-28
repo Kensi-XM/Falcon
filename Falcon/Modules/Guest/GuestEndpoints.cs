@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Falcon.Modules.Guest;
 
-public record GuestPostRequest(string? Nick, string? Text);
+public record GuestPostRequest(string? Nick, string? Text, string? Work = null, long Answer = 0);
 
 /// <summary>
 /// The only API open without a login besides the login itself. These endpoints never look at who
@@ -29,7 +29,10 @@ public static class GuestEndpoints
             return Results.Ok(new { revision = current, me = chat.TagOf(http.Request), messages });
         });
 
-        // POST /api/guest/messages { nick, text }
+        // GET /api/guest/work -> { token, seed, bits } - see GuestWork.cs
+        guest.MapGet("/work", (GuestChat chat) => chat.NewWork());
+
+        // POST /api/guest/messages { nick, text } - a new browser adds { work: token, answer }
         guest.MapPost("/messages", (GuestPostRequest req, GuestChat chat, HttpContext http) =>
         {
             var nick = GuestChat.Clean(req.Nick);
@@ -38,9 +41,14 @@ public static class GuestEndpoints
                 return ApiErrors.Problem("GuestNick", "Nickname: 1-24 characters", StatusCodes.Status400BadRequest);
             if (text.Length > GuestChat.MaxText || !GuestChat.Visible(text))
                 return ApiErrors.Problem("GuestText", "Message: 1-1000 characters", StatusCodes.Status400BadRequest);
-            return chat.Add(http, nick, text) is { } message
-                ? Results.Ok(message)
-                : ApiErrors.Problem("TooManyMessages", "Too many messages", StatusCodes.Status429TooManyRequests);
+            var (message, refusal) = chat.Add(http, nick, text, req.Work, req.Answer);
+            return refusal switch
+            {
+                GuestChat.Refusal.None => Results.Ok(message),
+                GuestChat.Refusal.WorkNeeded => ApiErrors.Problem("GuestWork", "Solve /api/guest/work first", StatusCodes.Status403Forbidden),
+                GuestChat.Refusal.Banned => ApiErrors.Problem("GuestBanned", "You can't write here", StatusCodes.Status403Forbidden),
+                _ => ApiErrors.Problem("TooManyMessages", "Too many messages", StatusCodes.Status429TooManyRequests),
+            };
         }).WithMetadata(new RequestSizeLimitAttribute(16 * 1024));
     }
 }

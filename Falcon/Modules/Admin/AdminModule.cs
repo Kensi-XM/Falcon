@@ -164,6 +164,7 @@ public sealed class AdminModule : IFalconModule
         // The guest chat on the login page (Modules/Guest): read and tidy up, also while it is closed.
         api.MapGet("/guest", (GuestChat chat) => chat.All());
         api.MapDelete("/guest/{id:long}", (long id, GuestChat chat) => chat.Delete(id) ? Results.NoContent() : Results.NotFound());
+        api.MapPost("/guest/ban/{tag:regex(^[0-9a-f]{{6}}$)}", (string tag, GuestChat chat) => { chat.Ban(tag); return Results.NoContent(); });
         api.MapDelete("/guest", (GuestChat chat) => { chat.Clear(); return Results.NoContent(); });
 
         // ---------- SERVER -> MATRIX (MatrixRuntime.cs; only when the MATRIX section is on) ----------

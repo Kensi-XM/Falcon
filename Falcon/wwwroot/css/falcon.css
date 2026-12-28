@@ -807,11 +807,18 @@ input[type="color"] { width: 60px; height: 32px; padding: 0; border: 1px solid v
 .front .login-wrap { flex-direction: column; justify-content: flex-start; gap: 12px; height: 100dvh; min-height: 420px; max-width: 900px; margin: 0 auto; }
 .front .login-wrap .terminal-card { max-width: none; margin: 0; }
 .front .login-wrap .panel-body > p.muted[data-i18n] { display: none; }
-.front #login-form fieldset { display: grid; grid-template-columns: 1fr 1fr auto auto; gap: 4px 12px; align-items: end; border: 0; margin: 0; padding: 0; }
-.front #login-form .form-group { margin: 0; min-width: 0; }
-.front #login-form input[type="text"], .front #login-form input[type="password"] { width: 100%; margin: 0; }
-.front #login-form .form-group:nth-child(3) { align-self: center; padding-top: 1.2em; }
-.front #login-status { margin: 6px 0 0; }
+.front .login-wrap > .terminal-card > .panel-body { display: grid; gap: 4px 12px; align-items: end;
+  grid-template: "user pass go" auto "status remember remember" auto / 1fr 1fr auto; }
+.front #login-form, .front #login-form fieldset { display: contents; }
+.front #login-form .form-group { margin: 0; min-width: 0; grid-area: user; }
+.front #login-form .form-group:nth-child(2) { grid-area: pass; }
+.front #login-form .form-group.login-go { grid-area: go; }
+.front #login-form .form-group.login-remember { grid-area: remember; justify-self: end; }
+.front #login-form input[type="text"], .front #login-form input[type="password"], .front .login-go .btn { box-sizing: border-box; width: 100%; height: 40px; margin: 0; }
+.front .login-go .btn { padding: 0 24px; }
+.front #login-status { grid-area: status; margin: 0; align-self: center; }
+.login-remember label { display: inline-flex; align-items: center; gap: 6px; font-size: .85em; color: var(--secondary-color); cursor: pointer; }
+.login-remember input { margin: 0; width: 13px; height: 13px; accent-color: var(--primary-color); }
 #guest-zone { display: none; }
 .front #guest-zone { display: flex; flex: 1; min-height: 0; width: 100%; }
 .guest-card { display: flex; flex-direction: column; min-height: 0; }
@@ -833,8 +840,8 @@ input[type="color"] { width: 60px; height: 32px; padding: 0; border: 1px solid v
 .guest-admin-row > * { margin-right: 8px; }
 @media (max-width: 600px) {
   .front .login-wrap { padding: 8px; gap: 8px; }
-  .front #login-form fieldset { grid-template-columns: 1fr 1fr; }
-  .front #login-form .form-group:nth-child(3) { padding-top: 0; }
+  .front .login-wrap > .terminal-card > .panel-body { grid-template: "user pass" auto "remember go" auto "status status" auto / 1fr 1fr; }
+  .front #login-form .form-group.login-remember { justify-self: start; align-self: center; }
   .guest-form { flex-wrap: wrap; }
   .guest-form .guest-nick { flex: 1 0 100%; }
 }

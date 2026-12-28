@@ -2,6 +2,7 @@
 // /api/guest (Modules/Guest) and asks for news every few seconds - no connection is held open
 // for strangers. Text goes in as text nodes (dom.js), links stay plain text.
 import { api } from './api.js';
+import { solve } from './guest-work.js';
 import { h, panel } from './dom.js';
 import { t } from './i18n.js';
 import { fmtTime, fmtDateTime, dayKey } from './time.js';
@@ -76,7 +77,15 @@ export function mountGuestChat(host) {
     if (send.disabled || !text.value.trim()) return;
     send.disabled = true;
     try {
-      await api('/api/guest/messages', { method: 'POST', body: { nick: nick.value, text: text.value }, redirectOn401: false });
+      const post = (extra) => api('/api/guest/messages', { method: 'POST', body: { nick: nick.value, text: text.value, ...extra }, redirectOn401: false });
+      try {
+        await post();
+      } catch (err) {
+        if (err.code !== 'GuestWork') throw err;
+        say(t('guest.work')); // the first message from this browser
+        const task = await api('/api/guest/work', { redirectOn401: false });
+        await post({ work: task.token, answer: await solve(task.seed, task.bits) });
+      }
       saveLocal(NICK_KEY, nick.value);
       text.value = '';
       say('');
