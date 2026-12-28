@@ -10,10 +10,11 @@ namespace Falcon.Infrastructure;
 ///
 ///   PushEnabled - chat notifications through the browser makers' push services (Web Push).
 ///                 Off: Falcon never contacts Google / Microsoft / Mozilla / Apple.
+///   GuestChat   - the chat on the login page, open to anyone without a login (Modules/Guest).
 /// </summary>
 public sealed class ServerSettings
 {
-    private sealed record Values(bool? PushEnabled);
+    private sealed record Values(bool? PushEnabled, bool? GuestChat = null);
 
     private readonly string _file;
     private readonly bool _pushDefault;
@@ -38,11 +39,18 @@ public sealed class ServerSettings
 
     public bool PushEnabled => _values.PushEnabled ?? _pushDefault;
 
-    public void SetPushEnabled(bool on)
+    /// <summary>Off until an admin opens it.</summary>
+    public bool GuestChat => _values.GuestChat ?? false;
+
+    public void SetPushEnabled(bool on) => Change(v => v with { PushEnabled = on });
+
+    public void SetGuestChat(bool on) => Change(v => v with { GuestChat = on });
+
+    private void Change(Func<Values, Values> change)
     {
         lock (_lock)
         {
-            _values = _values with { PushEnabled = on };
+            _values = change(_values);
             // Written to a temporary file first: a crash mid-write never leaves half a file.
             var temp = _file + ".tmp";
             File.WriteAllText(temp, JsonSerializer.Serialize(_values, JsonSerializerOptions.Web));

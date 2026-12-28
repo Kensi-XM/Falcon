@@ -44,7 +44,8 @@ public sealed partial class PageShell(IWebHostEnvironment env, ILogger<PageShell
             shell.RenderAppAsync(http, users)).AllowAnonymous(); // sends to /login.html itself
         app.MapGet("/index.html", (HttpContext http, PageShell shell, UserManager<FalconUser> users) =>
             shell.RenderAppAsync(http, users)).AllowAnonymous(); // sends to /login.html itself
-        app.MapGet("/login.html", (HttpContext http, PageShell shell) => shell.Render(http, "login.html", null))
+        app.MapGet("/login.html", (HttpContext http, PageShell shell, ServerSettings settings) =>
+            shell.Render(http, "login.html", null, settings.GuestChat ? "front" : null))
             .AllowAnonymous();
     }
 
@@ -61,13 +62,16 @@ public sealed partial class PageShell(IWebHostEnvironment env, ILogger<PageShell
         return Render(http, "index.html", $"<script type=\"application/json\" id=\"falcon-me\">{json}</script>");
     }
 
-    private IResult Render(HttpContext http, string file, string? inject)
+    private IResult Render(HttpContext http, string file, string? inject, string? bodyClass = null)
     {
         var page = Pages()[file];
         http.Response.Headers.ContentSecurityPolicy = page.Csp;
         // The app page carries the user's data: never store it, so "Back" after logout can't show it.
         http.Response.Headers.CacheControl = inject is null ? "no-cache" : "no-store";
-        return Results.Content(page.Html.Replace(MePlaceholder, inject ?? ""), "text/html; charset=utf-8");
+        var html = page.Html.Replace(MePlaceholder, inject ?? "");
+        if (bodyClass is not null) // "front": the login on top and the guest chat under it
+            html = html.Replace("<body class=\"terminal\">", $"<body class=\"terminal {bodyClass}\">");
+        return Results.Content(html, "text/html; charset=utf-8");
     }
 
     private Dictionary<string, Page> Pages()

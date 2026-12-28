@@ -29,6 +29,21 @@ on the server.
 - **Unread messages** also show in the tab title: `(3) FALCON :: CHAT`, `(@2)` when someone
   mentioned you.
 
+## Guest chat on the login page
+
+Off by default; an admin opens it in USERS → SERVER. The login then is a strip on top of the page
+and under it is a chat for everyone: a nickname, text, no login or password. It is separate from the
+inside: an API of its own (`/api/guest`) and a file of its own (`guest-chat.json` in the data
+folder); it never touches the database, users, rooms or files, and a guest's mark opens nothing.
+
+- Text only: no files, pictures or links. The last 300 messages, for up to 30 days.
+- The mark after a nickname (`~Anna#5d097e`) belongs to one browser: anyone can take a nickname, not
+  the mark.
+- Limits: 5 messages in a row, then one every 3 seconds; 12 new guests and 60 messages a minute for
+  the whole chat (over Tor everybody has the same address, so addresses are not what is counted).
+- Admins see the messages in USERS → SERVER and delete them one by one or all at once. "Open the
+  page" shows the chat without leaving Falcon; there an admin writes as a guest too.
+
 ## Chat
 
 - **Rooms.** The room tabs, "+", "● N" and ⚙ sit in the top bar of the page (next to `~/chat`;
@@ -239,6 +254,8 @@ within a minute, also to open pages.
 **SERVER** (on the same page): switches for the whole server, kept in `server-settings.json` in
 the data folder.
 
+- **Guest chat** on the login page on / off (off by default), its messages and deleting them:
+  [see above](#guest-chat-on-the-login-page).
 - **Push notifications** on / off. Off: the server never contacts Google, Microsoft, Mozilla
   or Apple and forgets every device subscription; open Falcon pages still play sounds and show
   notifications (chat settings then say "push is switched off on the server"). On again:

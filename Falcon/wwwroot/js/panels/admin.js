@@ -1,6 +1,7 @@
 // USERS (admin only): create accounts and grant section access with checkboxes.
 // Hotkey: N = jump to the "new user" form.
 import { h, panel } from '../dom.js';
+import { fmtDateTime } from '../time.js';
 
 export async function mount(view, ctx) {
   const { t } = ctx;
@@ -121,6 +122,10 @@ export async function mount(view, ctx) {
   let server = null;
 
   function renderServer() {
+    guestBtn.disabled = !server;
+    guestLink.hidden = !server?.guestChat;
+    guestBtn.setAttribute('aria-pressed', String(Boolean(server?.guestChat)));
+    guestBtn.textContent = server ? t(server.guestChat ? 'set.on' : 'set.off') : '...';
     pushBtn.disabled = !server;
     pushBtn.setAttribute('aria-pressed', String(Boolean(server?.pushEnabled)));
     pushBtn.textContent = server ? t(server.pushEnabled ? 'set.on' : 'set.off') : '...';
@@ -140,11 +145,49 @@ export async function mount(view, ctx) {
     renderServer();
   }
 
+  // The guest chat on the login page (Modules/Guest): open / closed, and tidying it up.
+  const guestBtn = h('button', { class: 'btn btn-ghost set-switch', type: 'button', disabled: true, onclick: toggleGuest });
+  const guestLink = h('a', { href: '/login.html#guest', target: '_blank', rel: 'noopener', hidden: true }, t('admin.guestOpen'));
+  const guestList = h('div', { class: 'guest-admin' });
+  const guestClear = h('button', { class: 'btn btn-ghost', type: 'button', onclick: clearGuest }, t('admin.guestClear'));
+
+  function renderGuest(messages) {
+    guestClear.hidden = messages.length === 0;
+    guestList.replaceChildren(...messages.toReversed().map((m) => h('div', { class: 'guest-admin-row' },
+      h('button', {
+        class: 'btn btn-ghost', type: 'button', title: t('admin.guestDelete'), 'aria-label': t('admin.guestDelete'),
+        onclick: () => ctx.api(`/api/admin/guest/${m.id}`, { method: 'DELETE' }).then(loadGuest).catch(fail),
+      }, '✕'),
+      h('span', { class: 'muted' }, fmtDateTime(m.time)),
+      h('b', null, `~${m.nick}#${m.tag}`), h('span', null, m.text))));
+  }
+  const loadGuest = () => ctx.api('/api/admin/guest').then(renderGuest).catch(fail);
+
+  async function toggleGuest() {
+    const on = !server.guestChat;
+    if (on && !confirm(t('admin.guestAsk'))) return;
+    guestBtn.disabled = true;
+    try {
+      server = await ctx.api('/api/admin/server', { method: 'PUT', body: { guestChat: on } });
+      ctx.log('ok', `admin: guest chat ${on ? 'open' : 'closed'}`);
+    } catch (err) { fail(err); }
+    renderServer();
+  }
+
+  function clearGuest() {
+    if (confirm(t('admin.guestClearAsk'))) ctx.api('/api/admin/guest', { method: 'DELETE' }).then(loadGuest).catch(fail);
+  }
+
   const serverPanel = panel('SERVER',
+    h('div', { class: 'server-row' }, h('span', null, t('admin.guest')), guestBtn,
+      guestLink, guestClear),
+    h('p', { class: 'muted set-hint' }, t('admin.guestHint')),
+    guestList,
     h('div', { class: 'server-row' }, h('span', null, t('admin.push')), pushBtn, pushInfo),
     h('p', { class: 'muted set-hint' }, t('admin.pushHint')),
     serverNote);
   ctx.api('/api/admin/server').then((s) => { server = s; renderServer(); }).catch(fail);
+  loadGuest();
   renderServer();
 
   // ---------- MATRIX: where the MATRIX section's Matrix traffic goes (MatrixRuntime.cs) ----------

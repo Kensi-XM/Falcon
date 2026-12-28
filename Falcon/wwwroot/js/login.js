@@ -25,8 +25,12 @@ function renderStatus() {
 applyStatic();
 renderStatus();
 
-// Already logged in? Go straight to the dashboard.
-api('/api/auth/me', { redirectOn401: false })
+// The guest chat under the login (only when an admin opened it, see PageShell.cs).
+if (document.body.classList.contains('front'))
+  import('./guest.js').then((m) => m.mountGuestChat(document.getElementById('guest-zone')));
+
+// Already logged in? Go straight to the dashboard (but "#guest" = came to look at the guest chat).
+if (location.hash !== '#guest') api('/api/auth/me', { redirectOn401: false })
   .then(() => location.replace('/'))
   .catch(() => { /* not logged in - stay here */ });
 

@@ -5,6 +5,7 @@ using Falcon.Infrastructure.Auth;
 using Falcon.Infrastructure.Modules;
 using Falcon.Infrastructure.Storage;
 using Falcon.Modules.Chat;
+using Falcon.Modules.Guest;
 using Falcon.Modules.Matrix;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.SignalR;
@@ -17,8 +18,8 @@ public record SetPermsRequest(string[]? Perms);
 public record CreateUserRequest(string UserName, string? DisplayName, string Password, string[]? Modules);
 public record SetModulesRequest(string[]? Modules);
 public record SetPasswordRequest(string Password);
-public record ServerSettingsDto(bool PushEnabled, int PushDevices);
-public record SetServerRequest(bool? PushEnabled);
+public record ServerSettingsDto(bool PushEnabled, int PushDevices, bool GuestChat);
+public record SetServerRequest(bool? PushEnabled, bool? GuestChat);
 public record SetMatrixRequest(string? Homeserver, string? ServerName, bool? AllowOtherServers, string? Proxy, string? Password);
 
 /// <summary>
@@ -132,9 +133,9 @@ public sealed class AdminModule : IFalconModule
 
         // ---------- SERVER: switches for the whole server (ServerSettings.cs) ----------
 
-        // GET /api/admin/server -> { pushEnabled, pushDevices }
+        // GET /api/admin/server -> { pushEnabled, pushDevices, guestChat }
         api.MapGet("/server", async (ServerSettings settings, FalconDbContext db) =>
-            new ServerSettingsDto(settings.PushEnabled, await db.PushSubscriptions.CountAsync()));
+            new ServerSettingsDto(settings.PushEnabled, await db.PushSubscriptions.CountAsync(), settings.GuestChat));
 
         // PUT /api/admin/server { pushEnabled } - off: Falcon stops contacting the push services
         // at once and forgets every device subscription (on again, each device subscribes anew
@@ -152,8 +153,18 @@ public sealed class AdminModule : IFalconModule
                 // otherwise stay silent until reloaded (notify.js serverPushChanged).
                 await chatHub.Clients.All.SendAsync("pushSwitch", push);
             }
-            return new ServerSettingsDto(settings.PushEnabled, await db.PushSubscriptions.CountAsync());
+            if (req.GuestChat is bool guest && guest != settings.GuestChat)
+            {
+                settings.SetGuestChat(guest);
+                logger.LogInformation("Guest chat {State} by {User}", guest ? "opened" : "closed", me.Identity?.Name);
+            }
+            return new ServerSettingsDto(settings.PushEnabled, await db.PushSubscriptions.CountAsync(), settings.GuestChat);
         });
+
+        // The guest chat on the login page (Modules/Guest): read and tidy up, also while it is closed.
+        api.MapGet("/guest", (GuestChat chat) => chat.Read(0, 0).Messages);
+        api.MapDelete("/guest/{id:long}", (long id, GuestChat chat) => chat.Delete(id) ? Results.NoContent() : Results.NotFound());
+        api.MapDelete("/guest", (GuestChat chat) => { chat.Clear(); return Results.NoContent(); });
 
         // ---------- SERVER -> MATRIX (MatrixRuntime.cs; only when the MATRIX section is on) ----------
 

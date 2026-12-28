@@ -7,6 +7,7 @@ using Falcon.Infrastructure.History;
 using Falcon.Infrastructure.Modules;
 using Falcon.Infrastructure.Storage;
 using Falcon.Infrastructure.Web;
+using Falcon.Modules.Guest;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
@@ -77,6 +78,8 @@ builder.Services.AddHostedService<FileCleanupService>();
 builder.Services.AddHostedService<AudioScanService>(); // tags of audio uploaded before tags were read
 builder.Services.AddSingleton<VoiceCompressor>();     // voice messages from recorder apps -> small Opus (ffmpeg)
 builder.Services.AddSingleton<ServerSettings>();      // switches an admin changes in Falcon (USERS -> SERVER)
+
+builder.Services.AddSingleton<GuestChat>();           // the open chat on the login page (off by default)
 
 // Measurements kept for good (CHARGER, AIR_MONITOR): history.db. Registered before the modules,
 // so it stops after them and still writes what they hand over while stopping.
@@ -239,6 +242,7 @@ PageShell.MapPages(app);  // /, /index.html, /login.html (see PageShell.cs)
 
 app.MapAuthEndpoints();   // /api/auth/login, /logout, /me
 app.MapUploadEndpoints(); // /api/uploads (chunked file upload)
+app.MapGuestEndpoints();  // /api/guest (no login; 404 unless an admin opened the guest chat)
 app.MapFalconModules();   // /api/{module}/..., /hubs/...
 
 app.Run();
