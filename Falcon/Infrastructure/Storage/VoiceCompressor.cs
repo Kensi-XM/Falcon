@@ -111,10 +111,10 @@ public sealed class VoiceCompressor
     }
 
     /// <summary>
-    /// Re-encodes a recording file to Opus in Ogg (mono, kbps) - the voice format every Matrix app
-    /// plays. False when ffmpeg is missing, busy for too long, or fails; the caller keeps the original.
+    /// Re-encodes a recording file to Opus in Ogg (mono, kbps).
+    /// False when ffmpeg is missing, busy for too long, or fails; the caller keeps the original.
     /// </summary>
-    public async Task<bool> ToOggAsync(string input, string output, int kbps, string what)
+    private async Task<bool> ToOggAsync(string input, string output, int kbps, string what)
     {
         if (!Available || !Bitrates.Contains(kbps) || new FileInfo(input).Length > MaxInputBytes) return false;
         if (!await _oneAtATime.WaitAsync(QueueWait))

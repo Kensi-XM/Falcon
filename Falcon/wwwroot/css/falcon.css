@@ -1346,7 +1346,7 @@ dialog.img-viewer::backdrop { background: rgb(0 0 0 / .7); }
   .img-viewer .iv-nav { padding: 12px 10px; font-size: 1.3em; } /* after .iv-btn: big enough for a thumb */
 }
 
-/* ---------- video (js/video-player.js): the same look in the chat, MATRIX, FILES and full screen ---------- */
+/* ---------- video (js/video-player.js): the same look in the chat, FILES and full screen ---------- */
 .video-card { display: flex; flex-direction: column; width: min(420px, 100%); border: 1px solid var(--border); background: var(--code-bg-color); }
 .video-card [hidden] { display: none !important; }
 .vc-stage { position: relative; display: flex; justify-content: center; background: #000; cursor: pointer; touch-action: manipulation; }
@@ -1491,135 +1491,7 @@ dialog.img-viewer::backdrop { background: rgb(0 0 0 / .7); }
 .chat-cal .cal-note { font-size: .8em; text-align: center; margin-top: 4px; }
 .chat-cal .cal-note:empty { display: none; }
 
-/* ---------- MATRIX (panels/matrix.js), Discord-like ----------
-   computer:  [ ROOMS list            ][ # room · 🔒 · 3 members          ]
-              [ ...                   ][ messages                         ]
-              [ (A) alice  ● ⚙        ][ message...                 SEND ]
-   phone:     one screen at a time (data-view): the room list, a room (‹ back), settings. */
-.mx-card { display: flex; flex-direction: column; height: calc(100vh - 90px - var(--np-space, 0px)); min-height: 320px; }
-.mx-card > .panel-body { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 0; }
-.mx-body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-.mx-note { margin: 0; padding: 0 12px; min-height: 1.2em; font-size: .85em; }
-.mx-login { display: flex; flex-direction: column; gap: 8px; max-width: 380px; margin: 24px auto 8px; padding: 0 12px; width: 100%; }
-.mx-body > .mx-note { max-width: 380px; margin: 0 auto; width: 100%; }
-.mx-secret { -webkit-text-security: disc; text-security: disc; }   /* the Matrix password: hidden, but no "password" for password managers */
-
-.mx-app { flex: 1; display: grid; grid-template-columns: minmax(200px, 280px) 1fr; min-height: 0; }
-.mx-side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); background: var(--block-background-color); }
-.mx-side-head { padding: 10px 12px 6px; color: var(--secondary-color); font-size: .8em; letter-spacing: 1px; text-transform: uppercase; }
-.mx-rooms { flex: 1; overflow-y: auto; padding: 0 6px 6px; display: flex; flex-direction: column; gap: 2px; }
-.mx-room { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: none; border: 1px solid transparent;
-  color: var(--font-color); font: inherit; padding: 6px 8px; cursor: pointer; }
-.mx-room:hover { background: var(--code-bg-color); }
-.mx-room.active { background: var(--code-bg-color); border-color: var(--accent); }
-.mx-room.unread .mx-room-name { color: var(--accent); }
-.mx-avatar { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px;
-  background: var(--border); color: var(--accent); font-weight: 700; }
-.mx-room-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.mx-room-line { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-.mx-room-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mx-room-time { flex: none; font-size: .75em; }
-.mx-room-preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .8em; }
-.mx-room .badge { flex: none; padding: 0 6px; background: var(--accent); color: var(--invert-font-color); font-size: .75em; }
-
-/* My user bar at the foot of the room list. */
-.mx-userbar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--border); }
-.mx-me-avatar { width: 30px; height: 30px; }
-.mx-me-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
-.mx-me-name { color: var(--ok); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mx-me-sub { font-size: .75em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mx-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--secondary-color); }
-.mx-dot.ok { background: var(--ok); }
-.mx-dot.warn { background: var(--warn); }
-.mx-dot.err { background: var(--err); }
-.mx-gear, .mx-close, .mx-back { flex: none; background: none; border: 1px solid transparent; color: var(--secondary-color);
-  font: inherit; font-size: 1.1em; line-height: 1; padding: 4px 7px; cursor: pointer; }
-.mx-gear:hover, .mx-gear.active, .mx-close:hover, .mx-back:hover { color: var(--accent); border-color: var(--border); }
-
-/* The room (or settings) on the right. */
-.mx-main, .mx-settings { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-.mx-main[hidden], .mx-settings[hidden], .mx-chat[hidden], .mx-empty[hidden] { display: none; }
-.mx-chat { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-.mx-empty { margin: auto; padding: 20px; text-align: center; }
-.mx-head { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border); min-height: 46px; }
-.mx-head-name { color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mx-head-info { font-size: .8em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mx-close { margin-left: auto; }
-.mx-back { display: none; font-size: 1.4em; padding: 0 8px; }
-.mx-notes { padding: 0 12px; }
-.mx-notes:empty { display: none; }
-.mx-crypto-off { border: 1px solid var(--err); padding: 4px 8px; margin-top: 8px; font-size: .85em; overflow-wrap: anywhere; }
-.mx-trust { border: 1px solid var(--warn); padding: 4px 8px; margin-top: 8px; font-size: .85em; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.mx-trust[hidden] { display: none; }
-.mx-scroll { flex: 1; overflow-y: auto; min-height: 0; padding: 8px 12px; }
-.mx-older { display: block; margin: 0 auto 8px; font-size: .8em; padding: 0 10px; }
-.mx-timeline .who { color: var(--accent); }
-.mx-event { font-size: .85em; padding: 1px 0 1px 8px; }
-.mx-compose { padding: 8px 12px 12px; }
-.mx-form { padding: 0; }
-
-/* SETTINGS */
-.mx-settings-body { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 14px; }
-.mx-set-section { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--border); padding: 10px 12px; }
-.mx-set-title { color: var(--accent); font-size: .85em; letter-spacing: 1px; text-transform: uppercase; }
-.mx-sec-status { display: flex; flex-direction: column; gap: 2px; font-size: .9em; overflow-wrap: anywhere; }
-.mx-sec-row { display: flex; gap: 8px; flex-wrap: wrap; }
-.mx-sec-row input { flex: 1 1 18em; margin: 0; }
-.mx-sec-progress { margin: 0; min-height: 1.2em; }
-
-@media (max-width: 760px) {
-  .mx-card { height: calc(var(--app-h, 100dvh) - 72px - var(--np-space, 0px)); min-height: 200px; }
-  .mx-app { grid-template-columns: 1fr; }
-  .mx-side { border-right: none; }
-  /* One screen at a time. */
-  .mx-app[data-view="rooms"] > .mx-main, .mx-app[data-view="rooms"] > .mx-settings { display: none; }
-  .mx-app[data-view="room"] > .mx-side, .mx-app[data-view="room"] > .mx-settings { display: none; }
-  .mx-app[data-view="settings"] > .mx-side, .mx-app[data-view="settings"] > .mx-main { display: none; }
-  .mx-back { display: inline-block; }
-  .mx-close { display: none; }
-  .mx-room { padding: 8px; }
-  .mx-avatar { width: 40px; height: 40px; }
-}
-
-/* MATRIX files: dropping files onto a room, the ▶ button of a voice message before it loads */
-.mx-chat.mx-drop { outline: 1px dashed var(--accent); outline-offset: -4px; }
-.mx-msg .chat-att { margin-top: 2px; }
-.mx-play { font-variant-numeric: tabular-nums; }
-.mx-login-server { display: flex; align-items: center; gap: 8px; }
-.mx-login-server input { flex: 1; min-width: 0; }
-.mx-login-server input[readonly] { opacity: .7; }
-.mx-set-title { display: flex; align-items: center; gap: 8px; }
-.mx-set-title .dash-help-btn { font-size: 1em; letter-spacing: 0; }
-.mx-compose .chat-compose-ctx { margin-bottom: 6px; }
-
-/* MATRIX: new room, room head tools, invite row, reactions */
-.mx-side-head { display: flex; align-items: center; justify-content: space-between; }
-.mx-new-btn { font-size: 1.3em; line-height: 1; padding: 0 6px; }
-.mx-new { display: flex; flex-direction: column; gap: 6px; padding: 4px 12px 10px; border-bottom: 1px solid var(--border); }
-.mx-new[hidden], .mx-invite-row[hidden] { display: none; }
-.mx-new-check { display: flex; align-items: center; gap: 6px; font-size: .85em; }
-.mx-new-hint { font-size: .75em; margin: 0; }
-.mx-new-row { display: flex; gap: 6px; }
-.mx-head-tools { margin-left: auto; display: flex; gap: 6px; flex-shrink: 0; font-size: .8em; }
-.mx-invite-row { display: flex; gap: 6px; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--border); }
-.mx-invite-row input { flex: 1; min-width: 0; }
-.mx-reactions { display: flex; flex-wrap: wrap; gap: 4px; margin: 3px 0 1px; }
-.mx-reaction { background: none; border: 1px solid var(--border); color: var(--font-color); font: inherit; font-size: .85em; padding: 0 7px; cursor: pointer; }
-.mx-reaction:hover { border-color: var(--accent); }
-.mx-reaction.mine { border-color: var(--accent); color: var(--accent); }
-.msg-act.mx-react-pick { padding: 1px 6px; font-size: 1.05em; }
-.mx-msg .msg-reply { cursor: pointer; }
-
-/* USERS -> MATRIX: where MATRIX traffic goes */
 .panel[hidden] { display: none; }
-.mx-admin { display: flex; flex-direction: column; gap: 8px; }
-.mx-admin-head { display: flex; align-items: center; gap: 8px; }
-.mx-admin-row { display: flex; flex-direction: column; gap: 2px; font-size: .9em; }
-.mx-admin .server-row input { flex: 1; min-width: 12em; }
-.mx-route { display: flex; flex-direction: column; gap: 2px; font-size: .85em; margin: 0; overflow-wrap: anywhere; }
-.mx-admin-buttons { display: flex; gap: 8px; }
-.mx-admin-buttons { flex-wrap: wrap; }
-.mx-admin-buttons input { flex: 1; min-width: 10em; }
 
 /* Swipe a message to the right to answer it (phones, swipe-reply.js) */
 .chat-msg.swiping { position: relative; }

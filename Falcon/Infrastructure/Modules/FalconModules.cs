@@ -7,7 +7,6 @@ using Falcon.Modules.Charger;
 using Falcon.Modules.Chat;
 using Falcon.Modules.Dashboard;
 using Falcon.Modules.Files;
-using Falcon.Modules.Matrix;
 using Falcon.Modules.Music;
 using Falcon.Modules.Wled;
 
@@ -26,7 +25,6 @@ public static class FalconModules
         new ChatModule(),
         new MusicModule(),
         new FilesModule(),
-        new MatrixModule(),
         new AdminModule(),
     ];
 

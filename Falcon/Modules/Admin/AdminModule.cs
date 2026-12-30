@@ -6,7 +6,6 @@ using Falcon.Infrastructure.Modules;
 using Falcon.Infrastructure.Storage;
 using Falcon.Modules.Chat;
 using Falcon.Modules.Guest;
-using Falcon.Modules.Matrix;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
@@ -20,7 +19,6 @@ public record SetModulesRequest(string[]? Modules);
 public record SetPasswordRequest(string Password);
 public record ServerSettingsDto(bool PushEnabled, int PushDevices, bool GuestChat);
 public record SetServerRequest(bool? PushEnabled, bool? GuestChat);
-public record SetMatrixRequest(string? Homeserver, string? ServerName, bool? AllowOtherServers, string? Proxy, string? Password);
 
 /// <summary>
 /// User management. There is no public sign-up - only the admin creates accounts.
@@ -166,84 +164,7 @@ public sealed class AdminModule : IFalconModule
         api.MapDelete("/guest/{id:long}", (long id, GuestChat chat) => chat.Delete(id) ? Results.NoContent() : Results.NotFound());
         api.MapPost("/guest/ban/{tag:regex(^[0-9a-f]{{6}}$)}", (string tag, GuestChat chat) => { chat.Ban(tag); return Results.NoContent(); });
         api.MapDelete("/guest", (GuestChat chat) => { chat.Clear(); return Results.NoContent(); });
-
-        // ---------- SERVER -> MATRIX (MatrixRuntime.cs; only when the MATRIX section is on) ----------
-
-        // GET /api/admin/matrix -> the values in effect, what an admin changed, and the defaults.
-        api.MapGet("/matrix", (IServiceProvider services) =>
-            services.GetService<MatrixRuntime>() is { } matrix ? Results.Ok(MatrixDto(matrix)) : Results.NotFound());
-
-        // PUT /api/admin/matrix { homeserver, serverName, allowOtherServers, proxy } - applied at
-        // once. Empty homeserver / serverName and a missing proxy = the settings file's value;
-        // proxy "" = no proxy on purpose.
-        // These settings decide where every user's Matrix password and access token go, so saving
-        // asks for the admin's own password again (like sudo): an admin session left open or
-        // stolen is not enough to send everyone's Matrix sign-ins elsewhere. Wrong passwords
-        // count towards the same lock as the login page (LoginGuard).
-        api.MapPut("/matrix", async (SetMatrixRequest req, IServiceProvider services, HttpContext http,
-            UserManager<FalconUser> users, LoginGuard guard, ILogger<AdminModule> logger) =>
-        {
-            if (services.GetService<MatrixRuntime>() is not { } matrix) return Results.NotFound();
-            var user = await users.GetUserAsync(http.User);
-            if (user is null) return Results.Unauthorized();
-            var name = user.UserName ?? "";
-            var ip = http.Connection.RemoteIpAddress?.ToString() ?? "?";
-            if (guard.IsLocked(http.Request, name))
-                return ApiErrors.Problem("LockedOut", "Too many attempts. Temporarily locked.", StatusCodes.Status423Locked);
-            if (string.IsNullOrEmpty(req.Password) || !await users.CheckPasswordAsync(user, req.Password))
-            {
-                guard.Failed(http.Request, name);
-                logger.LogWarning("Matrix settings: wrong password for {User} from {Ip}", name, ip);
-                return ApiErrors.Problem("WrongPassword", "Wrong password", StatusCodes.Status403Forbidden);
-            }
-
-            var error = matrix.Save(new MatrixRuntime.Saved(req.Homeserver, req.ServerName, req.AllowOtherServers, req.Proxy));
-            if (error is not null) return ApiErrors.Problem(error, error, 400);
-            logger.LogWarning("Matrix settings changed by {User} from {Ip}: homeserver {Home}, proxy {Proxy}, other servers {Others}",
-                name, ip, matrix.Current.Homeserver, matrix.OverTor ? matrix.Current.Proxy : "none", matrix.Current.AllowOtherServers);
-            return Results.Ok(MatrixDto(matrix));
-        });
-
-        // POST /api/admin/matrix/check -> does the own homeserver answer, and the proxy (Tor)?
-        api.MapPost("/matrix/check", async (IServiceProvider services, CancellationToken token) =>
-        {
-            if (services.GetService<MatrixRuntime>() is not { } matrix) return Results.NotFound();
-            string homeserver;
-            var started = DateTime.UtcNow;
-            try
-            {
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-                timeout.CancelAfter(TimeSpan.FromSeconds(matrix.OwnDirect ? 10 : 60));
-                var url = new Uri(new Uri(matrix.Current.Homeserver.TrimEnd('/') + "/"), "_matrix/client/versions");
-                using var res = await matrix.Own.GetAsync(url, timeout.Token);
-                homeserver = res.IsSuccessStatusCode ? "ok" : $"HTTP {(int)res.StatusCode}";
-            }
-            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
-            {
-                homeserver = ex is OperationCanceledException ? "timeout" : ex.Message;
-            }
-            var ms = (int)(DateTime.UtcNow - started).TotalMilliseconds;
-            return Results.Ok(new { homeserver, homeserverMs = ms, proxy = await matrix.CheckProxyAsync(token) });
-        });
     }
-
-    private static object MatrixDto(MatrixRuntime matrix) => new
-    {
-        homeserver = matrix.Current.Homeserver,
-        serverName = matrix.Current.ServerName,
-        allowOtherServers = matrix.Current.AllowOtherServers,
-        proxy = matrix.Current.Proxy,           // in effect ("" = none)
-        ownDirect = matrix.OwnDirect,            // the own homeserver is reached without the proxy
-        overrides = matrix.Overrides,            // what was changed here (null = the settings file's)
-        defaults = new
-        {
-            homeserver = matrix.Defaults.Homeserver,
-            serverName = matrix.Defaults.ServerName,
-            allowOtherServers = matrix.Defaults.AllowOtherServers,
-            proxy = matrix.Defaults.Proxy,
-        },
-        localTor = MatrixOptions.LocalTor,
-    };
 
     /// <summary>Syncs the user's claims with the checked boxes.</summary>
     private static Task SetModules(UserManager<FalconUser> users, FalconUser user, IEnumerable<string> wanted) =>

@@ -121,9 +121,7 @@ public sealed partial class PageShell(IWebHostEnvironment env, ILogger<PageShell
 
         html = html.Replace("</head>", head + "</head>");
 
-        // 'wasm-unsafe-eval': compiling WebAssembly from Falcon's own files (the MATRIX section's
-        // encryption, Rust compiled to WASM). It does not allow eval() or scripts from elsewhere.
-        var scriptSrc = (importMapHash is null ? "'self'" : $"'self' 'sha256-{importMapHash}'") + " 'wasm-unsafe-eval'";
+        var scriptSrc = importMapHash is null ? "'self'" : $"'self' 'sha256-{importMapHash}'";
         var csp = SecurityHeaders.ContentSecurityPolicy.Replace("default-src 'self';",
             $"default-src 'self'; script-src {scriptSrc};");
         return new Page(html, csp);
@@ -196,9 +194,8 @@ public sealed partial class PageShell(IWebHostEnvironment env, ILogger<PageShell
 public static class SecurityHeaders
 {
     public const string ContentSecurityPolicy =
-        // media-src blob: = listening to a just-recorded voice message before sending it, and MATRIX
-        // audio/video; img-src blob: = MATRIX pictures (decrypted in the page, shown from memory).
-        // A blob: URL can only be made by this page itself.
-        "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; " +
+        // media-src blob: = listening to a just-recorded voice message before sending it. A blob: URL
+        // can only be made by this page itself.
+        "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; " +
         "connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 }

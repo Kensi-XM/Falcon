@@ -61,7 +61,7 @@ folder); it never touches the database, users, rooms or files, and a guest's mar
   to pick a message, then `R` reply, `E` edit, `C` copy, `Del` delete). `↑` in an empty box
   edits your last message. Moderators (a right given in USERS) delete other people's messages,
   but never an admin's. On a phone, swipe a message to the right to answer it (as in Telegram):
-  "↩" appears, a short buzz says it is far enough, let go - the reply is ready. MATRIX too.
+  "↩" appears, a short buzz says it is far enough, let go - the reply is ready.
 - **Formatting.** ` ```code``` ` blocks with highlighting and a COPY button, `` `code` ``,
   `||spoiler||`, `**bold**`, `__italic__`, `~~strike~~`. Links become clickable; `@name`
   mentions a user (in the colour they picked).
@@ -69,7 +69,7 @@ folder); it never touches the database, users, rooms or files, and a guest's mar
   uploads resume after a dropped connection. Photos, videos and text files show in the chat.
 - **Videos** play in Falcon's own player: position, speed 0.5×–2×, volume, full screen (button,
   double click or double tap). Keys while the video has the focus: Space or `K` play / pause,
-  `←` `→` 5 s, `F` full screen, `M` mute. The same one in MATRIX and FILES.
+  `←` `→` 5 s, `F` full screen, `M` mute. The same one in FILES.
 - **Your place in the chat** is kept while photos load, when a picture is closed, the phone is
   turned or the connection comes back; it follows new messages only when you are at the bottom.
 - **Voice messages.** The microphone button: a short press starts recording, holding records
@@ -199,56 +199,6 @@ idle; the air every 5 minutes. Everything is in `history.db` in the data folder:
 year of ordinary use, about 105 MB if the charger worked without a single pause. Nothing is
 ever deleted by itself.
 
-## Matrix (in development)
-
-A client for your own Matrix homeserver (Continuwuity, Synapse...), in Falcon's look. Off by
-default: switch it on with `Falcon:Modules:Matrix = true` and tick MATRIX for the people who
-may use it ([configuration](configuration.md#matrix)).
-
-- **Sign in** with your Matrix account (name or full `@name:server` and password) on this
-  Falcon's Matrix server or, when the admin allows it (`Matrix:AllowOtherServers`), on any other
-  one (matrix.org, a friend's): type it into the server field. This browser becomes one more
-  device of the account; the session stays until SIGN OUT.
-- **Layout** like Discord: rooms on the left (🔒 = encrypted, last message, unread count) with
-  your user bar and ⚙ at their foot, the room on the right. On a phone: one screen at a time.
-- **Rooms**: invites (tap to join), messages, older messages, sending.
-- **New room or direct chat**: `+` next to ROOMS - a name and people to invite
-  (`@name:server`); no name and one person = a direct chat (Element lists it as one).
-  Encrypted by default (cannot be switched off later). In a room: INVITE and LEAVE in its head.
-- **Tap a message**: REPLY (the next message, file or voice message answers it: "↳ <who> text"
-  above it, tapping that jumps there), REACT (👍 ❤️ 😂 …; reactions show under the message as
-  "👍 2", tapping one adds or takes back yours), EDIT (your own text; ↑ in an empty input edits
-  the last one), COPY, DELETE (your own, or anyone's if your power level in the room allows it;
-  asks again). Edited messages show "(edited)", deleted ones "message deleted" - the same in Element.
-- **Notifications**: new messages of others make the same sound and system notification as CHAT
-  (its ⚙ settings), also while another section is open - MATRIX keeps running once it was opened.
-  Clicking a notification opens that room. Only while Falcon is open: Falcon's server cannot
-  read encrypted Matrix messages, so there is no push for them.
-- **Encryption** happens in the browser with Matrix's own crypto (Rust, WebAssembly): Falcon and
-  the homeserver only pass encrypted messages on.
-- **⚙ → SECURITY**: enter the account's recovery key (or security phrase) once per browser. The
-  device signs itself (verified, like in Element) and the keys of older messages come from the
-  key backup, so the history becomes readable. The key is used for that and never stored.
-- **Pictures, videos, files** are shown in the room; encrypted rooms keep them encrypted on the
-  server too, they are decrypted here (a changed file is refused). Small pictures and videos
-  load by themselves, bigger ones and everything over Tor after a tap; a picture opens in the
-  viewer. Files: ⬇ saves. SVG, HTML and other types that could run code are only downloaded.
-- **Sending files**: `+`, pasting a picture into the input, or dropping files onto the room
-  (up to `Matrix:MaxUploadMB`). In encrypted rooms the file is encrypted before it leaves.
-- **Voice messages**: 🎙 records (Enter = send, Esc = cancel); Element shows them as voice
-  messages. Voice messages of others play in Falcon's player. Edge and Chrome record WebM, which
-  Element on phones may not play, so Falcon converts the recording to Ogg/Opus first (with
-  ffmpeg, as for chat voice messages; nothing is kept). Without ffmpeg it goes as recorded.
-- Works the same at home and over Falcon's `.onion`: Falcon passes the requests on to the
-  homeserver, which needs no public address. The first visit over Tor loads ~3 MB (the crypto).
-- **Matrix traffic through Tor** (USERS → MATRIX): the browser only ever talks to Falcon. Falcon
-  reaches its own Matrix server on the same machine or in the home network directly - that never
-  leaves the house; with "Through Tor" on, everything else (matrix.org, a friend's server, an
-  `.onion`) goes through Tor, DNS lookups included. A Matrix server given as `.onion` is always
-  reached through Tor.
-
-Coming next: calls.
-
 ## Users (admins)
 
 Create accounts (there is no public sign-up), reset passwords, tick which sections each user
@@ -267,17 +217,6 @@ the data folder.
   or Apple and forgets every device subscription; open Falcon pages still play sounds and show
   notifications (chat settings then say "push is switched off on the server"). On again:
   devices with system notifications on subscribe anew on their next visit.
-
-**MATRIX** (on the same page, when the MATRIX section is on): where MATRIX traffic goes - the own
-Matrix server's address and name, whether signing in on other servers is allowed, and "Through
-Tor" with Tor's address (`socks5://127.0.0.1:9050`). A line below says in words what goes directly
-and what through Tor; CHECK tries the own server and Tor. Changes apply at once (no restart) and
-are kept in `matrix-settings.json` in the data folder; empty fields use the settings file's values
-([configuration](configuration.md#matrix)). These settings decide where everyone's Matrix sign-in
-goes, so: saving asks for the admin's own Falcon password again (wrong ones count towards the
-login lock); Tor may only be on this machine (`127.0.0.1` / `localhost` / `::1`); `http://` is
-accepted only for this machine, the home network or an `.onion` (anything else must be
-`https://`); every change goes to the server log with who made it and from which address.
 
 ## Dashboard
 

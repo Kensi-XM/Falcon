@@ -209,45 +209,6 @@ push-сервисам (Google, Microsoft, Mozilla, Apple), поэтому сер
 | `Files:ReserveFreeSpaceMB` | `200` | загрузки отклоняются, если места останется меньше |
 | `Files:UserQuotaMB` | `0` (без ограничения) | место на одного пользователя (на админов не действует) |
 
-## Matrix
-
-Раздел MATRIX (по умолчанию выключен) - клиент Matrix в браузере. Браузер не обращается к серверу
-напрямую: Falcon передаёт ему `/api/matrix/hs/_matrix/client/...` и `.../_matrix/media/...` -
-только вошедшим пользователям с MATRIX, без cookie Falcon и ничего больше (никакой федерации и
-админских путей). Медиа отдаются в «песочнице».
-
-| Настройка | По умолчанию | |
-|---|---|---|
-| `Falcon:Modules:Matrix` | `false` | включает раздел |
-| `Matrix:Homeserver` | `http://127.0.0.1:8008` | клиентский API сервера, как его видит Falcon (обычно та же машина) |
-| `Matrix:ServerName` | пусто | часть после `:` в именах пользователей, показывается при входе (`example.org`) |
-| `Matrix:MaxUploadMB` | `100` | самый большой передаваемый файл |
-| `Matrix:AllowOtherServers` | `true` | при входе можно указать другой сервер (matrix.org...); Falcon находит его через `.well-known` и передаёт запросы на `/api/matrix/ext/<сервер>/...` - только https, никогда на loopback / LAN / частные адреса (проверка при каждом соединении) |
-| `Matrix:Proxy` | пусто | запросы Matrix через этот прокси, например Tor `socks5://127.0.0.1:9050`: к другим серверам (matrix.org...) всегда, к своему серверу этого Falcon - если он не на этой машине и не в домашней сети (`127.0.0.1:8008` остаётся напрямую - он и так не выходит из дома) (имена серверов разрешает сам прокси, так что и DNS-запросы напрямую не уходят). Если пусто, а `Matrix:Homeserver` - адрес `.onion`, сам собой используется Tor на `127.0.0.1:9050`. Через Tor при входе можно указать и `.onion`-сервер |
-
-Странице нужен WebAssembly (`'wasm-unsafe-eval'` в CSP Falcon: только собственные файлы Falcon).
-Библиотека лежит в `Falcon/wwwroot/js/vendor/matrix`, собирается из `tools/matrix-bundle` (Node.js
-нужен только для обновления: `bash tools/matrix-bundle/build.sh --update`).
-
-Админ может менять `Homeserver`, `ServerName`, `AllowOtherServers` и `Proxy` в самом Falcon
-(USERS → MATRIX) без перезапуска; эти значения хранятся в `matrix-settings.json` в папке данных
-и важнее этого файла (пустое поле там означает «значение из этого файла»).
-
-**Matrix только через Tor** (Falcon, у которого Matrix-сервер чужой, где заблокирован Cloudflare,
-или просто чтобы трафик Matrix не выходил мимо Tor): укажите onion-адрес сервера. Тогда Falcon
-обращается к нему только через местный Tor (`sudo falcon tor` его ставит):
-
-```ini
-Falcon:Modules:Matrix = true
-Matrix:Homeserver = http://<onion-адрес сервера>.onion
-Matrix:ServerName = example.org
-# Matrix:Proxy = socks5://127.0.0.1:9050   (подразумевается для адреса .onion)
-```
-
-Расшифрованные в странице картинки и звук показываются с адресов `blob:` (`img-src` /
-`media-src blob:` в CSP; создать их может только сама страница). `POST /api/matrix/voice`
-перекодирует записанное голосовое в Ogg/Opus через ffmpeg (`Falcon:Voice:Ffmpeg`) и ничего не хранит.
-
 ## Устройства
 
 | Настройка | По умолчанию | |

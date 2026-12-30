@@ -1,4 +1,4 @@
-// The one look for every video in Falcon (chat, MATRIX, FILES), drawn by us and not by the browser:
+// The one look for every video in Falcon (chat, FILES), drawn by us and not by the browser:
 //   ┌───────────────────────────┐
 //   │             ▶             │   a click on the picture = play / pause, double click = full screen
 //   ├───────────────────────────┤

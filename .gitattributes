@@ -7,4 +7,3 @@
 Dockerfile text eol=lf
 deploy/linux/falcon text eol=lf
 deploy/linux/falcon-cleanup.sh text eol=lf
-*.wasm binary
