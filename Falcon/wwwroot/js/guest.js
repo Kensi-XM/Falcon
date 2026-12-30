@@ -1,4 +1,5 @@
-// The guest chat on the login page: a nickname, plain text, no login. It talks only to
+// The guest chat: a nickname, plain text, no login. Shown on the login page and as a tab in CHAT
+// (panels/chat.js), where it is just as separate: it is given nothing of the inside. It talks only to
 // /api/guest (Modules/Guest) and asks for news every few seconds - no connection is held open
 // for strangers. Text goes in as text nodes (dom.js), links stay plain text.
 import { api } from './api.js';
@@ -12,7 +13,9 @@ const NICK_KEY = 'falcon.guest.nick';
 const POLL_MS = 3000;
 const POLL_HIDDEN_MS = 30000;
 
-export function mountGuestChat(host) {
+/** `inside`: a tab of CHAT; the input then says that everybody can read it. Returns the clean-up. */
+export function mountGuestChat(host, { inside = false } = {}) {
+  let closed = false;
   let last = 0;
   let revision = 0;
   let me = null;
@@ -26,12 +29,12 @@ export function mountGuestChat(host) {
   const nick = h('input', { class: 'guest-nick', type: 'text', maxLength: 24, required: true, autocomplete: 'off',
     placeholder: t('guest.nick'), 'aria-label': t('guest.nick') });
   const text = h('input', { class: 'guest-text', type: 'text', maxLength: 1000, required: true, autocomplete: 'off',
-    placeholder: t('guest.text'), 'aria-label': t('guest.text') });
+    placeholder: t(inside ? 'guest.textInside' : 'guest.text'), 'aria-label': t('guest.text') });
   const send = h('button', { class: 'btn btn-primary', type: 'submit' }, t('guest.send'));
   nick.value = loadLocal(NICK_KEY) ?? '';
 
-  const card = panel(t('guest.title'),
-    h('p', { class: 'muted guest-hint' }, t('guest.hint'), location.hash === '#guest' ? [' ', h('a', { href: '/' }, `[${t('guest.back')}]`)] : ''),
+  const back = !inside && location.hash === '#guest'; // came from Falcon to look at the page
+  const card = panel([t('guest.title'), back ? h('a', { class: 'guest-back', href: '/' }, `[${t('guest.back')}]`) : ''],
     list, status, h('form', { class: 'guest-form', onsubmit: submit }, nick, text, send));
   card.classList.add('guest-card');
   host.replaceChildren(card);
@@ -44,12 +47,14 @@ export function mountGuestChat(host) {
   }
 
   async function load() {
+    if (closed) return;
     if (busy) { again = true; return; }
     busy = true;
     clearTimeout(timer);
     let wait = document.hidden ? POLL_HIDDEN_MS : POLL_MS;
     try {
       const data = await api(`/api/guest/messages?after=${last}&revision=${revision}`, { redirectOn401: false });
+      if (closed) return;
       const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
       if (data.revision !== revision) list.replaceChildren(empty); // something was deleted: the whole list came
       revision = data.revision;
@@ -60,6 +65,7 @@ export function mountGuestChat(host) {
       if (atEnd && data.messages.length) list.scrollTop = list.scrollHeight;
       if (status.dataset.from === 'load') say('');
     } catch (err) {
+      if (closed) return;
       say(err.message, 'load');
       wait = 10000;
     }
@@ -95,9 +101,16 @@ export function mountGuestChat(host) {
       say(err.message);
     }
     send.disabled = false;
-    text.focus();
+    if (!closed) text.focus();
   }
 
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+  const onShow = () => { if (!document.hidden) load(); };
+  document.addEventListener('visibilitychange', onShow);
   load();
+  return () => {
+    closed = true;
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', onShow);
+    host.replaceChildren();
+  };
 }

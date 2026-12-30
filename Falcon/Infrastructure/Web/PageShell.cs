@@ -52,7 +52,7 @@ public sealed partial class PageShell(IWebHostEnvironment env, ILogger<PageShell
     private async Task<IResult> RenderAppAsync(HttpContext http, UserManager<FalconUser> users)
     {
         var me = http.User.Identity?.IsAuthenticated == true
-            ? await AuthEndpoints.GetMeAsync(http.User, users)
+            ? await AuthEndpoints.GetMeAsync(http.User, users, http.RequestServices.GetRequiredService<ServerSettings>())
             : null;
         if (me is null)
             return Results.Redirect("/login.html");

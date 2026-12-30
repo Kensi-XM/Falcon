@@ -823,7 +823,15 @@ input[type="color"] { width: 60px; height: 32px; padding: 0; border: 1px solid v
 .front #guest-zone { display: flex; flex: 1; min-height: 0; width: 100%; }
 .guest-card { display: flex; flex-direction: column; min-height: 0; }
 .guest-card > .panel-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
-.guest-hint { margin: 0; font-size: .85em; }
+.guest-back { float: right; font-size: .8em; }
+/* The guest chat as a tab of CHAT: over the rooms, which keep their size but can't be reached. */
+.chat-stack.guest-open { position: relative; }
+.chat-stack.guest-open > .chat-card { visibility: hidden; }
+.chat-guest { position: absolute; inset: 0; display: flex; }
+.chat-guest[hidden], .chat-bar [hidden] { display: none; }
+.chat-guest .guest-card { flex: 1; min-width: 0; margin: 0; }
+.chat-room.guest-tab::before { content: "@"; opacity: .6; margin-right: 3px; }
+.chat-room.guest-tab.active { border-color: var(--warn); color: var(--warn); }
 .guest-list { flex: 1; min-height: 0; overflow-y: auto; overflow-wrap: anywhere; }
 .guest-list .who { color: var(--accent); }
 .guest-list .mine .who { color: var(--ok); }

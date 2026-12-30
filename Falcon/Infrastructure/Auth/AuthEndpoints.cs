@@ -15,7 +15,7 @@ public record ModuleInfo(string Id, string Title);
 public record MeResponse(
     string UserName, string? DisplayName, bool IsAdmin, IEnumerable<ModuleInfo> Modules,
     string? Theme, string? Language, string[] Perms, string? NickColor,
-    string? TimeZone, string? ServerTimeZone);
+    string? TimeZone, string? ServerTimeZone, bool GuestChat);
 
 /// <summary>Personal UI settings. A null field means "leave unchanged".</summary>
 public record PreferencesRequest(string? Theme, string? Language, string? NickColor, string? TimeZone);
@@ -41,7 +41,7 @@ public static partial class AuthEndpoints
     /// The "who am I" data: also embedded into index.html (see PageShell), so the app
     /// doesn't need an extra round trip before it can draw the menu.
     /// </summary>
-    public static async Task<MeResponse?> GetMeAsync(ClaimsPrincipal principal, UserManager<FalconUser> users)
+    public static async Task<MeResponse?> GetMeAsync(ClaimsPrincipal principal, UserManager<FalconUser> users, ServerSettings settings)
     {
         var user = await users.GetUserAsync(principal);
         if (user is null)
@@ -61,7 +61,7 @@ public static partial class AuthEndpoints
         return new MeResponse(
             user.UserName!, user.DisplayName, principal.IsInRole(FalconRoles.Admin), modules,
             user.Theme, user.Language, perms, user.NickColor,
-            user.TimeZone, TimeZones.Server);
+            user.TimeZone, TimeZones.Server, settings.GuestChat);
     }
 
     public static void MapAuthEndpoints(this WebApplication app)
@@ -124,8 +124,8 @@ public static partial class AuthEndpoints
 
         // GET /api/auth/me - who is logged in, which sections they can open (the menu is built
         // from this) and their saved theme/language.
-        auth.MapGet("/me", async (ClaimsPrincipal principal, UserManager<FalconUser> users) =>
-            await GetMeAsync(principal, users) is { } me ? Results.Ok(me) : Results.Unauthorized())
+        auth.MapGet("/me", async (ClaimsPrincipal principal, UserManager<FalconUser> users, ServerSettings settings) =>
+            await GetMeAsync(principal, users, settings) is { } me ? Results.Ok(me) : Results.Unauthorized())
         .RequireAuthorization();
 
         // PUT /api/auth/preferences  { "theme": "amber", "language": "ru" }

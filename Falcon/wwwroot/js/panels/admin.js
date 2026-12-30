@@ -174,6 +174,7 @@ export async function mount(view, ctx) {
     guestBtn.disabled = true;
     try {
       server = await ctx.api('/api/admin/server', { method: 'PUT', body: { guestChat: on } });
+      ctx.me.guestChat = server.guestChat; // the GUEST tab in CHAT, without a reload
       ctx.log('ok', `admin: guest chat ${on ? 'open' : 'closed'}`);
     } catch (err) { fail(err); }
     renderServer();

@@ -47,6 +47,9 @@ folder); it never touches the database, users, rooms or files, and a guest's mar
 - Admins see the messages in USERS → SERVER and delete them one by one or all at once; BAN
   deletes everything a guest wrote and blocks that browser. "Open the
   page" shows the chat without leaving Falcon; there an admin writes as a guest too.
+- Inside it is the GUEST tab of CHAT, next to the rooms. It is not a room: it works only with
+  `/api/guest`, has no files, voice messages, links or mentions, and you write under a guest nickname,
+  not your login. It has no unread marks or notifications.
 
 ## Chat
 

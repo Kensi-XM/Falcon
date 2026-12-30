@@ -526,8 +526,9 @@ export function setViewing(viewing) {
 
 /** Switches the room on screen. */
 export function setRoom(room) {
-  if (room === state.room) return;
+  if (room === state.room) { emit('show'); return; }
   state.room = room;
+  emit('show'); // the panel may be showing the guest chat: back to the rooms
   state.draft.replyTo = null; // a reply belongs to its room
   try { localStorage.setItem(ROOM_KEY, String(room)); } catch { /* private mode */ }
   markRead();

@@ -18,6 +18,7 @@ import * as audioPlayer from '../player.js';
 import { audioCard } from '../audio-card.js';
 import { viewImages, isPlainClick } from '../viewer.js';
 import { videoCard } from '../video-player.js';
+import { mountGuestChat } from '../guest.js';
 import { openCalendar, forgetDays } from '../chat-calendar.js';
 import * as notify from '../notify.js';
 import { swipeToReply } from '../swipe-reply.js';
@@ -843,16 +844,51 @@ export async function mount(view, ctx) {
     return t('chat.rule.minutes', { n: min });
   }
 
+  // GUEST: the chat of the login page (guest.js), not a room. It gets nothing from here (no user,
+  // no hub, no uploads) and shows text only. The rooms stay laid out behind it, out of reach, so
+  // their scroll position and the draft are untouched; they are not marked as read meanwhile.
+  const guestHost = h('div', { class: 'chat-guest', hidden: true });
+  for (const type of ['dragover', 'drop']) {
+    guestHost.addEventListener(type, (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); }); // no files here
+  }
+  let closeGuest = null; // set while the guest chat is on screen
+  function showGuest(open) {
+    if (open === Boolean(closeGuest)) return;
+    if (open) {
+      if (voice.mode !== 'idle') cancelVoice(); // like leaving the chat
+      deselect();
+      closeCal?.();
+      toggleRules(false);
+      toggleNewRoom(false);
+      togglePeople(false);
+      closeGuest = mountGuestChat(guestHost, { inside: true });
+    } else {
+      closeGuest();
+      closeGuest = null;
+    }
+    guestHost.hidden = !open;
+    stack.classList.toggle('guest-open', open);
+    newRoomBtn.hidden = peopleBtn.hidden = gearBtn.hidden = open; // they belong to the rooms
+    ctx.hotkeys(open
+      ? [{ code: 'Enter', label: 'Enter', desc: t('chat.keyWrite'), run: () => guestHost.querySelector('.guest-text')?.focus() }]
+      : roomKeys);
+    chat.setViewing(!open);
+    renderRooms();
+  }
+
   function renderRooms() {
     tabs.replaceChildren(...state.rooms.map((r) => {
       const unread = state.unreadByRoom[r.id] ?? 0;
-      const active = r.id === state.room;
+      const active = !closeGuest && r.id === state.room;
       return h('button', {
         class: `btn btn-ghost chat-room${active ? ' active' : ''}${r.open === false ? ' closed' : ''}`, type: 'button', role: 'tab',
         'aria-selected': String(active), title: r.open === false ? `${r.name} — ${r.members.join(', ')}` : '',
         onclick: () => { toggleRules(false); chat.setRoom(r.id); },
       }, roomName(r), unread ? h('span', { class: 'badge' }, `${state.mentionByRoom[r.id] ? '@' : ''}${unread > 99 ? '99+' : unread}`) : '');
-    }), newRoomBtn);
+    }), ctx.me.guestChat || closeGuest ? h('button', {
+      class: `btn btn-ghost chat-room guest-tab${closeGuest ? ' active' : ''}`, type: 'button', role: 'tab',
+      'aria-selected': String(Boolean(closeGuest)), title: t('chat.guestTab'), onclick: () => showGuest(true),
+    }, t('chat.room.guest')) : '', newRoomBtn);
     const r = roomOf();
     if (!rules.hidden) renderMembers();
     const active = Boolean(r?.keepCount || r?.keepMinutes);
@@ -1267,7 +1303,8 @@ export async function mount(view, ctx) {
   phoneLayout.addEventListener('change', placeChatBar);
   document.body.classList.add('bar-tools-on');
   card.querySelector('.panel-body').prepend(newRoom, rules, peopleBox, ruleLine);
-  view.append(card);
+  const stack = h('div', { class: 'chat-stack' }, guestHost, card);
+  view.append(stack);
   fitRow(); // the phone layout uses a bigger font - measure again when the window changes
   window.addEventListener('resize', fitRow);
 
@@ -1286,7 +1323,7 @@ export async function mount(view, ctx) {
 
   // Keyboard (outside the input): ↑/↓ walk through messages, then R / E / Del act on the
   // selected one. Inside the input: ↑ in an empty box edits the last own message.
-  ctx.hotkeys([
+  const roomKeys = [
     { code: 'Enter', label: 'Enter', desc: t('chat.keyWrite'), run: () => input.focus() },
     { code: 'ArrowUp', label: 'Ctrl+↑', desc: t('chat.keyToMessages'), run: () => moveSelection(-1) },
     { code: 'ArrowUp', label: '↑ ↓', desc: t('chat.keySelect'), run: () => moveSelection(-1) },
@@ -1301,7 +1338,8 @@ export async function mount(view, ctx) {
     { code: 'KeyV', label: 'V / Alt+V', desc: t('chat.voice.keyHelp'), run: () => startVoice() },
     { code: 'KeyA', label: 'A', desc: t('chat.attach'), run: () => fileInput.click() },
     { code: 'KeyI', label: 'I', desc: t('chat.media.key'), run: toggleMedia },
-  ]);
+  ];
+  ctx.hotkeys(roomKeys);
 
   // ↑/↓ through the messages; ↓ past the newest one goes back to the input.
   function moveSelection(step) {
@@ -2163,6 +2201,7 @@ export async function mount(view, ctx) {
       refreshRoom();
       renderCompose();
     }
+    else if (event === 'show') showGuest(false);
     else if (event === 'draft') renderDraft();
     else if (event === 'note') renderNote();
     else if (event === 'link') renderLink();
@@ -2200,6 +2239,7 @@ export async function mount(view, ctx) {
 
   return () => {
     off();
+    closeGuest?.();
     clearInterval(peopleTimer);
     chat.setViewing(false);
     listResize.disconnect();
