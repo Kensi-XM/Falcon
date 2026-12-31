@@ -621,6 +621,30 @@ export async function mount(view, ctx) {
   // ⚙ opens the settings box: members of a closed room, this room's auto-delete rules,
   // photo/video autoload.
   const tabs = h('div', { class: 'chat-rooms', role: 'tablist' });
+  // More rooms than fit: the tabs scroll sideways (finger, mouse wheel); see .chat-rooms in the CSS.
+  const markTabEdges = () => {
+    tabs.classList.toggle('more-left', tabs.scrollLeft > 1);
+    tabs.classList.toggle('more-right', tabs.scrollLeft + tabs.clientWidth < tabs.scrollWidth - 1);
+  };
+  const showActiveTab = () => {
+    const tab = tabs.querySelector('.chat-room.active[role="tab"]');
+    if (tab) {
+      const box = tabs.getBoundingClientRect();
+      const r = tab.getBoundingClientRect();
+      const edge = 28; // clear of the faded edge
+      if (r.left < box.left + edge) tabs.scrollLeft -= box.left + edge - r.left;
+      else if (r.right > box.right - edge) tabs.scrollLeft += r.right - box.right + edge;
+    }
+    markTabEdges();
+  };
+  let shownTab = null; // the tab last brought into view: a new message must not undo the user's scrolling
+  tabs.addEventListener('scroll', markTabEdges, { passive: true });
+  tabs.addEventListener('wheel', (e) => {
+    if (e.ctrlKey || e.deltaX || tabs.scrollWidth <= tabs.clientWidth) return;
+    e.preventDefault();
+    tabs.scrollLeft += e.deltaY;
+  }, { passive: false });
+  new ResizeObserver(showActiveTab).observe(tabs); // first layout, a turned phone, another window size
   const gearBtn = h('button', {
     class: 'btn btn-ghost chat-gear', type: 'button', title: t('chat.settings'),
     'aria-label': t('chat.settings'), 'aria-expanded': 'false', onclick: () => toggleRules(),
@@ -889,6 +913,8 @@ export async function mount(view, ctx) {
       class: `btn btn-ghost chat-room guest-tab${closeGuest ? ' active' : ''}`, type: 'button', role: 'tab',
       'aria-selected': String(Boolean(closeGuest)), title: t('chat.guestTab'), onclick: () => showGuest(true),
     }, t('chat.room.guest')) : '', newRoomBtn);
+    const openTab = closeGuest ? 'guest' : state.room;
+    if (openTab === shownTab) markTabEdges(); else { shownTab = openTab; showActiveTab(); }
     const r = roomOf();
     if (!rules.hidden) renderMembers();
     const active = Boolean(r?.keepCount || r?.keepMinutes);

@@ -621,10 +621,17 @@ body.bar-tools-on .topbar .path { flex: none; }
 .chat-bar .chat-people-btn { margin-left: auto; }
 .chat-bar .chat-gear { margin-left: 0; }
 
-.chat-rooms { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-/* Every button of the bar the same height (room tabs, "+", "● 3", gear). */
+/* Too many rooms for the width: the tabs scroll sideways, a faded edge says there are more. */
+.chat-rooms { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none;
+  --fade-l: 0px; --fade-r: 0px;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent); }
+.chat-rooms::-webkit-scrollbar { display: none; }
+.chat-rooms.more-left { --fade-l: 24px; }
+.chat-rooms.more-right { --fade-r: 24px; }
+/* Every button of the bar the same height (room tabs, "+", "● 3", gear); none is squeezed below its text. */
 .chat-bar .chat-room, .chat-bar .chat-people-btn, .chat-bar .chat-gear {
-  display: inline-flex; align-items: center; justify-content: center;
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
   height: 26px; min-width: 26px; padding: 0 12px; line-height: 1; }
 .chat-bar .chat-room-new, .chat-bar .chat-gear { padding: 0 8px; }
 .chat-room { padding: 0 8px; font-size: .85em; border: 1px solid transparent; white-space: nowrap; }
